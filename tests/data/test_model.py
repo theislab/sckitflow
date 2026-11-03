@@ -77,12 +77,12 @@ def test_spec_loads_without_importing_sckitflow(tmp_path):
     code = (
         "import sys; from modelbinder.pretrained import PretrainedConfig; from modelbinder.registry import ComponentConfig; "
         "assert 'sckitflow' not in sys.modules; "
-        "readout = {'type': 'sckitflow.surrogate.readout.mean_samples', 'version': 1}; "
-        "print(type(ComponentConfig.from_spec(readout)).__qualname__); "
+        "potential = {'type': 'sckitflow.surrogate.potential.squared_error', 'version': 1}; "
+        "print(type(ComponentConfig.from_spec(potential)).__qualname__); "
         "print(type(PretrainedConfig.load_folder(sys.argv[1])[0]).__qualname__)"
     )
     out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], capture_output=True, text=True, check=True)
-    assert out.stdout.split() == ["MeanSamplesReadoutConfig", "ModelConfig"]
+    assert out.stdout.split() == ["SquaredErrorPotentialConfig", "ModelConfig"]
 
 
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):

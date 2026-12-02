@@ -159,6 +159,12 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             return self._field[STATE_ENCODER_KEY](x)
         return x
 
+    def encode_condition(self, condition_dict: dict[str, torch.Tensor]) -> torch.Tensor | None:
+        """The condition encoder's embedding of ``condition_dict``; `None` for a field without one."""
+        if CONDITION_ENCODER_KEY not in self._field:
+            return None
+        return self._field[CONDITION_ENCODER_KEY](condition_dict)
+
     def _encode_condition(
         self, cond_dict: dict[str, torch.Tensor] | None = None, source: torch.Tensor | None = None
     ) -> torch.Tensor | None:

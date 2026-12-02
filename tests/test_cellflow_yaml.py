@@ -81,3 +81,28 @@ def test_input_dim_comes_from_the_data():
     module["condition_encoder"]["categorical_input_layers"]["drug"]["input_dim"] = 3
     with pytest.raises(ValueError, match="input_dim"):
         ModelConfig.from_spec({**yaml.safe_load(CELLFLOW.read_text()), "module": module})
+
+
+def test_match_only_group_matches_controls_without_entering_the_condition(adata: AnnData):
+    """A cell line that only picks the controls: no representation, no condition input, still a group."""
+    spec = yaml.safe_load(CELLFLOW.read_text())
+    del spec["data"]["groups_reps"]
+    spec["data"]["match_only_groups"] = ["cell_line"]
+    del spec["module"]["condition_encoder"]["categorical_input_layers"]["cell_line"]
+    model = ModelConfig.from_spec(spec).build(adata)
+    assert model.dims.groups_reps_dims == {}
+    assert model.manager.group_cols[0] == "cell_line"
+    datamodule = FlowDataModule(model.manager, model.dims, adata, batch_size=32, n_train_steps=2)
+    plan = TrainingPlan(model.training_method, torch.optim.Adam(model.module.parameters()))
+    pl.Trainer(max_steps=2, accelerator="cpu", logger=False, enable_checkpointing=False, enable_progress_bar=False).fit(
+        plan, datamodule=datamodule
+    )
+    pred = predict_adata(datamodule, model.inference_method, adata[~adata.obs["is_control"]].copy(), max_per_group=4)
+    assert set(pred.obs["cell_line"]) == set(adata.obs.loc[~adata.obs["is_control"], "cell_line"])
+
+
+def test_match_only_group_must_be_a_group():
+    spec = yaml.safe_load(CELLFLOW.read_text())
+    spec["data"]["match_only_groups"] = ["tissue"]
+    with pytest.raises(ValueError, match="tissue"):
+        ModelConfig.from_spec(spec).data.build()

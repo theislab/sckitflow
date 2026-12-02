@@ -157,6 +157,7 @@ class DataManager:
             groups=config.groups,
             groups_reps=config.groups_reps,
             groups_encoding=config.groups_encoding,
+            match_only=config.match_only_groups,
         )
 
     @property
@@ -776,6 +777,10 @@ class DataManagerConfig(Component):
     groups_reps: dict[str, str] | None = None
     """Mapping for pre-computed representations of grouping covariates, used to initialize the target
     data schema."""
+
+    match_only_groups: tuple[str, ...] | None = None
+    """Group columns that only match controls to targets (e.g. a cell line whose controls a target draws from)
+    and are not encoded into the condition, so they need no ``groups_reps`` or ``groups_encoding``."""
 
     groups_encoding: dict[str, GroupEncoderConfig] | None = None
     """Mapping from each group column to a :class:`~sckitflow.data._group_encoders.GroupEncoderConfig`

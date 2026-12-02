@@ -85,12 +85,24 @@ class CFMTraining(AbstractFlowMethod):
         # ---- Predict velocity field and compute loss ----
         vt = self.module(t, xt, condition_dict=cond, source=source)
         loss = torch.nn.functional.mse_loss(vt, ut)
-        return loss, {"loss": loss.detach()}  # a tensor: Lightning reads it back per logging interval, not per step
+        logs = {}
+        if self.config.condition_regularization:
+            embedding = self.module.encode_condition(cond)
+            if embedding is None:
+                raise ValueError("condition_regularization needs a field with a condition encoder.")
+            penalty = 0.5 * embedding.pow(2).mean()
+            logs = {"fm_loss": loss.detach(), "condition_l2": penalty.detach()}
+            loss = loss + self.config.condition_regularization * penalty
+        return loss, logs | {"loss": loss.detach()}  # tensors: Lightning reads them back per logging interval
 
 
 @component("training_method.cfm")
 class CFMTrainingConfig(FlowMethodConfig, TrainingMethodConfig):
     """Conditional Flow Matching training."""
+
+    condition_regularization: float = 0.0
+    """Weight of an L2 penalty on the condition embedding, ``0.5 * mean(z ** 2)``, added to the loss. CellFlow's
+    deterministic condition encoder adds it with weight 1 (its ``regularization``); ``0`` leaves it out."""
 
     def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> CFMTraining:
         return CFMTraining(module, self, dims=dims)

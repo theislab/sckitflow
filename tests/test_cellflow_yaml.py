@@ -106,3 +106,28 @@ def test_match_only_group_must_be_a_group():
     spec["data"]["match_only_groups"] = ["tissue"]
     with pytest.raises(ValueError, match="tissue"):
         ModelConfig.from_spec(spec).data.build()
+
+
+def test_condition_regularization_adds_cellflows_l2_on_the_condition_embedding(adata: AnnData):
+    """CellFlow's deterministic encoder adds 0.5 * mean(z**2) to the flow-matching loss."""
+    spec = yaml.safe_load(CELLFLOW.read_text())
+    spec["training"] = {"type": "training_method.cfm"}
+    plain = ModelConfig.from_spec(spec).build(adata)
+    spec["training"]["condition_regularization"] = 1.0
+    model = ModelConfig.from_spec(spec).build(adata)
+    model.module.load_state_dict(plain.module.state_dict())
+    batch = next(
+        iter(FlowDataModule(model.manager, model.dims, adata, batch_size=16, n_train_steps=1).train_dataloader())
+    )
+    base, _ = plain.training_method.compute_loss(batch, generator=torch.Generator().manual_seed(0))
+    loss, logs = model.training_method.compute_loss(batch, generator=torch.Generator().manual_seed(0))
+    cond = {k: v for d in ("target_condition_data", "target_group_data") for k, v in _tensors(batch[d]).items()}
+    expected = 0.5 * model.module.encode_condition(cond).pow(2).mean()
+    torch.testing.assert_close(logs["fm_loss"], base.detach())
+    torch.testing.assert_close(loss, base + expected)
+
+
+def _tensors(data):
+    from sckitflow.core._data_utils import get_tensor_dict_from_data
+
+    return get_tensor_dict_from_data(data)

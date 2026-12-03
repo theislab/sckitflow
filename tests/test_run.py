@@ -16,7 +16,11 @@ def test_yaml_run_scores_only_test_conditions(tmp_path, monkeypatch):
         adata = AnnData(
             X=csr_matrix(rng.random((12, 3), dtype=np.float32)),
             obs=pd.DataFrame(
-                {"drug": ["control"] * 4 + ["drug"] * 8, "split": ["train"] * 8 + ["test"] * 4},
+                {
+                    "drug": ["control"] * 4 + ["drug"] * 8,
+                    "slot": ["control"] * 4 + ["padding"] * 8,
+                    "split": ["train"] * 8 + ["test"] * 4,
+                },
                 index=[f"{i}:{row}" for row in range(12)],
             ),
             var=pd.DataFrame(index=genes),
@@ -27,7 +31,8 @@ def test_yaml_run_scores_only_test_conditions(tmp_path, monkeypatch):
     model["data"] = {
         "type": "data_manager",
         "target_sample_rep": "X",
-        "categorical_conditions": {"drug": ["drug"]},
+        "categorical_conditions": {"drug": ["drug", "slot"]},
+        "categorical_padding": {"slot": "padding"},
         "categorical_reps": {"drug": "drug"},
         "control_values_dict": {"drug": "control"},
         "groups": ["dataset"],

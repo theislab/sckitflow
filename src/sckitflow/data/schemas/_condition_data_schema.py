@@ -19,6 +19,8 @@ class ConditionDataSchema(StrictDataSchema):
         categorical_conditions: dict[str, Collection[str]] | None = None,
         categorical_reps: dict[str, str] | None = None,
         continuous_conditions: Collection[Rep] | None = None,
+        *,
+        categorical_padding: dict[str, str] | None = None,
     ) -> None:
         """Initializes the condition data schema.
 
@@ -161,14 +163,19 @@ class ConditionDataSchema(StrictDataSchema):
         :param continuous_conditions: Sequence of continuous condition covariates, as :mod:`anndata.acc`
             references described in the dedicated section above. Defaults to `None`.
         :type continuous_conditions: class: `Collection[Rep] | None`
+
+        :param categorical_padding: Values to omit from a leaf's categorical set, keyed by condition column.
         """
         self._categorical_conditions = {} if categorical_conditions is None else categorical_conditions
         self._categorical_reps = {} if categorical_reps is None else categorical_reps
         self._continuous_conditions = () if continuous_conditions is None else continuous_conditions
+        self.categorical_padding = {} if categorical_padding is None else categorical_padding
         super().__init__()
 
     def _verify_args(self) -> None:
         """Verifies that :attr:`self.categorical_conditions` and :attr:`self.condition_reps` share the same keys."""
+        if unknown := set(self.categorical_padding).difference(self.all_condition_cols):
+            raise ValueError(f"categorical_padding names unknown condition columns {sorted(unknown)}.")
         check_sequence_query_against_reference(
             self.categorical_reps.keys(),
             self.categorical_conditions.keys(),

@@ -9,7 +9,7 @@ condition columns, control matching rules and split labels through `DataManagerC
 | --- | --- | --- | --- |
 | State | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_sample_rep` | One float matrix, the same width for every cell. |
 | Condition | `A.obs[col]` | `categorical_conditions` | Per condition level, one or more columns. Several columns form a set, e.g. `drug: [drug1, drug2]` for combinations. |
-| Condition embeddings | `.uns[rep]` | `categorical_reps` | A dict from every value in those columns to a vector, `(d,)` or `(1, d)`, all of one width. Include the control value when it fills an unused slot, e.g. `drug2 == "control"` for a single drug. |
+| Condition embeddings | `.uns[rep]` | `categorical_reps` | A dict of values to vectors, or a DataFrame with one row per value, all of one width. Use `categorical_padding: {drug2: control}` to omit the unused second slot from the encoder. |
 | Continuous condition covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `continuous_conditions` | Per-cell arrays, keyed by `key` in the batch and in the condition encoder's `continuous_input_layers`. |
 | Groups | `A.obs[col]` | `groups` | Columns controls are matched within, e.g. `cell_line`. |
 | Group embeddings | `.uns[rep]`, or an encoder | `groups_reps`, `groups_encoding` | Like condition embeddings, or an encoder with an explicit vocabulary. |

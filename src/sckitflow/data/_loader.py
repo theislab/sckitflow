@@ -312,12 +312,19 @@ class _StepDataBridge:
         """Encode one group's values -- its group columns and categorical conditions -- to ``{key: vector}``."""
         entry: dict[str, np.ndarray] = {}
         values = pd.DataFrame([leaf], columns=list(self._group_cols))
-        for data in (
-            self._cond_schema.categorical_data(values, self._uns),
-            self._groups_schema.categorical_data(values, self._uns),
-        ):
-            if data is not None:
-                entry.update({k: _leaf_encoding(v) for k, v in data.extract_reps().mapping.items()})
+        condition = self._cond_schema.categorical_data(values, self._uns)
+        if condition is not None:
+            padding = self._cond_schema.categorical_padding
+            for level, encoded in condition.extract_reps().mapping.items():
+                vectors = _leaf_encoding(encoded)
+                if padding:
+                    cols = self._cond_schema.categorical_conditions[level]
+                    keep = np.array([col not in padding or values[col].iat[0] != padding[col] for col in cols])
+                    vectors = vectors[keep]
+                entry[level] = vectors
+        groups = self._groups_schema.categorical_data(values, self._uns)
+        if groups is not None:
+            entry.update({k: _leaf_encoding(v) for k, v in groups.extract_reps().mapping.items()})
         return entry
 
     def _batch_size(self, batch: dict, target_state: Any, n_rows: int) -> int:

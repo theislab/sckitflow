@@ -203,7 +203,9 @@ class SetEncoder(torch.nn.Module):
             projected = [
                 self._set_encoder[_PROJECTION_LAYERS_KEY][k](z) for k, z in encoded[_CATEGORICAL_LAYERS_KEY].items()
             ]
-            parts.append(self._set_encoder[_POOLING_LAYER_KEY](torch.concatenate(projected, dim=-2)))
+            tokens = torch.concatenate(projected, dim=-2)
+            pool = self._set_encoder[_POOLING_LAYER_KEY]
+            parts.append(pool(tokens) if tokens.shape[-2] else tokens.new_zeros((*tokens.shape[:-2], pool.output_dim)))
         if encoded[_CONTINUOUS_LAYERS_KEY]:
             parts.append(torch.concatenate(tuple(encoded[_CONTINUOUS_LAYERS_KEY].values()), dim=-1))
         if len(parts) == 2:

@@ -147,6 +147,7 @@ class DataManager:
             categorical_conditions=config.categorical_conditions,
             categorical_reps=config.categorical_reps,
             continuous_conditions=config.continuous_conditions,
+            categorical_padding=config.categorical_padding,
         )
         self._coupling_data_schema = CouplingDataSchema(
             rep_lin=config.rep_lin,
@@ -346,23 +347,44 @@ class DataManager:
         """
         adatas = as_adatas(adata)
         cond = self._condition_data_schema.categorical_conditions
-        cols_of = {rep: list(cond[level]) for level, rep in (self.config.categorical_reps or {}).items()}
+        cols_of: dict[str, list[str]] = {}
+        for level, rep in (self.config.categorical_reps or {}).items():
+            cols_of.setdefault(rep, []).extend(cond[level])
         for col, rep in (self.config.groups_reps or {}).items():
             cols_of.setdefault(rep, []).append(col)
         tables: dict[str, dict] = {}
         for key, cols in cols_of.items():
             table, owner = {}, {}
             for i, part in enumerate(adatas):
-                for name, vector in part.uns.get(key, {}).items():
+                stored = part.uns.get(key, {})
+                if isinstance(stored, pd.DataFrame):
+                    if not stored.index.is_unique:
+                        raise ValueError(f".uns[{key!r}] has duplicate row labels in AnnData {i}.")
+                    entries = zip(stored.index, stored.to_numpy(), strict=True)
+                else:
+                    entries = stored.items()
+                for name, vector in entries:
                     if name in table and not np.array_equal(table[name], vector):
                         raise ValueError(f".uns[{key!r}][{name!r}] differs between AnnData {owner[name]} and {i}.")
                     table.setdefault(name, vector)
                     owner.setdefault(name, i)
             if not table:
                 raise KeyError(f"no AnnData has .uns[{key!r}], which the schema reads.")
-            used = pd.unique(obs_columns(adatas, cols).to_numpy().ravel())
-            if missing := sorted(str(v) for v in used if v not in table):
-                raise KeyError(f".uns[{key!r}] has no entry for {missing}.")
+            obs = obs_columns(adatas, cols)
+            padding = self._condition_data_schema.categorical_padding
+            missing = set()
+            pads = set()
+            for col in cols:
+                for value in obs[col].unique():
+                    if col in padding and value == padding[col]:
+                        pads.add(value)
+                    elif value not in table:
+                        missing.add(str(value))
+            if missing:
+                raise KeyError(f".uns[{key!r}] has no entry for {sorted(missing)}.")
+            # Keep the width available for dimension discovery; loader encoding removes the padding token.
+            for value in pads - table.keys():
+                table[value] = np.zeros_like(next(iter(table.values())))
             tables[key] = table
         if not tables:
             return adatas
@@ -763,6 +785,9 @@ class DataManagerConfig(Component):
     categorical_reps: dict[str, str] | None = None
     """Mapping from each condition level to the corresponding representation, used to initialize the
     conditioning data schema."""
+
+    categorical_padding: dict[str, str] | None = None
+    """Map condition columns to padding values excluded from the encoder's set of categorical tokens."""
 
     continuous_conditions: tuple[RepField, ...] | None = None
     """Continuous condition covariates, per-observation arrays named by :mod:`anndata.acc` references

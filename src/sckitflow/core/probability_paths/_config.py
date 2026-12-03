@@ -27,7 +27,7 @@ class PathConfig(ComponentConfig):
     Holds the parameters shared by every probability path — the noise strength :math:`\sigma` and an optional
     noise-sampler configuration. Each member builds its own path.
 
-    Concrete members are registered under ``probability_path.*`` keys through :func:`modelbinder.registry.component`. A
+    Concrete members are registered under ``sckitflow.probability_path.*`` keys through :func:`modelbinder.registry.component`. A
     :class:`PathConfig` on its own is a *family base* and is rejected at construction time; instantiate a
     concrete member instead.
 

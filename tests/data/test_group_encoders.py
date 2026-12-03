@@ -59,8 +59,8 @@ class TestPortableSpec:
     @pytest.mark.parametrize(
         "spec",
         [
-            {"type": "sckitflow.group_encoder.affine", "scal": 2.0},  # typo'd field
-            {"type": "sckitflow.group_encoder.nope"},  # unknown type
+            {"type": "sckitflow.group_encoder.affine", "version": 1, "scal": 2.0},  # typo'd field
+            {"type": "sckitflow.group_encoder.nope", "version": 1},  # unknown type
         ],
     )
     def test_rejects_bad_spec(self, spec: dict) -> None:

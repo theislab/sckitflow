@@ -211,7 +211,7 @@ class TestModuleConfigRegistry:
         decorator).
         """
 
-        assert type(ComponentConfig.from_spec({"type": _ProbeConfig.__type_id__})) is _ProbeConfig
+        assert type(ComponentConfig.from_spec({"type": _ProbeConfig.__type_id__, "version": 1})) is _ProbeConfig
 
     def test_subclass_round_trips_through_pydantic(self) -> None:
         """Pydantic's ``model_dump`` / ``model_validate`` must work through

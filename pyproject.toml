@@ -28,6 +28,8 @@ dependencies = [
   "numpy>=1.26",
   "pandas>=2",
   "pot>=0.9",
+  "pyyaml>=6",
+
   "scikit-learn>=1.4",
   "scipy>=1.12",
   "torch>=2.2",
@@ -62,6 +64,9 @@ optional-dependencies.cupy-cuda12 = [
 optional-dependencies.cupy-cuda13 = [
   "boundannbatch[cupy-cuda13]>=0.2",
 ]
+
+optional-dependencies.evaluation = ["scanpy>=1.10"]
+
 
 optional-dependencies.dev = [
   "pre-commit",
@@ -107,6 +112,9 @@ optional-dependencies.test = [
 ]
 # Kept so `sckitflow[torch]` still installs; the torch stack is a core dependency (`import sckitflow` needs it).
 optional-dependencies.torch = [  ]
+
+scripts.sckitflow = "sckitflow.run:main"
+
 
 # https://docs.pypi.org/project_metadata/#project-urls
 urls.Documentation = "https://sckitflow.readthedocs.io/"

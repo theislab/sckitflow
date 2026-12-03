@@ -513,6 +513,8 @@ class DataManager:
     def get_dataloaders(
         self,
         adata: AnnDataLike,
+        *,
+        splits: Collection[str] | None = None,
         **loader_kwargs: Unpack[LoaderKwargs],
     ) -> dict[str, Loader]:
         """Build one streaming data loader per split value, as declared by the schema.
@@ -536,6 +538,7 @@ class DataManager:
         :param adata: The annotated data object to stream, or several read as one dataset.
         :type adata: class: `AnnData | Sequence[AnnData]`
 
+        :param splits: Only build loaders for these split labels. By default, build all of them.
         :param loader_kwargs: Forwarded to each :class:`Loader`. See :class:`LoaderKwargs` for the
             accepted options.
 
@@ -554,6 +557,8 @@ class DataManager:
         adatas, split_by = self._resolve_split(self._parts(adata))
 
         if split_by is None:
+            if splits is not None and "train" not in splits:
+                return {}
             # No split at all: one loader over every perturbed group, keyed "train". With no schema to
             # group on there is nothing to weight either -- `None` streams the whole adata uniformly.
             sel = self._selection(adatas)
@@ -580,7 +585,7 @@ class DataManager:
         control_weights = {key for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
         leaves: dict[str, list[tuple[tuple, tuple]]] = {}
         for extra, key, tgt in zip(sel.extras, sel.keys, sel.is_target, strict=True):
-            if tgt:
+            if tgt and (splits is None or str(extra[0]) in splits):
                 leaves.setdefault(str(extra[0]), []).append((extra, key))
         primary_weights: dict[str, dict[tuple, float]] = {}
         for split_value, items in leaves.items():  # each split's loader weights its own leaves
@@ -610,6 +615,7 @@ class DataManager:
         adata: AnnDataLike,
         *,
         max_per_group: int | None = None,
+        target_groups: Collection[tuple] | None = None,
         require_target_state: bool = True,
         control_values_dict: dict[str, str] | None = None,
         matched_keys: Mapping[tuple, tuple] | None = None,
@@ -635,6 +641,7 @@ class DataManager:
             predict-once-per-condition (dedup). Defaults to ``None``.
         :type max_per_group: class: `int | None`
 
+        :param target_groups: Restrict the pass to these keys in `group_cols` order.
         :param require_target_state: Whether a target state representation is read from ``adata``. Set to
             ``False`` for metadata-only prediction (``StepData["target_state"]`` is ``None``). Defaults to ``True``.
         :type require_target_state: class: `bool`
@@ -667,7 +674,11 @@ class DataManager:
         )
         if self.group_cols:
             # Primary = target groups (every non-control group when unpaired); control link = the sources.
-            primary_weights = {key: 1.0 for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
+            primary_weights = {
+                key: 1.0
+                for key, tgt in zip(sel.keys, sel.is_target, strict=True)
+                if tgt and (target_groups is None or key[: len(self.group_cols)] in target_groups)
+            }
             control_weights = {key: 1.0 for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
         else:
             # Unconditional schema: one implicit group, nothing to select or pair against.

@@ -7,6 +7,7 @@
 :maxdepth: 1
 
 data_format.md
+training_run.md
 api.md
 changelog.md
 contributing.md

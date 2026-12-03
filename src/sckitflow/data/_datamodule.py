@@ -46,6 +46,7 @@ class FlowDataModule(pl.LightningDataModule):
         life: streaming other data means building another module, which is cheap.
         ``None`` only for a schema-only module, e.g. to read its dimensionalities.
     :param train_split: The split value whose loader drives optimization.
+    :param val_splits: Validation split labels. ``None`` uses all splits other than the training split.
     :param n_train_steps: Batches the training loader yields per epoch; the
         ``Trainer`` decides how many are actually consumed.
     :param batch_size: Observations per streamed batch.
@@ -65,6 +66,7 @@ class FlowDataModule(pl.LightningDataModule):
         adata: AnnDataLike | None = None,
         *,
         train_split: str = "train",
+        val_splits: tuple[str, ...] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,
         dtype: torch.dtype = torch.float32,
@@ -76,6 +78,7 @@ class FlowDataModule(pl.LightningDataModule):
         self._data_dims = data_dims
         self._adata = adata
         self._train_split = train_split
+        self._val_splits = val_splits
         self._n_train_steps = n_train_steps
         self._batch_size = batch_size
         self._loader_kwargs = dict(loader_kwargs or {})
@@ -88,6 +91,7 @@ class FlowDataModule(pl.LightningDataModule):
         dm: DataManager,
         *,
         train_split: str = "train",
+        val_splits: tuple[str, ...] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,
         dtype: torch.dtype = torch.float32,
@@ -103,6 +107,7 @@ class FlowDataModule(pl.LightningDataModule):
             dm.get_data_dimensionalities(adata),
             adata,
             train_split=train_split,
+            val_splits=val_splits,
             n_train_steps=n_train_steps,
             batch_size=batch_size,
             dtype=dtype,
@@ -123,7 +128,8 @@ class FlowDataModule(pl.LightningDataModule):
         # Build the batch in the module's dtype. Without this the loader emits the
         # AnnData's native dtype (often float64) against a float32 module.
         kwargs.setdefault("dtype", self._dtype)
-        self._loaders = self._dm.get_dataloaders(self._adata, **kwargs)
+        splits = None if self._val_splits is None else (self._train_split, *self._val_splits)
+        self._loaders = self._dm.get_dataloaders(self._adata, splits=splits, **kwargs)
         if self._train_split not in self._loaders:
             raise KeyError(
                 f"train split {self._train_split!r} has no loader; available splits: {list(self._loaders)}. "
@@ -151,6 +157,7 @@ class FlowDataModule(pl.LightningDataModule):
             "dm": self._dm.config.to_spec(),
             "data_dims": {**dataclasses.asdict(self._data_dims), "feature_names": list(self._data_dims.feature_names)},
             "train_split": self._train_split,
+            "val_splits": self._val_splits,
             "n_train_steps": self._n_train_steps,
             "batch_size": self._batch_size,
             "dtype": self._dtype,
@@ -160,6 +167,7 @@ class FlowDataModule(pl.LightningDataModule):
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         self._dm, self._data_dims = _schema_from_state(state_dict)
         self._train_split = state_dict["train_split"]
+        self._val_splits = state_dict.get("val_splits")
         self._n_train_steps = state_dict["n_train_steps"]
         self._batch_size = state_dict["batch_size"]
         self._dtype = state_dict["dtype"]
@@ -183,7 +191,9 @@ class FlowDataModule(pl.LightningDataModule):
             ) from e
 
         streaming = ("train_split", "n_train_steps", "batch_size", "dtype", "loader_kwargs")
-        return cls(*_schema_from_state(state), adata, **{k: state[k] for k in streaming})
+        return cls(
+            *_schema_from_state(state), adata, val_splits=state.get("val_splits"), **{k: state[k] for k in streaming}
+        )
 
     # ---------------- Accessors ----------------
     @property

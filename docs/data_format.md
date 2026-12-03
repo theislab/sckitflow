@@ -1,7 +1,7 @@
 # Input data
 
-A run reads one `AnnData`. Its schema, `DataManagerConfig` (`run.data.manager` in a run spec), names where
-everything lives; nothing is inferred from the data.
+A run can read one AnnData store or a list of stores. The `model.data` section names the representations,
+condition columns, control matching rules and split labels through `DataManagerConfig`.
 
 ## Layout
 

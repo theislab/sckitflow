@@ -26,7 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import load_module, save_pretrained
+from modelbinder.pretrained import load_module, save_folder
 from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core.methods._base import (
@@ -63,7 +63,7 @@ class Model(NamedTuple):
         :raises FileExistsError: If ``path`` holds a model and ``overwrite`` is `False`.
         :raises modelbinder.registry.PortabilityError: If the spec holds a live object, before anything is written.
         """
-        save_pretrained(path, self.spec, {"module": self.module}, overwrite=overwrite)
+        save_folder(path, self.spec, {"module": self.module}, overwrite=overwrite)
 
     @classmethod
     def from_pretrained(cls, path_or_repo_id: str | Path, adata: AnnDataLike, *, revision: str | None = None) -> Model:
@@ -73,7 +73,7 @@ class Model(NamedTuple):
         :raises FileNotFoundError: If the folder holds no module weights.
         :raises pydantic.ValidationError: If the folder holds a spec other than a model's.
         """
-        spec, folder = ModelConfig.load_pretrained(path_or_repo_id, revision=revision)
+        spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision)
         model = spec.build(adata)
         load_module(model.module, folder)
         return model

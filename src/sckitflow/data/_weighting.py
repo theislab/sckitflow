@@ -62,9 +62,11 @@ class GroupUniformWeightingConfig(LeafWeightingConfig):
 
 @component("leaf_weighting.group_share")
 class GroupShareWeightingConfig(LeafWeightingConfig):
-    """A fixed share of the batches for named values of ``by``, uniform over their leaves; the other leaves share
-    ``rest``. Replay, for example: ``by: [dataset]``, ``shares: {tahoe: 0.7}``, ``rest: 0.3`` draws 70% of the batches
-    from Tahoe and 30% from every other dataset. A named value absent from the data takes nothing.
+    """A fixed share of the batches for named values of ``by``, the rest shared by every other leaf.
+
+    Within a named value its leaves are uniform. Replay, for example: ``by: [dataset]``, ``shares: {tahoe: 0.7}``,
+    ``rest: 0.3`` draws 70% of the batches from Tahoe and 30% from every other dataset. A named value absent from
+    the data takes nothing.
     """
 
     by: tuple[str, ...]

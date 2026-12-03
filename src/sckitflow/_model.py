@@ -61,7 +61,7 @@ class Model(NamedTuple):
     def save_pretrained(self, path: str | Path, *, overwrite: bool = False) -> None:
         """Writes the spec and the module's weights to the folder ``path``.
 
-        A save that fails partway leaves a folder that does not load, including when it overwrites.
+        A save that fails partway keeps the earlier one.
 
         :raises FileExistsError: If ``path`` holds a model and ``overwrite`` is `False`.
         :raises modelbinder.registry.PortabilityError: If the spec holds a live object, before anything is written.

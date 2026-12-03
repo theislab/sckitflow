@@ -23,7 +23,6 @@ model reads back under the package versions that saved it.
 
 from __future__ import annotations
 
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -94,11 +93,8 @@ class ModelConfig(ComponentConfig):
     inference: InferenceMethodConfig | None = None
 
     def generate_model_card(self) -> str:
-        """The folder's ``README.md``: a sckitflow model, with the sckitflow version that saved it."""
-        return (
-            "---\nlibrary_name: sckitflow\n---\n\n"
-            f"Load with `sckitflow.Model.from_pretrained(repo_id, adata)`. Saved with sckitflow {version('sckitflow')}.\n"
-        )
+        """The folder's ``README.md``: a sckitflow model and how to load it."""
+        return "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`.\n"
 
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""

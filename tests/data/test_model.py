@@ -1,7 +1,6 @@
 import json
 import subprocess
 import sys
-from importlib.metadata import version
 
 import pandas as pd
 import pytest
@@ -48,8 +47,7 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     document = json.loads((tmp_path / "config.json").read_text())
     assert document["type"] == "sckitflow.model" and document["data"]["split_by"] == "split"
     assert document["data"]["groups_encoding"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
-    card = (tmp_path / "README.md").read_text()
-    assert "library_name: sckitflow" in card and f"Saved with sckitflow {version('sckitflow')}." in card
+    assert "library_name: sckitflow" in (tmp_path / "README.md").read_text()
 
     loaded = Model.from_pretrained(tmp_path, adata)
     assert loaded.spec == SPEC

@@ -43,8 +43,8 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     model = SPEC.build(adata)
     model.save_pretrained(tmp_path)
     document = json.loads((tmp_path / "config.json").read_text())
-    assert document["type"] == "model" and document["data"]["split_by"] == "split"
-    assert document["data"]["groups_encoding"]["cell_line"]["type"] == "group_encoder.one_hot"
+    assert document["type"] == "sckitflow.model" and document["data"]["split_by"] == "split"
+    assert document["data"]["groups_encoding"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
 
     loaded = Model.from_pretrained(tmp_path, adata)
     assert loaded.spec == SPEC

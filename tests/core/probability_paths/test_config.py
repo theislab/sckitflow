@@ -8,9 +8,9 @@ from sckitflow.core.probability_paths._config import EncDecPathConfig, LinearPat
 from sckitflow.core.probability_paths._probability_paths import EncDecPath, LinearPath, TrigPath
 
 PAIRS = [
-    (LinearPathConfig, "probability_path.linear", LinearPath),
-    (TrigPathConfig, "probability_path.trig", TrigPath),
-    (EncDecPathConfig, "probability_path.enc_dec", EncDecPath),
+    (LinearPathConfig, "sckitflow.probability_path.linear", LinearPath),
+    (TrigPathConfig, "sckitflow.probability_path.trig", TrigPath),
+    (EncDecPathConfig, "sckitflow.probability_path.enc_dec", EncDecPath),
 ]
 _IDS = [cfg_cls.__name__ for cfg_cls, _, _ in PAIRS]
 _GAUSS = IsotropicGaussianNoiseSamplerConfig()

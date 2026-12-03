@@ -105,12 +105,12 @@ class TimeFeaturesConfig(Component):
         return FunctionalModule(partial(type(self).fn, **dict(self)))
 
 
-@component("nn.time_features.ott_jax")
+@component("sckitflow.nn.time_features.ott_jax")
 class OTTJaxTimeFeaturesConfig(TimeFeaturesConfig):
     fn: ClassVar[TimeFeaturesFn] = _ott_jax_time_features
 
 
-@component("nn.time_features.torch_cfm")
+@component("sckitflow.nn.time_features.torch_cfm")
 class TorchCFMTimeFeaturesConfig(TimeFeaturesConfig):
     fn: ClassVar[TimeFeaturesFn] = _torch_cfm_time_features
     max_period: int

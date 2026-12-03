@@ -115,7 +115,7 @@ class AttentionPoolingConfig(Component):
     dropout_rate: float = 0.0
 
 
-@component("nn.pooling.token_attention")
+@component("sckitflow.nn.pooling.token_attention")
 class TokenAttentionPoolingConfig(AttentionPoolingConfig):
     qkv_dim: int = 64
 
@@ -123,7 +123,7 @@ class TokenAttentionPoolingConfig(AttentionPoolingConfig):
         return TokenAttentionPooling(input_dim, **dict(self))
 
 
-@component("nn.pooling.seed_attention")
+@component("sckitflow.nn.pooling.seed_attention")
 class SeedAttentionPoolingConfig(AttentionPoolingConfig):
     v_dim: int = 64
     seed_dim: int = 64
@@ -152,12 +152,12 @@ class _AggregationPoolingConfig(Component):
         return _AggregationPooling(input_dim, _wrapped_fn)
 
 
-@component("nn.pooling.mean")
+@component("sckitflow.nn.pooling.mean")
 class MeanPoolingConfig(_AggregationPoolingConfig):
     fn: ClassVar[Callable[[torch.Tensor, int], torch.Tensor]] = staticmethod(torch.mean)
 
 
-@component("nn.pooling.sum")
+@component("sckitflow.nn.pooling.sum")
 class SumPoolingConfig(_AggregationPoolingConfig):
     fn: ClassVar[Callable[[torch.Tensor, int], torch.Tensor]] = staticmethod(torch.sum)
 

@@ -114,6 +114,8 @@ urls.Homepage = "https://github.com/theislab/sckitflow"
 # Accelerator-specific sources are selected only when their matching extra is
 # enabled. The generic `torch` extra remains accelerator-neutral.
 urls.Source = "https://github.com/theislab/sckitflow"
+# modelbinder imports this to resolve `sckitflow.*` type ids in a spec before sckitflow is imported.
+entry-points."modelbinder.components".sckitflow = "sckitflow"
 
 [tool.hatch.metadata]
 allow-direct-references = true

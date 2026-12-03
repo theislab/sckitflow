@@ -176,7 +176,7 @@ _ACTIVATIONS: dict[ActivationId, type[torch.nn.Module]] = {
 }
 
 
-@component("nn.mlp")
+@component("sckitflow.nn.mlp")
 class MLPConfig(Component):
     hidden_dims: tuple[int, ...] | None = None
     activation_cls: ActivationId | None = None
@@ -210,7 +210,7 @@ class MLPConfig(Component):
         return MLP(input_dim, output_dim, **self.mlp_kwargs())
 
 
-@component("nn.mlp_encoder")
+@component("sckitflow.nn.mlp_encoder")
 class MLPEncoderConfig(Component):
     output_dim: int
     mlp: MLPConfig

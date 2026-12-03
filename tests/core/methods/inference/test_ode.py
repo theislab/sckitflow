@@ -291,7 +291,7 @@ def _zeros(shape, *, generator, device=None, dtype=None):
     return torch.zeros(shape, device=device, dtype=dtype)
 
 
-@component("noise_sampler.test_zeros")
+@component(f"{__name__}.noise_sampler.test_zeros")
 class _ZerosNoiseConfig(NoiseSamplerConfig):
     fn = _zeros
 

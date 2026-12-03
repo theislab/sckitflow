@@ -58,14 +58,14 @@ class PotentialConfig(Component):
         return partial(type(self).fn, **dict(self))
 
 
-@component("surrogate.readout.mean_samples")
+@component("sckitflow.surrogate.readout.mean_samples")
 class MeanSamplesReadoutConfig(ReadoutConfig):
     """See `mean_samples`."""
 
     fn = mean_samples
 
 
-@component("surrogate.potential.squared_error")
+@component("sckitflow.surrogate.potential.squared_error")
 class SquaredErrorPotentialConfig(PotentialConfig):
     """See `squared_error`."""
 

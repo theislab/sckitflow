@@ -65,14 +65,14 @@ def _standard_normal(
     return torch.randn(shape, generator=generator, device=device, dtype=dtype)
 
 
-@component("time_sampler.uniform")
+@component("sckitflow.time_sampler.uniform")
 class UniformTimeSamplerConfig(TimeSamplerConfig):
     """Uniform time samples in ``[0, 1)``."""
 
     fn = _uniform
 
 
-@component("noise_sampler.isotropic_gaussian")
+@component("sckitflow.noise_sampler.isotropic_gaussian")
 class IsotropicGaussianNoiseSamplerConfig(NoiseSamplerConfig):
     """Standard normal noise samples — the CFM source-distribution default."""
 

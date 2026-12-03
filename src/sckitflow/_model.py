@@ -81,7 +81,7 @@ class Model(NamedTuple):
         return model
 
 
-@component("model")
+@component("sckitflow.model")
 class ModelConfig(Component):
     """Everything portable about a model: what ``config.json`` holds."""
 

@@ -127,7 +127,7 @@ def _scaled_ones(
     return scale * torch.ones(shape, device=device, dtype=dtype)
 
 
-@component("time_sampler.scaled_ones")
+@component(f"{__name__}.time_sampler.scaled_ones")
 class ScaledOnesSamplerConfig(TimeSamplerConfig):
     """Test-only sampler that bakes a scale into the built callable."""
 

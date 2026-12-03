@@ -15,7 +15,7 @@ from sckitflow.data._dims import DataDimensions
 __all__ = ["MatchedTrainingConfig"]
 
 
-@component("training_method.matched")
+@component("sckitflow.training_method.matched")
 class MatchedTrainingConfig(TrainingMethodConfig):
     """Pairs each batch with ``coupling``, then trains ``method`` on the pairs."""
 

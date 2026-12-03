@@ -199,7 +199,10 @@ class TestAdaLNZeroConditioningConfig:
 
     @pytest.mark.parametrize(
         ("type_", "cls"),
-        [("nn.conditioning.film", FiLMConditioning), ("nn.conditioning.adaln_zero", AdaLNZeroConditioning)],
+        [
+            ("sckitflow.nn.conditioning.film", FiLMConditioning),
+            ("sckitflow.nn.conditioning.adaln_zero", AdaLNZeroConditioning),
+        ],
     )
     def test_registered(self, type_, cls) -> None:
         layer = BaseConditioningLayerConfig.from_spec({"type": type_}).build(

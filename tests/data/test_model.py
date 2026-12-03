@@ -6,7 +6,6 @@ import pandas as pd
 import pytest
 import torch
 from anndata import AnnData
-from modelbinder.pretrained import save_folder
 from pydantic import ValidationError
 from tests.data.shared import with_split
 
@@ -73,7 +72,7 @@ def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):
 
 def test_spec_loads_without_importing_sckitflow(tmp_path):
     """modelbinder finds the ``sckitflow.*`` ids through the ``modelbinder.components`` entry point."""
-    save_folder(tmp_path, SPEC)
+    SPEC.save_folder(tmp_path)
     code = (
         "import sys; from modelbinder.registry import ComponentConfig; "
         "assert 'sckitflow' not in sys.modules; "
@@ -84,10 +83,10 @@ def test_spec_loads_without_importing_sckitflow(tmp_path):
 
 
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):
-    save_folder(tmp_path / "not_a_model", SCHEMA)
+    SCHEMA.save_folder(tmp_path / "not_a_model")
     with pytest.raises(ValidationError, match=r"\(DataManagerConfig\) is not a ModelConfig"):
         Model.from_pretrained(tmp_path / "not_a_model", adata_small)
-    save_folder(tmp_path / "no_weights", SPEC)
+    SPEC.save_folder(tmp_path / "no_weights")
     with pytest.raises(FileNotFoundError, match="No weights named 'module'"):
         Model.from_pretrained(tmp_path / "no_weights", adata_small)
 

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import GroupEncoderConfig
 from sckitflow.data._utils import AnnDataLike, Rep, RepField, as_adatas, rep_key, with_derived_obs_stacked
+from sckitflow.data._weighting import LeafWeightingConfig, UniformWeightingConfig
 from sckitflow.data.schemas import (
     ConditionDataSchema,
     CouplingDataSchema,
@@ -556,7 +557,7 @@ class DataManager:
             # group on there is nothing to weight either -- `None` streams the whole adata uniformly.
             sel = self._selection(adatas)
             if self.group_cols:
-                weights = {key: 1.0 for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
+                weights = self._leaf_weights([key for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt])
                 controls = {key: 1.0 for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
             else:
                 weights, controls = None, None
@@ -576,10 +577,14 @@ class DataManager:
         # Controls are shared across splits, so their weights carry no split (the control link does not group
         # on it). The primary's do, one leaf per (split, group).
         control_weights = {key for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-        primary_weights: dict[str, dict[tuple, float]] = {}
+        leaves: dict[str, list[tuple[tuple, tuple]]] = {}
         for extra, key, tgt in zip(sel.extras, sel.keys, sel.is_target, strict=True):
             if tgt:
-                primary_weights.setdefault(str(extra[0]), {})[(*extra, *key)] = 1.0
+                leaves.setdefault(str(extra[0]), []).append((extra, key))
+        primary_weights: dict[str, dict[tuple, float]] = {}
+        for split_value, items in leaves.items():  # each split's loader weights its own leaves
+            weights = self._leaf_weights([key for _, key in items])
+            primary_weights[split_value] = {(*extra, *key): weights[key] for extra, key in items}
 
         return {
             split_value: Loader(
@@ -593,6 +598,11 @@ class DataManager:
             )
             for split_value, weights in primary_weights.items()
         }
+
+    def _leaf_weights(self, leaves: list[tuple]) -> dict[tuple, float]:
+        """The configured :class:`~sckitflow.data._weighting.LeafWeightingConfig` over these target leaves."""
+        weighting = self.config.leaf_weighting or UniformWeightingConfig()
+        return weighting.weights(leaves, self.group_cols)
 
     def get_eval_loader(
         self,
@@ -776,6 +786,10 @@ class DataManagerConfig(Component):
     groups_reps: dict[str, str] | None = None
     """Mapping for pre-computed representations of grouping covariates, used to initialize the target
     data schema."""
+
+    leaf_weighting: LeafWeightingConfig | None = None
+    """How often a training batch comes from each group (see :mod:`sckitflow.data._weighting`), e.g. a fixed share
+    per dataset to replay one; ``None`` draws every group equally often. Prediction walks every group regardless."""
 
     groups_encoding: dict[str, GroupEncoderConfig] | None = None
     """Mapping from each group column to a :class:`~sckitflow.data._group_encoders.GroupEncoderConfig`

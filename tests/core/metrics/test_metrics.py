@@ -89,3 +89,27 @@ def test_maximum_mean_discrepancy_vs_sklearn():
     assert np.isclose(result, result_sklearn, rtol=1e-3, atol=1e-5), (
         f"Batched result {result} does not match sklearn result {result_sklearn}"
     )
+
+
+def test_squared_energy_distance_is_cellflows_e_distance():
+    rng = np.random.default_rng(0)
+    pred, target = rng.normal(size=(40, 6)).astype(np.float32), rng.normal(1.0, size=(50, 6)).astype(np.float32)
+    sq = lambda a, b: pairwise_distances(a, b, metric="sqeuclidean").mean()
+    expected = 2 * sq(pred, target) - sq(pred, pred) - sq(target, target)
+    metric = EnergyDistance(squared=True)
+    metric.update(torch.from_numpy(pred), torch.from_numpy(target))
+    np.testing.assert_allclose(float(metric.compute()), expected, rtol=1e-4)
+
+
+def test_mean_aggregated_r_squared_is_cellflows_r_squared():
+    from sklearn.metrics import r2_score
+
+    from sckitflow.core.metrics import METRICS_REGISTRY
+
+    rng = np.random.default_rng(1)
+    groups = [(rng.normal(size=(30, 8)), rng.normal(0.5, size=(20, 8))) for _ in range(3)]
+    metric = METRICS_REGISTRY["r_squared"]()
+    for pred, target in groups:
+        metric.update(torch.tensor(pred, dtype=torch.float32), torch.tensor(target, dtype=torch.float32))
+    expected = np.mean([r2_score(target.mean(0), pred.mean(0)) for pred, target in groups])
+    np.testing.assert_allclose(float(metric.compute()), expected, rtol=1e-4)

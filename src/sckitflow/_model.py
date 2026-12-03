@@ -71,10 +71,9 @@ class Model(NamedTuple):
 
         :param revision: The Hub revision to load, for a repo id.
         :raises FileNotFoundError: If the folder holds no module weights.
+        :raises TypeError: If the folder holds a spec other than a model's.
         """
-        spec, folder = load_pretrained(path_or_repo_id, revision=revision)
-        if not isinstance(spec, ModelConfig):
-            raise TypeError(f"{path_or_repo_id} holds a {type(spec).__name__}, not a model.")
+        spec, folder = load_pretrained(path_or_repo_id, ModelConfig, revision=revision)
         model = spec.build(adata)
         load_module(model.module, folder)
         return model

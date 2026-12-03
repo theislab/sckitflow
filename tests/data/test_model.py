@@ -84,7 +84,7 @@ def test_spec_loads_without_importing_sckitflow(tmp_path):
 
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):
     save_pretrained(tmp_path / "not_a_model", SCHEMA)
-    with pytest.raises(TypeError, match="not a model"):
+    with pytest.raises(TypeError, match="holds a DataManagerConfig, not a ModelConfig"):
         Model.from_pretrained(tmp_path / "not_a_model", adata_small)
     save_pretrained(tmp_path / "no_weights", SPEC)
     with pytest.raises(FileNotFoundError, match="No weights named 'module'"):

@@ -41,7 +41,6 @@ from sckitflow.data._manager import DataManager, DataManagerConfig
 
 if TYPE_CHECKING:
     import torch
-    from huggingface_hub import ModelCard
 
     from sckitflow.data._dims import DataDimensions
     from sckitflow.data._utils import AnnDataLike
@@ -94,12 +93,12 @@ class ModelConfig(ComponentConfig):
     training: TrainingMethodConfig
     inference: InferenceMethodConfig | None = None
 
-    def generate_model_card(self) -> ModelCard:
+    def generate_model_card(self) -> str:
         """The folder's ``README.md``: a sckitflow model, with the sckitflow version that saved it."""
-        card = super().generate_model_card()
-        card.data.library_name = "sckitflow"
-        card.text = f"\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`. Saved with sckitflow {version('sckitflow')}.\n"
-        return card
+        return (
+            "---\nlibrary_name: sckitflow\n---\n\n"
+            f"Load with `sckitflow.Model.from_pretrained(repo_id, adata)`. Saved with sckitflow {version('sckitflow')}.\n"
+        )
 
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""

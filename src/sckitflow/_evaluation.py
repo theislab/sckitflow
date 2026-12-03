@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from itertools import batched
 from pathlib import Path
 from typing import Literal
 
@@ -11,7 +12,7 @@ import numpy as np
 import pandas as pd
 import torch
 from anndata.acc import A
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
 from scipy.sparse import issparse
 from torch import nn
 
@@ -25,10 +26,13 @@ class DecoderConfig(BaseModel):
     type: Literal["mlp"]
     path: Path
 
-    def build(self, root: Path, genes: pd.Index) -> nn.Module:
+    def build(self, root: Path, genes: pd.Index | None) -> tuple[nn.Module, pd.Index]:
         """Load the checkpoint and check its gene order against the measured profiles."""
         blob = torch.load(root / self.path, weights_only=True, map_location="cpu")
-        if not pd.Index(blob["gene_ids"]).equals(genes):
+        decoder_genes = pd.Index(blob["gene_ids"])
+        if decoder_genes.empty or not decoder_genes.is_unique:
+            raise ValueError(f"{self.path} must list a unique gene ID for each output")
+        if genes is not None and not decoder_genes.equals(genes):
             raise ValueError(f"{self.path} has a different gene axis from the measured profiles")
         state = blob["state_dict"]
         layers: list[nn.Module] = []
@@ -44,7 +48,9 @@ class DecoderConfig(BaseModel):
         layers.append(nn.Linear(inputs, width))
         net = nn.Sequential(*layers)
         net.load_state_dict(state)
-        return net.eval().requires_grad_(False)
+        if width != len(decoder_genes):
+            raise ValueError(f"{self.path} has {width} outputs and {len(decoder_genes)} gene IDs")
+        return net.eval().requires_grad_(False), decoder_genes
 
 
 class EvaluationConfig(BaseModel):
@@ -58,10 +64,16 @@ class EvaluationConfig(BaseModel):
     control_key: str | None = None
     key_columns: tuple[str, ...] | None = None
     measured: RepField
-    measured_names: Path | None = None
+    measured_names: Literal["decoder"] | Path | None = None
     decoder: DecoderConfig | None = None
     expected_cells_sha1: str | None = None
     deg_top_k: tuple[PositiveInt, ...] = ()
+
+    @model_validator(mode="after")
+    def _check_genes(self):
+        if self.measured_names == "decoder" and self.decoder is None:
+            raise ValueError("measured_names: decoder requires a decoder")
+        return self
 
     def required_fields(self) -> list:
         """Return the fields used exclusively by evaluation."""
@@ -87,9 +99,9 @@ def _read_rows(parts, rep, rows):
         if not select.any():
             continue
         indices, inverse = np.unique(rows[select] - lo, return_inverse=True)
-        array = part[rep]
-        if array is None:
+        if not rep.isin(part):
             raise ValueError(f"source is missing {rep!r}")
+        array = part[rep]
         values = array.oindex[indices] if hasattr(array, "oindex") else array[indices]
         if issparse(values):
             values = values.toarray()
@@ -188,12 +200,18 @@ def evaluate(model, parts, config: EvaluationConfig, *, root: Path, output: Path
         raise ValueError("evaluation requires an inference method")
     model.module.eval()
     param = next(model.module.parameters())
-    genes = (
-        pd.Index((root / config.measured_names).read_text().splitlines())
-        if config.measured_names
-        else parts[0].var_names
-    )
-    decoder = config.decoder.build(root, genes).to(device=param.device) if config.decoder else nn.Identity()
+    if config.measured_names == "decoder":
+        genes = None
+    elif config.measured_names is not None:
+        genes = pd.Index((root / config.measured_names).read_text().splitlines())
+    else:
+        genes = parts[0].var_names
+        if any(not part.var_names.equals(genes) for part in parts[1:]):
+            raise ValueError("the measured gene axis differs between sources; supply its name and order")
+    decoder = nn.Identity()
+    if config.decoder is not None:
+        decoder, genes = config.decoder.build(root, genes)
+        decoder = decoder.to(device=param.device)
     picks = _draws(model, parts, config)
     loader = model.manager.get_eval_loader(
         parts,
@@ -207,34 +225,47 @@ def evaluate(model, parts, config: EvaluationConfig, *, root: Path, output: Path
     rows = []
     digests = {}
     source_rep = model.spec.data.source_sample_rep or model.spec.data.target_sample_rep
-    for step, leaf in loader:
-        key, target_rows, control_rows = picks[leaf]
-        source = _read_rows(parts, source_rep, control_rows).to(param)
-        target_genes = _read_rows(parts, config.measured, target_rows)
-        control_genes = _read_rows(parts, config.measured, control_rows)
-        step["source_state"], step["n_obs"] = source, len(source)
-        rng = torch.Generator(device=param.device).manual_seed(_seed(config.seed, "predict", key))
-        predicted = model.inference_method.predict(step, generator=rng).X
-        predicted = decoder(torch.as_tensor(predicted, device=param.device, dtype=param.dtype)).cpu()
-        baseline = decoder(source).cpu()
-        if predicted.shape[1] != len(genes) or target_genes.shape[1] != len(genes):
-            raise ValueError("measured profiles and decoder outputs must share a gene axis")
-        true_delta = target_genes.mean(dim=0) - control_genes.mean(dim=0)
-        digest = hashlib.sha1(target_genes.numpy().tobytes() + control_genes.numpy().tobytes()).hexdigest()
-        digests["|".join(map(str, key))] = digest
-        row = dict(zip(loader.group_cols, leaf, strict=True), cells_sha1=digest)
-        row["delta_pearson_recon"] = _pearson(predicted.mean(dim=0) - baseline.mean(dim=0), true_delta)
-        row["delta_pearson_recon_identity"] = 0.0
-        if config.deg_top_k:
-            largest = max(config.deg_top_k)
-            truth = _top_degs(target_genes, control_genes, largest)
-            for tag, values in (("", predicted), ("_identity", baseline)):
-                ranked = _top_degs(values, control_genes, largest)
-                for k in config.deg_top_k:
-                    actual, called = set(truth[:k]), set(ranked[:k])
-                    n_total = len(actual) + len(called)
-                    row[f"deg_dice_{k}{tag}"] = 2 * len(actual & called) / n_total if n_total else 0.0
-        rows.append(row)
+    # Coalesce disk reads for several conditions, with a bound on the dense working set.
+    for batch in batched(loader, 16):
+        keys, targets, controls = zip(*(picks[leaf] for _, leaf in batch), strict=True)
+        measured = _read_rows(parts, config.measured, np.concatenate((*targets, *controls)))
+        target_batches, control_batches = measured.split(
+            (len(batch) * config.target_cells, len(batch) * config.control_cells)
+        )
+        source_batches = _read_rows(parts, source_rep, np.concatenate(controls)).split(config.control_cells)
+        inputs = zip(
+            batch,
+            keys,
+            source_batches,
+            target_batches.split(config.target_cells),
+            control_batches.split(config.control_cells),
+            strict=True,
+        )
+        for (step, leaf), key, source, target_genes, control_genes in inputs:
+            source = source.to(param)
+            step["source_state"], step["n_obs"] = source, len(source)
+            rng = torch.Generator(device=param.device).manual_seed(_seed(config.seed, "predict", key))
+            predicted = model.inference_method.predict(step, generator=rng).X
+            predicted = decoder(torch.as_tensor(predicted, device=param.device, dtype=param.dtype)).cpu()
+            baseline = decoder(source).cpu()
+            if predicted.shape[1] != len(genes) or target_genes.shape[1] != len(genes):
+                raise ValueError("measured profiles and decoder outputs must share a gene axis")
+            true_delta = target_genes.mean(dim=0) - control_genes.mean(dim=0)
+            digest = hashlib.sha1(target_genes.numpy().tobytes() + control_genes.numpy().tobytes()).hexdigest()
+            digests["|".join(map(str, key))] = digest
+            row = dict(zip(loader.group_cols, leaf, strict=True), cells_sha1=digest)
+            row["delta_pearson_recon"] = _pearson(predicted.mean(dim=0) - baseline.mean(dim=0), true_delta)
+            row["delta_pearson_recon_identity"] = 0.0
+            if config.deg_top_k:
+                largest = max(config.deg_top_k)
+                truth = _top_degs(target_genes, control_genes, largest)
+                for tag, values in (("", predicted), ("_identity", baseline)):
+                    ranked = _top_degs(values, control_genes, largest)
+                    for k in config.deg_top_k:
+                        actual, called = set(truth[:k]), set(ranked[:k])
+                        n_total = len(actual) + len(called)
+                        row[f"deg_dice_{k}{tag}"] = 2 * len(actual & called) / n_total if n_total else 0.0
+            rows.append(row)
     if len(rows) != len(picks):
         raise ValueError(f"scored {len(rows)} of {len(picks)} conditions; check the controls and group columns")
     cells_sha1 = hashlib.sha1("".join(f"{key}={digests[key]};" for key in sorted(digests)).encode()).hexdigest()
@@ -247,5 +278,5 @@ def evaluate(model, parts, config: EvaluationConfig, *, root: Path, output: Path
     scores.update(cells_sha1=cells_sha1, n_conditions=len(rows))
     table.to_csv(output / f"{config.split}_conditions.csv", index=False)
     (output / f"{config.split}_metrics.json").write_text(json.dumps(scores, indent=2, allow_nan=False) + "\n")
-    if config.expected_cells_sha1 and not cells_sha1.startswith(config.expected_cells_sha1):
+    if config.expected_cells_sha1 and cells_sha1 != config.expected_cells_sha1:
         raise ValueError(f"scored cells SHA-1 {cells_sha1}, expected {config.expected_cells_sha1}")

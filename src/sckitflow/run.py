@@ -210,7 +210,7 @@ def _write_run_config(config: RunConfig, root: Path, output: Path) -> None:
         (evaluation, "measured_names"),
         (evaluation.get("decoder") or {}, "path"),
     ):
-        if section.get(key) is not None:
+        if section.get(key) is not None and (key != "measured_names" or section[key] != "decoder"):
             section[key] = str((root / section[key]).resolve())
     (output / "run.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False))
 

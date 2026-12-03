@@ -28,6 +28,6 @@ For multiple stores, put `dataset` and `cell_line` in `model.data.groups` to mat
 
 ## Held-out evaluation
 
-Set `evaluation.measured` to the measured gene profiles, with the same gene order as the decoder. By default, evaluation takes the gene axis from the store's `var_names`. Use `measured_names` for a representation with its own ordered gene axis. A latent-space flow can configure `decoder: {type: mlp, path: decoder.pt}` for a frozen MLP checkpoint containing weights and gene IDs.
+Set `evaluation.measured` to the measured gene profiles, with the same gene order as the decoder. By default, evaluation takes the gene axis from the store's `var_names`. Use `measured_names` for a representation with its own ordered gene axis. A latent-space flow can configure `decoder: {type: mlp, path: decoder.pt}` for a frozen MLP checkpoint containing weights and gene IDs. When a measured representation was written in the decoder's gene order, declare that layout with `measured_names: decoder`.
 
 Evaluation sorts cells by observation name before making seeded draws for each condition. It reports gene-space delta Pearson correlation, an identity baseline, and `cells_sha1` for the measured target and control draws. Set `expected_cells_sha1` to verify a replication against the reference draws. Install `sckitflow[evaluation]` to use Scanpy for optional DEG Dice scores configured by `deg_top_k`.

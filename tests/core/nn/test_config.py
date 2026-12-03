@@ -7,7 +7,7 @@ A test-local subclass, ``_ProbeConfig``, is used as a probe because
 
 The contract tested here:
 
-* ``ModuleConfig`` is a ``Component`` subclass (so ``@component`` can
+* ``ModuleConfig`` is a ``ComponentConfig`` subclass (so ``@component`` can
   recognise descendants, and ``@component``-decorated subclasses remain
   instantiable).
 * Direct instantiation is rejected (family base).
@@ -15,11 +15,11 @@ The contract tested here:
 * ``build`` returns a ``torch.nn.Module``.
 * Subclass return types can narrow covariantly — ``_ProbeConfig.build``
   returns ``torch.nn.Linear``, which is a ``Module`` subtype.
-* Metaclass composition (``Protocol`` + ``Component`` + pydantic) does not
+* Metaclass composition (``Protocol`` + ``ComponentConfig`` + pydantic) does not
   break subclass construction.
 
-If ``ModuleConfig`` is ever refactored (e.g. from ``Protocol + Component``
-to ``Component + ABC``), the ``TestModuleConfigBaseClassFlavor`` class
+If ``ModuleConfig`` is ever refactored (e.g. from ``Protocol + ComponentConfig``
+to ``ComponentConfig + ABC``), the ``TestModuleConfigBaseClassFlavor`` class
 adapts to the change automatically; the rest of the file only pins the
 behavioural contract.
 """
@@ -30,7 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core.nn._config import ModuleConfig
 
@@ -63,12 +63,12 @@ def _probe_cfg() -> _ProbeConfig:
 
 class TestModuleConfigBase:
     def test_is_a_component(self) -> None:
-        """``ModuleConfig`` must be a ``Component`` subclass, otherwise the
+        """``ModuleConfig`` must be a ``ComponentConfig`` subclass, otherwise the
         ``@component`` decorator won't recognise descendants and pydantic
         field declaration (``output_dim: int``, ...) won't apply.
         """
 
-        assert issubclass(ModuleConfig, Component)
+        assert issubclass(ModuleConfig, ComponentConfig)
 
     def test_cannot_instantiate_directly(self) -> None:
         """``build`` is abstract, so Python's ABC check rejects direct instantiation."""
@@ -119,7 +119,7 @@ class TestModuleConfigViaProbe:
 
     def test_subclass_instantiates(self) -> None:
         """Metaclass composition must not break subclass construction. If
-        ``Protocol`` + ``Component`` + pydantic broke under
+        ``Protocol`` + ``ComponentConfig`` + pydantic broke under
         ``@component``, this is where it would show.
         """
         cfg = _probe_cfg()
@@ -171,8 +171,8 @@ class TestModuleConfigBaseClassFlavor:
     * ``Protocol`` without ``@runtime_checkable`` → ``isinstance`` raises.
     * ``ABC`` or plain class                    → ``isinstance`` works.
 
-    This lets the tests survive a refactor from ``Protocol + Component``
-    to ``Component + ABC`` without manual edits.
+    This lets the tests survive a refactor from ``Protocol + ComponentConfig``
+    to ``ComponentConfig + ABC`` without manual edits.
     """
 
     def test_isinstance_behaviour_matches_flavor(self) -> None:
@@ -211,7 +211,7 @@ class TestModuleConfigRegistry:
         decorator).
         """
 
-        assert type(Component.from_spec({"type": _ProbeConfig.__type_id__})) is _ProbeConfig
+        assert type(ComponentConfig.from_spec({"type": _ProbeConfig.__type_id__})) is _ProbeConfig
 
     def test_subclass_round_trips_through_pydantic(self) -> None:
         """Pydantic's ``model_dump`` / ``model_validate`` must work through

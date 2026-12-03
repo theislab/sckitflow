@@ -12,7 +12,7 @@ from functools import partial
 from typing import ClassVar
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 __all__ = [
     "SamplerConfig",
@@ -23,7 +23,7 @@ __all__ = [
 ]
 
 
-class SamplerConfig(Component):
+class SamplerConfig(ComponentConfig):
     """Shared base of the sampler families. ``build`` returns ``fn`` with the fields bound."""
 
     fn: ClassVar[Callable[..., torch.Tensor]]

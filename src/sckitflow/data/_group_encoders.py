@@ -1,4 +1,4 @@
-"""Serializable group encoders built on :class:`modelbinder.registry.Component`.
+"""Serializable group encoders built on :class:`modelbinder.registry.ComponentConfig`.
 
 Each encoder is a frozen model of plain scalars -- no callables -- so it pickles trivially, compares by
 value, AND exports a portable ``{type, version, **fields}`` spec via ``.to_spec()`` (round-tripped with
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import numpy as np
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 from pydantic import AfterValidator, Field
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
 
@@ -60,7 +60,7 @@ class GroupEncoderContext:
     data: np.ndarray
 
 
-class GroupEncoderConfig(Component):
+class GroupEncoderConfig(ComponentConfig):
     """Family base for serializable group encoders. ``build(context)`` returns the fitted transformer."""
 
     def build(self, context: GroupEncoderContext) -> TargetCovariatesEncoderCls:

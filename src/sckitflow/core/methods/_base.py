@@ -10,7 +10,7 @@ import inspect
 from typing import Any, Protocol, runtime_checkable
 
 import torch
-from modelbinder.registry import Component
+from modelbinder.registry import ComponentConfig
 
 from sckitflow._samplers import (
     IsotropicGaussianNoiseSamplerConfig,
@@ -73,7 +73,7 @@ class SupportsInference(Protocol):
     def predict(self, step_data: StepData, *, generator: torch.Generator) -> PredictionData: ...
 
 
-class TrainingMethodConfig(Component):
+class TrainingMethodConfig(ComponentConfig):
     """Family base for anything that configures a training method."""
 
     def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsTraining:
@@ -81,7 +81,7 @@ class TrainingMethodConfig(Component):
         raise NotImplementedError
 
 
-class InferenceMethodConfig(Component):
+class InferenceMethodConfig(ComponentConfig):
     """Family base for anything that configures an inference method."""
 
     def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsInference:
@@ -154,7 +154,7 @@ class AbstractMethod:
         return _placement_of(self.module)[1]
 
 
-class FlowMethodConfig(Component):
+class FlowMethodConfig(ComponentConfig):
     """The flow configuration every flow method shares; each method's config extends it.
 
     Only configs are accepted, never live objects or raw callables, so ``Model.save_pretrained`` can

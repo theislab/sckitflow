@@ -26,8 +26,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import load_module, load_pretrained, save_pretrained
-from modelbinder.registry import Component, component
+from modelbinder.pretrained import load_module, save_pretrained
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core.methods._base import (
     InferenceMethodConfig,
@@ -71,16 +71,16 @@ class Model(NamedTuple):
 
         :param revision: The Hub revision to load, for a repo id.
         :raises FileNotFoundError: If the folder holds no module weights.
-        :raises TypeError: If the folder holds a spec other than a model's.
+        :raises pydantic.ValidationError: If the folder holds a spec other than a model's.
         """
-        spec, folder = load_pretrained(path_or_repo_id, ModelConfig, revision=revision)
+        spec, folder = ModelConfig.load_pretrained(path_or_repo_id, revision=revision)
         model = spec.build(adata)
         load_module(model.module, folder)
         return model
 
 
 @component("sckitflow.model")
-class ModelConfig(Component):
+class ModelConfig(ComponentConfig):
     """Everything portable about a model: what ``config.json`` holds."""
 
     data: DataManagerConfig

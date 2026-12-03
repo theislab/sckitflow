@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, model_validator
 
 from sckitflow._samplers import NoiseSamplerConfig
@@ -21,7 +21,7 @@ __all__ = [
 ]
 
 
-class PathConfig(Component):
+class PathConfig(ComponentConfig):
     r"""Family base for probability path configurations.
 
     Holds the parameters shared by every probability path — the noise strength :math:`\sigma` and an optional

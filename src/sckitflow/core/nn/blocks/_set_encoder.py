@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core._types import MappedTensor
 from sckitflow.core._utils import make_concatenation_possible
@@ -212,7 +212,7 @@ class SetEncoder(torch.nn.Module):
 
 
 @component("sckitflow.nn.composite.set_encoder")
-class SetEncoderConfig(Component):
+class SetEncoderConfig(ComponentConfig):
     """Configuration class for set encoders."""
 
     output_dim: int

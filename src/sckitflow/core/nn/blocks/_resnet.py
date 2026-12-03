@@ -2,7 +2,7 @@ from collections import OrderedDict
 from typing import Any
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow._constants import DEFAULT_NUM_RESNET_LAYERS
 from sckitflow._types import ActivationId
@@ -225,7 +225,7 @@ class ResNet(torch.nn.Module):
 
 
 @component("sckitflow.nn.resnet")
-class ResNetConfig(Component):
+class ResNetConfig(ComponentConfig):
     num_resnet_layers: int | None = None
     output_dim: int | None = None
     activation_cls: ActivationId | None = None

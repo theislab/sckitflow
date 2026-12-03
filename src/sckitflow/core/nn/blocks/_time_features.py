@@ -4,7 +4,7 @@ from functools import partial
 from typing import ClassVar, Protocol, overload
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow._constants import PI
 from sckitflow.core._utils import ensure_2d_tensor_with_singleton_trailing_dim
@@ -97,7 +97,7 @@ class TimeFeaturesFn(Protocol):
     def __call__(self, t: torch.Tensor, n_time_features: int, max_period: int) -> torch.Tensor: ...
 
 
-class TimeFeaturesConfig(Component):
+class TimeFeaturesConfig(ComponentConfig):
     fn: ClassVar[TimeFeaturesFn]
     n_time_features: int
 

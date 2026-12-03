@@ -101,15 +101,15 @@ class TestBaseConditioningLayer:
 
 class TestBaseConditioningLayerConfig:
     def test_is_a_component(self) -> None:
-        from modelbinder.registry import Component
+        from modelbinder.registry import ComponentConfig
 
-        assert issubclass(BaseConditioningLayerConfig, Component)
+        assert issubclass(BaseConditioningLayerConfig, ComponentConfig)
 
     def test_build_is_defined(self) -> None:
         assert callable(BaseConditioningLayerConfig.build)
 
     def test_base_config_not_directly_instantiable(self) -> None:
-        """modelbinder's ``Component`` refuses to instantiate non-decorated
+        """modelbinder's ``ComponentConfig`` refuses to instantiate non-decorated
         subclasses ("family base"). Documented behaviour; not a bug in this
         module — it just means ``build`` cannot be called on the base itself.
         """

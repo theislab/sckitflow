@@ -14,7 +14,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import ClassVar
 
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core._types import MatchFn, MatchFnOut, ScaleMethod
 from sckitflow.core.coupling._coupling import independent_coupling, ot_linear_coupling, ot_quadratic_coupling
@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 
-class CouplingConfig(Component):
+class CouplingConfig(ComponentConfig):
     """Family base for the couplings. ``build`` binds ``method`` and every field to ``fn`` as keyword arguments.
 
     Field defaults must equal ``fn``'s, which the tests check.

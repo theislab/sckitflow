@@ -3,7 +3,7 @@ from collections.abc import Callable
 from typing import ClassVar
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core.nn.blocks._functional import FunctionalModule
 
@@ -110,7 +110,7 @@ class SeedAttentionPooling(BasePoolingLayer, _AttentionPooling):
         return self._output_dim
 
 
-class AttentionPoolingConfig(Component):
+class AttentionPoolingConfig(ComponentConfig):
     num_heads: int = 8
     dropout_rate: float = 0.0
 
@@ -142,7 +142,7 @@ class _AggregationPooling(BasePoolingLayer, FunctionalModule):
         return self._output_dim
 
 
-class _AggregationPoolingConfig(Component):
+class _AggregationPoolingConfig(ComponentConfig):
     fn: ClassVar[Callable[[torch.Tensor, int], torch.Tensor]]
 
     def build(self, input_dim: int) -> torch.nn.Module:

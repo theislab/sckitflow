@@ -18,7 +18,7 @@ model reads back under the package versions that saved it.
     lightning.Trainer(max_steps=1000).fit(plan, datamodule=datamodule)
     model.save_pretrained("./model")
 
-    model = Model.from_pretrained("./model", adata)  # a bare "model" would be read as a Hub repo id
+    model = Model.from_pretrained("./model", adata)  # "./" keeps a missing folder from being looked up on the Hub
 """
 
 from __future__ import annotations

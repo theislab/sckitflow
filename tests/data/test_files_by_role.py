@@ -68,14 +68,11 @@ def test_the_linear_term_needs_one_width():
     ctrl, pert = _split_files()
     ctrl.obsm["K"] = np.ones((ctrl.n_obs, 4), "float32")
     pert.obsm["K"] = np.ones((pert.n_obs, 6), "float32")
-    dm = DataManagerConfig(
-        **{
-            **_manager().config.model_dump(),
-            "source_rep_quad": None,
-            "target_rep_quad": None,
-            "rep_lin": "obsm.K",
-        }
-    ).build()
+    dm = (
+        _manager()
+        .config.model_copy(update={"source_rep_quad": None, "target_rep_quad": None, "rep_lin": "obsm.K"})
+        .build()
+    )
     with pytest.raises(
         ValueError, match=r"A\.obsm\[.K.\] \(rep_lin\) is 4 wide in AnnData 0 \(sources\), 6 wide in AnnData 1"
     ):
@@ -88,7 +85,7 @@ def test_the_state_may_differ_in_width_across_sides():
     ctrl, pert = _split_files()
     ctrl.obsm["K"] = np.ones((ctrl.n_obs, 4), "float32")
     pert.obsm["K"] = np.ones((pert.n_obs, 6), "float32")
-    dm = DataManagerConfig(**{**_manager().config.model_dump(), "target_sample_rep": "obsm.K"}).build()
+    dm = _manager().config.model_copy(update={"target_sample_rep": "obsm.K"}).build()
     batch = next(iter(dm.get_dataloaders([ctrl, pert], batch_size=8)["train"]))
     assert batch["source_state"].shape[-1] == 4 and batch["target_state"].shape[-1] == 6
 
@@ -122,7 +119,7 @@ def test_a_side_quad_needs_one_width_across_its_files():
 def test_the_same_width_with_other_genes_is_refused_not_read_as_another_space():
     ctrl, pert = _split_files()
     ctrl.var_names = list(reversed(ctrl.var_names))  # same genes, other order: misaligned, not another space
-    dm = DataManagerConfig(**{**_manager().config.model_dump(), "target_sample_rep": "X"}).build()
+    dm = _manager().config.model_copy(update={"target_sample_rep": "X"}).build()
     with pytest.raises(ValueError, match=r"the same width but different feature names.*`source_sample_rep`"):
         dm.get_data_dimensionalities([ctrl, pert])
 
@@ -131,6 +128,6 @@ def test_the_linear_term_width_is_checked_with_the_dimensions():
     ctrl, pert = _split_files()
     ctrl.obsm["K"] = np.ones((ctrl.n_obs, 4), "float32")
     pert.obsm["K"] = np.ones((pert.n_obs, 6), "float32")
-    dm = DataManagerConfig(**{**_manager().config.model_dump(), "rep_lin": "obsm.K"}).build()
+    dm = _manager().config.model_copy(update={"rep_lin": "obsm.K"}).build()
     with pytest.raises(ValueError, match=r"`rep_lin` \(A\.obsm\[.K.\]\) has different widths.*quadratic terms alone"):
         dm.get_data_dimensionalities([ctrl, pert])

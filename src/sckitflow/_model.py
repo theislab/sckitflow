@@ -16,9 +16,9 @@ model reads back under the package versions that saved it.
     datamodule = FlowDataModule(model.manager, model.dims, adata, batch_size=256)
     plan = TrainingPlan(model.training_method, torch.optim.Adam(model.module.parameters()))
     lightning.Trainer(max_steps=1000).fit(plan, datamodule=datamodule)
-    model.save_pretrained("model")
+    model.save_pretrained("./model")
 
-    model = Model.from_pretrained("model", adata)
+    model = Model.from_pretrained("./model", adata)  # a bare "model" would be read as a Hub repo id
 """
 
 from __future__ import annotations

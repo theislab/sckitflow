@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pandas as pd
 import pytest
@@ -68,12 +70,24 @@ def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):
     assert restored.data_dims.state_dim == datamodule.data_dims.state_dim
 
 
+def test_spec_loads_without_importing_sckitflow(tmp_path):
+    """modelbinder finds the ``sckitflow.*`` ids through the ``modelbinder.components`` entry point."""
+    save_pretrained(tmp_path, SPEC)
+    code = (
+        "import sys; from modelbinder.pretrained import load_pretrained; "
+        "assert 'sckitflow' not in sys.modules; "
+        "print(type(load_pretrained(sys.argv[1])[0]).__qualname__)"
+    )
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "ModelConfig"
+
+
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):
     save_pretrained(tmp_path / "not_a_model", SCHEMA)
     with pytest.raises(TypeError, match="not a model"):
         Model.from_pretrained(tmp_path / "not_a_model", adata_small)
     save_pretrained(tmp_path / "no_weights", SPEC)
-    with pytest.raises(ValueError, match="no module weights"):
+    with pytest.raises(FileNotFoundError, match="No weights named 'module'"):
         Model.from_pretrained(tmp_path / "no_weights", adata_small)
 
 

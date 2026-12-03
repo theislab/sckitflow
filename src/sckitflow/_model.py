@@ -5,7 +5,7 @@ predicts. How one training run goes (optimizer, seeds, batch size, steps, the sp
 the experiment's business and stays out, so a saved model loads with sckitflow alone.
 
 A saved model is :mod:`modelbinder.pretrained`'s folder: ``config.json`` holds ``ModelConfig.to_spec()`` and
-``module/model.safetensors`` the module's ``state_dict``. Nothing is pickled. Share it with
+``module/model.safetensors`` the module's weights. Nothing is pickled. Share it with
 ``huggingface_hub.HfApi().upload_folder(repo_id=..., folder_path=path)`` and load it back by its repo id. A
 model reads back under the package versions that saved it.
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import load_pretrained, save_pretrained
+from modelbinder.pretrained import load_module, load_pretrained, save_pretrained
 from modelbinder.registry import Component, component
 
 from sckitflow.core.methods._base import (
@@ -63,21 +63,20 @@ class Model(NamedTuple):
         :raises FileExistsError: If ``path`` holds a model and ``overwrite`` is `False`.
         :raises modelbinder.registry.PortabilityError: If the spec holds a live object, before anything is written.
         """
-        save_pretrained(path, self.spec, {"module": self.module.state_dict()}, overwrite=overwrite)
+        save_pretrained(path, self.spec, {"module": self.module}, overwrite=overwrite)
 
     @classmethod
     def from_pretrained(cls, path_or_repo_id: str | Path, adata: AnnDataLike, *, revision: str | None = None) -> Model:
         """Rebuilds a model from a folder or a Hub repo id, sized by ``adata`` under the saved schema.
 
         :param revision: The Hub revision to load, for a repo id.
+        :raises FileNotFoundError: If the folder holds no module weights.
         """
-        spec, states = load_pretrained(path_or_repo_id, revision=revision)
+        spec, folder = load_pretrained(path_or_repo_id, revision=revision)
         if not isinstance(spec, ModelConfig):
             raise TypeError(f"{path_or_repo_id} holds a {type(spec).__name__}, not a model.")
-        if "module" not in states:
-            raise ValueError(f"{path_or_repo_id} holds no module weights (no module/model.safetensors).")
         model = spec.build(adata)
-        model.module.load_state_dict(states["module"])
+        load_module(model.module, folder)
         return model
 
 

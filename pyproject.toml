@@ -24,7 +24,7 @@ dependencies = [
   "anndata>=0.13",      # annbatch streams via the anndata>=0.13 acc reference system
   "boundannbatch>=0.2", # annbatch-native streaming data layer
   "lightning>=2.2",     # the training loop, optimizer stepping and logging
-  "modelbinder>=0.1",   # the component registry and Hub save/load
+  "modelbinder>=0.3",   # the component registry and Hub save/load
   "numpy>=1.26",
   "pandas>=2",
   "pot>=0.9",

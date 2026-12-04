@@ -11,7 +11,6 @@
 
     Model
     ModelConfig
-    predict_adata
 ```
 
 ## `sckitflow.data`
@@ -69,6 +68,7 @@
     :toctree: generated
 
     training.TrainingPlan
+    training.predict_adata
 ```
 
 ## `sckitflow.core.methods`

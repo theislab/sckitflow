@@ -97,7 +97,6 @@ class FakeInference:
 
 def fake_datamodule(loader, feature_names):
     dm = MagicMock()
-    dm.dtype = torch.float32
     dm.data_dims = MagicMock(feature_names=list(feature_names))
     dm.dm.get_eval_loader.return_value = loader
     return dm
@@ -321,7 +320,7 @@ class TestPredictAdataNoBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=None)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=None)
 
         assert [c["n_obs"] for c in inf.calls] == [20]
 
@@ -337,7 +336,7 @@ class TestPredictAdataNoBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=None)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=None)
 
         assert [c["n_obs"] for c in inf.calls] == [5, 7, 3]
 
@@ -350,7 +349,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         assert [c["n_obs"] for c in inf.calls] == [100, 100]
 
@@ -361,7 +360,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         assert [c["n_obs"] for c in inf.calls] == [100, 100, 50]
 
@@ -372,7 +371,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=50)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=50)
 
         assert [c["n_obs"] for c in inf.calls] == [50]
 
@@ -383,7 +382,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=1000)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=1000)
 
         assert [c["n_obs"] for c in inf.calls] == [20]
 
@@ -398,7 +397,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=4)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         # group 1: 100, 100, 50; group 2: 100, 20
         assert [c["n_obs"] for c in inf.calls] == [100, 100, 50, 100, 20]
@@ -426,7 +425,7 @@ class TestPredictAdataBatching:
             patch.object(predict_module, "prediction_record", side_effect=fake_record),
             patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()),
         ):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         assert len(captured) == 1
         assert captured[0]["X_shape"] == (n_obs, 4)
@@ -456,7 +455,7 @@ class TestPredictAdataBatching:
             patch.object(predict_module, "prediction_record", side_effect=fake_record),
             patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()),
         ):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         reassembled = captured[0]
         expected = torch.arange(n_obs, dtype=torch.float32).unsqueeze(1).expand(n_obs, 4)
@@ -466,13 +465,13 @@ class TestPredictAdataBatching:
         dm = fake_datamodule(FakeLoader([]), ["f0"])
         inf = FakeInference()
         with pytest.raises(ValueError, match="batch_size must be positive"):
-            predict_adata(dm, inf, MagicMock(), batch_size=0)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=0)
 
     def test_negative_batch_size_raises(self):
         dm = fake_datamodule(FakeLoader([]), ["f0"])
         inf = FakeInference()
         with pytest.raises(ValueError, match="batch_size must be positive"):
-            predict_adata(dm, inf, MagicMock(), batch_size=-1)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=-1)
 
     def test_empty_loader(self):
         loader = FakeLoader([])
@@ -480,7 +479,7 @@ class TestPredictAdataBatching:
         inf = FakeInference(n_features=2)
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()) as mock_pta:
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         assert inf.calls == []
         mock_pta.assert_called_once()
@@ -496,7 +495,7 @@ class TestPredictAdataBatching:
         assert inf.module.training is True
 
         with patch.object(predict_module, "predictions_to_adata", return_value=MagicMock()):
-            predict_adata(dm, inf, MagicMock(), batch_size=None)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=None)
 
         assert inf.module.training is True
 
@@ -513,6 +512,6 @@ class TestPredictAdataBatching:
         inf.module.train(True)
 
         with pytest.raises(RuntimeError, match="boom"):
-            predict_adata(dm, inf, MagicMock(), batch_size=100)
+            predict_adata(dm.dm, dm.data_dims, inf, MagicMock(), batch_size=100)
 
         assert inf.module.training is True

@@ -68,14 +68,22 @@ class Model(NamedTuple):
         self.spec.save_folder(path, {"module": self.module}, overwrite=overwrite)
 
     @classmethod
-    def from_pretrained(cls, path_or_repo_id: str | Path, adata: AnnDataLike, *, revision: str | None = None) -> Model:
+    def from_pretrained(
+        cls,
+        path_or_repo_id: str | Path,
+        adata: AnnDataLike,
+        *,
+        revision: str | None = None,
+        subfolder: str | None = None,
+    ) -> Model:
         """Rebuilds a model from a folder or a Hub repo id, sized by ``adata`` under the saved schema.
 
         :param revision: The Hub revision to load, for a repo id.
+        :param subfolder: A model saved inside the folder or repo, e.g. ``"model"`` in a run that keeps it there.
         :raises FileNotFoundError: If the folder holds no module weights.
         :raises pydantic.ValidationError: If the folder holds a spec other than a model's.
         """
-        spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision)
+        spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision, subfolder=subfolder)
         model = spec.build(adata)
         load_modules(folder, {"module": model.module})
         return model

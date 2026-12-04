@@ -56,6 +56,12 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     assert loaded.inference_method is not None
 
 
+def test_loads_a_model_saved_inside_a_run_folder(tmp_path, adata_small: AnnData):
+    adata = _split(adata_small)
+    SPEC.build(adata).save_pretrained(tmp_path / "model")
+    assert Model.from_pretrained(tmp_path, adata, subfolder="model").spec == SPEC
+
+
 def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):
     """The schema travels as a spec, so the state loads without unpickling."""
     adata = _split(adata_small)

@@ -26,8 +26,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import load_module
-from modelbinder.registry import ComponentConfig, component
+from modelbinder.pretrained import PretrainedConfig, load_module
+from modelbinder.registry import component
 
 from sckitflow.core.methods._base import (
     InferenceMethodConfig,
@@ -77,12 +77,12 @@ class Model(NamedTuple):
         """
         spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision)
         model = spec.build(adata)
-        load_module(model.module, folder)
+        load_module(model.module, folder, "module")
         return model
 
 
 @component("sckitflow.model")
-class ModelConfig(ComponentConfig):
+class ModelConfig(PretrainedConfig):
     """Everything portable about a model: what ``config.json`` holds."""
 
     data: DataManagerConfig

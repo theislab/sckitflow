@@ -75,18 +75,19 @@ def test_spec_loads_without_importing_sckitflow(tmp_path):
     """modelbinder finds the ``sckitflow.*`` ids, the surrogate ones included, through the entry point."""
     SPEC.save_folder(tmp_path)
     code = (
-        "import sys; from modelbinder.registry import ComponentConfig; "
+        "import sys; from modelbinder.pretrained import PretrainedConfig; from modelbinder.registry import ComponentConfig; "
         "assert 'sckitflow' not in sys.modules; "
         "readout = {'type': 'sckitflow.surrogate.readout.mean_samples', 'version': 1}; "
         "print(type(ComponentConfig.from_spec(readout)).__qualname__); "
-        "print(type(ComponentConfig.load_folder(sys.argv[1])[0]).__qualname__)"
+        "print(type(PretrainedConfig.load_folder(sys.argv[1])[0]).__qualname__)"
     )
     out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], capture_output=True, text=True, check=True)
     assert out.stdout.split() == ["MeanSamplesReadoutConfig", "ModelConfig"]
 
 
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):
-    SCHEMA.save_folder(tmp_path / "not_a_model")
+    (tmp_path / "not_a_model").mkdir()
+    (tmp_path / "not_a_model" / "config.json").write_text(json.dumps(SCHEMA.to_spec()))
     with pytest.raises(ValidationError):
         Model.from_pretrained(tmp_path / "not_a_model", adata_small)
     SPEC.save_folder(tmp_path / "no_weights")

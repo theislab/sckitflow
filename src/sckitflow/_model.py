@@ -51,11 +51,17 @@ class Model(NamedTuple):
     """A built model: the spec, its schema and the data's dims, the module and its methods."""
 
     spec: ModelConfig
+    """The spec the model was built from."""
     manager: DataManager
+    """The data schema, built from ``spec.data``."""
     dims: DataDimensions
+    """The data's dimensions under that schema."""
     module: torch.nn.Module
+    """The network, sized by ``dims``."""
     training_method: SupportsTraining
+    """How the module is trained."""
     inference_method: SupportsInference | None
+    """How the module predicts, or ``None`` if the spec has no inference method."""
 
     def save_pretrained(self, path: str | Path, *, overwrite: bool = False) -> None:
         """Writes the spec and the module's weights to the folder ``path``.

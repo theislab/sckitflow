@@ -7,6 +7,14 @@ from sckitflow.data import _utils as utils
 from sckitflow.data import containers, schemas, sim
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._dims import DataDimensions
+from sckitflow.data._group_encoders import (
+    AffineTransformerConfig,
+    GroupEncoderConfig,
+    IdentityTransformerConfig,
+    LabelEncoderConfig,
+    Log1pTransformerConfig,
+    OneHotEncoderConfig,
+)
 from sckitflow.data._manager import DataManager, DataManagerConfig, LoaderKwargs
 
 __all__ = [
@@ -21,6 +29,12 @@ __all__ = [
     "sim",
     "DataManager",
     "DataManagerConfig",
+    "GroupEncoderConfig",
+    "LabelEncoderConfig",
+    "OneHotEncoderConfig",
+    "IdentityTransformerConfig",
+    "Log1pTransformerConfig",
+    "AffineTransformerConfig",
     "Loader",
     "EvalLoader",
     "LoaderKwargs",

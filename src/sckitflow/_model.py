@@ -97,7 +97,7 @@ class Model:
 
         A plain pass rather than ``Trainer.predict``: predicting needs no loop machinery, and our eval loader
         cannot shard, so multi-device prediction would silently duplicate rows. For a prediction writer or
-        multi-device, drive `~sckitflow.trainer.TrainingPlan.predict_step` through a `lightning.Trainer`
+        multi-device, drive `~sckitflow.training.TrainingPlan.predict_step` through a `lightning.Trainer`
         instead, passing ``dataloaders=model.manager.get_eval_loader(adata, ...)``.
 
         :param adata: The input adata carrying the metadata to predict over, or several read as one dataset.
@@ -113,7 +113,7 @@ class Model:
         :param matched_keys: ``{source group key: target group key}`` pairs for fixed matching.
         :param predict_kwargs: Forwarded to the inference method's ``predict``.
         :param seed: Each group's noise comes from generators derived from it and the group's position,
-            keyed as in :meth:`~sckitflow.trainer.TrainingPlan.predict_step`, so both predict alike.
+            keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
         :param batch_size: At most this many observations per ``predict`` call; a larger group is split into
             consecutive batches whose predictions are concatenated back, so the output has the same rows. Bounds
             the forward pass memory. Batch ``j`` of group ``i`` draws its noise from the generators keyed

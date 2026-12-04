@@ -68,6 +68,7 @@
     :toctree: generated
 
     training.TrainingPlan
+    training.predict_adata
 ```
 
 ## `sckitflow.core.methods`

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning][].
 - `predict_adata(batch_size=...)` caps the observations per `predict` call, splitting a larger group into batches whose predictions are concatenated back (replaces `chunk_size`; `progress_total` is removed, the bar counts groups again without reading the data twice). A split batch keeps its group's encoding and has its own `n_obs`, so predicting from noise without a source no longer fails. Requires scfit 0.0.12
 - Layers can be reps: the state (`target_sample_rep`, `source_sample_rep`), the coupling reps and the continuous covariates may each be `A.layers[k]`
 - `EnergyDistance(max_samples=...)` and `MaximumMeanDiscrepancy(max_samples=...)` score a fixed random subset of at most that many rows per update: validation scores every sample, and the cost is quadratic in the rows
+- `Model.predict(adata, ...)` predicts from a built or loaded model, with no `FlowDataModule` to carry the schema
 
 ### Changed
 
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning][].
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
 - `Model` is a frozen dataclass rather than a `NamedTuple`, so it no longer unpacks or indexes
 - The group encoder configs are exported from `sckitflow.data`
+- `predict_adata` leaves the top-level namespace (now `sckitflow._predict.predict_adata`) and takes `(manager, dims, inference_method, adata)` in place of a datamodule; batches are built in the module's dtype
 - Breaking: every type id is namespaced as `sckitflow.<id>` (`nn.mlp` is `sckitflow.nn.mlp`, `model` is `sckitflow.model`), and sckitflow registers the `modelbinder.components` entry point so `PretrainedConfig.load_folder` finds its components without importing sckitflow first. `import sckitflow` now also registers the `surrogate` configs. Specs and models saved with the bare ids do not load. Every spec now carries its `version`, as modelbinder requires: a hand-written config gives `version: 1` next to each `type`, as `docs/configs/cellflow.yaml` does
 - `Model.from_pretrained` reads the spec with `ModelConfig.load_folder(path)` and `Model.save_pretrained` writes with `ModelConfig.save_folder`, modelbinder's building blocks. A folder holding another spec now raises pydantic's `ValidationError` instead of `TypeError`. sckitflow's configs subclass modelbinder's `ComponentConfig`, formerly `Component`, and `ModelConfig` subclasses its `PretrainedConfig`
 - A saved model's `README.md` names sckitflow as its library and says to load it with `Model.from_pretrained`

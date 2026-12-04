@@ -11,7 +11,6 @@
 
     Model
     ModelConfig
-    predict_adata
 ```
 
 ## `sckitflow.data`

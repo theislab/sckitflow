@@ -1,3 +1,10 @@
+from sckitflow._samplers import (
+    IsotropicGaussianNoiseSamplerConfig,
+    NoiseSamplerConfig,
+    SamplerConfig,
+    TimeSamplerConfig,
+    UniformTimeSamplerConfig,
+)
 from sckitflow.core.methods._base import (
     AbstractFlowMethod,
     AbstractMethod,
@@ -30,4 +37,9 @@ __all__ = [
     "CFMTrainingConfig",
     "ODEInferenceConfig",
     "MatchedTrainingConfig",
+    "SamplerConfig",
+    "TimeSamplerConfig",
+    "NoiseSamplerConfig",
+    "UniformTimeSamplerConfig",
+    "IsotropicGaussianNoiseSamplerConfig",
 ]

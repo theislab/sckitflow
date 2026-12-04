@@ -3,7 +3,7 @@
 import pydantic
 import pytest
 
-from sckitflow import IsotropicGaussianNoiseSamplerConfig
+from sckitflow.core.methods import IsotropicGaussianNoiseSamplerConfig
 from sckitflow.core.probability_paths._config import EncDecPathConfig, LinearPathConfig, PathConfig, TrigPathConfig
 from sckitflow.core.probability_paths._probability_paths import EncDecPath, LinearPath, TrigPath
 

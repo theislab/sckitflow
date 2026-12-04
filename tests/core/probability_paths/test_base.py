@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from sckitflow import IsotropicGaussianNoiseSamplerConfig
+from sckitflow.core.methods import IsotropicGaussianNoiseSamplerConfig
 from sckitflow.core.probability_paths._base import BasePath
 
 

@@ -102,10 +102,7 @@ class ModelConfig(PretrainedConfig):
 
     def generate_model_card(self) -> str:
         """The folder's ``README.md``: a sckitflow model and how to load it."""
-        return (
-            "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`, "
-            "adding `subfolder=` if this folder is inside the repo.\n"
-        )
+        return "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`.\n"
 
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""

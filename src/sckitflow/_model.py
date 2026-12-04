@@ -26,7 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import PretrainedConfig, load_module
+from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
 
 from sckitflow.core.methods._base import (
@@ -77,7 +77,7 @@ class Model(NamedTuple):
         """
         spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision)
         model = spec.build(adata)
-        load_module(model.module, folder, "module")
+        load_modules(folder, {"module": model.module})
         return model
 
 

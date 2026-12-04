@@ -72,6 +72,19 @@ def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):
     assert restored.data_dims.state_dim == datamodule.data_dims.state_dim
 
 
+def test_val_splits_pick_the_validation_loaders(adata_small: AnnData):
+    """``val_splits`` keeps a held-out split out of validation, and travels with the state."""
+    adata = _split(adata_small)
+    model = SPEC.build(adata)
+    held_out = FlowDataModule(model.manager, model.dims, adata, val_splits=(), batch_size=4)
+    assert held_out.val_names == [] and held_out.val_dataloader() == []
+    restored = FlowDataModule(model.manager, model.dims, adata)
+    restored.load_state_dict(held_out.state_dict())
+    assert restored.val_names == []
+    with pytest.raises(KeyError, match="'val'"):
+        FlowDataModule(model.manager, model.dims, adata, val_splits=("val",)).setup()
+
+
 def test_spec_loads_without_importing_sckitflow(tmp_path):
     """modelbinder finds the ``sckitflow.*`` ids, the surrogate ones included, through the entry point."""
     SPEC.save_folder(tmp_path)

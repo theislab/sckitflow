@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import lightning.pytorch as pl
@@ -46,6 +47,8 @@ class FlowDataModule(pl.LightningDataModule):
         life: streaming other data means building another module, which is cheap.
         ``None`` only for a schema-only module, e.g. to read its dimensionalities.
     :param train_split: The split value whose loader drives optimization.
+    :param val_splits: The split values validated on, in this order. ``None`` validates on every other split,
+        e.g. a held-out ``test`` split too; pass ``("val",)`` to keep it out.
     :param n_train_steps: Batches the training loader yields per epoch; the
         ``Trainer`` decides how many are actually consumed.
     :param batch_size: Observations per streamed batch.
@@ -65,6 +68,7 @@ class FlowDataModule(pl.LightningDataModule):
         adata: AnnDataLike | None = None,
         *,
         train_split: str = "train",
+        val_splits: Sequence[str] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,
         dtype: torch.dtype = torch.float32,
@@ -76,6 +80,7 @@ class FlowDataModule(pl.LightningDataModule):
         self._data_dims = data_dims
         self._adata = adata
         self._train_split = train_split
+        self._val_splits = None if val_splits is None else list(val_splits)
         self._n_train_steps = n_train_steps
         self._batch_size = batch_size
         self._loader_kwargs = dict(loader_kwargs or {})
@@ -88,6 +93,7 @@ class FlowDataModule(pl.LightningDataModule):
         dm: DataManager,
         *,
         train_split: str = "train",
+        val_splits: Sequence[str] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,
         dtype: torch.dtype = torch.float32,
@@ -103,6 +109,7 @@ class FlowDataModule(pl.LightningDataModule):
             dm.get_data_dimensionalities(adata),
             adata,
             train_split=train_split,
+            val_splits=val_splits,
             n_train_steps=n_train_steps,
             batch_size=batch_size,
             dtype=dtype,
@@ -129,15 +136,16 @@ class FlowDataModule(pl.LightningDataModule):
                 f"train split {self._train_split!r} has no loader; available splits: {list(self._loaders)}. "
                 "(A split with only control groups produces no loader.)"
             )
+        if missing := [s for s in self._val_splits or () if s not in self._loaders]:
+            raise KeyError(f"validation splits {missing} have no loader; available splits: {list(self._loaders)}.")
 
     def train_dataloader(self) -> Loader:
         self.setup()
         return self._loaders[self._train_split].set_n_iters(self._n_train_steps)
 
     def val_dataloader(self) -> list[Loader]:
-        """One loader per non-training split, positionally matching :attr:`~sckitflow.data.FlowDataModule.val_names`."""
-        self.setup()
-        return [loader for split, loader in self._loaders.items() if split != self._train_split]
+        """One loader per validation split, positionally matching :attr:`~sckitflow.data.FlowDataModule.val_names`."""
+        return [self._loaders[split] for split in self.val_names]
 
     # ---------------- Serialization ----------------
     def state_dict(self) -> dict[str, Any]:
@@ -151,6 +159,7 @@ class FlowDataModule(pl.LightningDataModule):
             "dm": self._dm.config.to_spec(),
             "data_dims": {**dataclasses.asdict(self._data_dims), "feature_names": list(self._data_dims.feature_names)},
             "train_split": self._train_split,
+            "val_splits": self._val_splits,
             "n_train_steps": self._n_train_steps,
             "batch_size": self._batch_size,
             "dtype": self._dtype,
@@ -160,6 +169,7 @@ class FlowDataModule(pl.LightningDataModule):
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         self._dm, self._data_dims = _schema_from_state(state_dict)
         self._train_split = state_dict["train_split"]
+        self._val_splits = state_dict.get("val_splits")  # absent from checkpoints before it existed
         self._n_train_steps = state_dict["n_train_steps"]
         self._batch_size = state_dict["batch_size"]
         self._dtype = state_dict["dtype"]
@@ -183,7 +193,9 @@ class FlowDataModule(pl.LightningDataModule):
             ) from e
 
         streaming = ("train_split", "n_train_steps", "batch_size", "dtype", "loader_kwargs")
-        return cls(*_schema_from_state(state), adata, **{k: state[k] for k in streaming})
+        return cls(
+            *_schema_from_state(state), adata, val_splits=state.get("val_splits"), **{k: state[k] for k in streaming}
+        )
 
     # ---------------- Accessors ----------------
     @property
@@ -210,6 +222,8 @@ class FlowDataModule(pl.LightningDataModule):
     def val_names(self) -> list[str]:
         """Names of the validation splits, in `val_dataloader` order."""
         self.setup()
+        if self._val_splits is not None:
+            return list(self._val_splits)
         return [split for split in self._loaders if split != self._train_split]
 
 

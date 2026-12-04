@@ -58,8 +58,15 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
 
 def test_loads_a_model_saved_inside_a_run_folder(tmp_path, adata_small: AnnData):
     adata = _split(adata_small)
-    SPEC.build(adata).save_pretrained(tmp_path / "model")
-    assert Model.from_pretrained(tmp_path, adata, subfolder="model").spec == SPEC
+    model, decoy = SPEC.build(adata), SPEC.build(adata)
+    with torch.no_grad():
+        for p in decoy.module.parameters():
+            p.add_(1.0)
+    model.save_pretrained(tmp_path / "model")
+    decoy.save_pretrained(tmp_path)  # the run root holds another model, so an ignored subfolder loads the wrong one
+    loaded = Model.from_pretrained(tmp_path, adata, subfolder="model")
+    for k, v in model.module.state_dict().items():
+        assert loaded.module.state_dict()[k].equal(v)
 
 
 def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):

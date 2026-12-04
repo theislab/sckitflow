@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning][].
 - `predict_adata` names the source cell behind each prediction in `obs["source_obs_name"]` when the batch has a source (one name per row, aligned as the source state is, repeated per sample under `aggregate="samples"`); `EvalLoader.source_obs_names` holds them per group
 - `predict_adata(batch_size=...)` caps the observations per `predict` call, splitting a larger group into batches whose predictions are concatenated back (replaces `chunk_size`; `progress_total` is removed, the bar counts groups again without reading the data twice). A split batch keeps its group's encoding and has its own `n_obs`, so predicting from noise without a source no longer fails. Requires scfit 0.0.12
 - Layers can be reps: the state (`target_sample_rep`, `source_sample_rep`), the coupling reps and the continuous covariates may each be `A.layers[k]`
-- `Model.from_pretrained(..., subfolder=...)` loads a model saved inside a folder or Hub repo, e.g. `model/` in a run folder. Requires modelbinder's `load_folder(subfolder=...)`
+- `Model.from_pretrained(..., subfolder=...)` loads a model saved inside a folder or Hub repo, e.g. `model/` in a run folder. Requires modelbinder 0.3.1, as every `from_pretrained` call now does
 - `EnergyDistance(max_samples=...)` and `MaximumMeanDiscrepancy(max_samples=...)` score a fixed random subset of at most that many rows per update: validation scores every sample, and the cost is quadratic in the rows
 
 ### Changed

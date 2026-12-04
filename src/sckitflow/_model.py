@@ -79,8 +79,8 @@ class Model(NamedTuple):
         """Rebuilds a model from a folder or a Hub repo id, sized by ``adata`` under the saved schema.
 
         :param revision: The Hub revision to load, for a repo id.
-        :param subfolder: A model saved inside the folder or repo, e.g. ``"model"`` in a run that keeps it there.
-        :raises FileNotFoundError: If the folder holds no module weights.
+        :param subfolder: The folder inside ``path_or_repo_id`` that holds the model, e.g. ``"model"``.
+        :raises FileNotFoundError: If the folder holds no module weights, or ``subfolder`` holds no ``config.json``.
         :raises pydantic.ValidationError: If the folder holds a spec other than a model's.
         """
         spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision, subfolder=subfolder)
@@ -102,7 +102,10 @@ class ModelConfig(PretrainedConfig):
 
     def generate_model_card(self) -> str:
         """The folder's ``README.md``: a sckitflow model and how to load it."""
-        return "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`.\n"
+        return (
+            "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`, "
+            "adding `subfolder=` if this folder is inside the repo.\n"
+        )
 
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""

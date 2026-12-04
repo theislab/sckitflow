@@ -86,7 +86,7 @@ class ModelConfig(PretrainedConfig):
     """Everything portable about a model: what ``config.json`` holds."""
 
     data: DataManagerConfig
-    """The schema: what each observation is, which flow into which, and where the split is read from."""
+    """The schema. It says what each observation is, which flow into which, and where the split is read from."""
     module: ModuleConfig
     """Builds the module from the data's dims."""
     training: TrainingMethodConfig

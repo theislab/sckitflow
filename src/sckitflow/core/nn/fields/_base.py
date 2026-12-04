@@ -249,9 +249,9 @@ class BaseNeuralFieldConfig(ModuleConfig):
     """
 
     condition_encoder: SetEncoderConfig | None = None
-    """:param condition_encoder: The configurations for the condition encoder."""
+    """The configurations for the condition encoder."""
     source_encoder: MLPEncoderConfig | None = None
-    """:param: The configurations for the source state encoder."""
+    """The configurations for the source state encoder."""
 
     time_features: TimeFeaturesConfig | None = None
     time_encoder: MLPEncoderConfig | None = None
@@ -274,8 +274,7 @@ class BaseNeuralFieldConfig(ModuleConfig):
     """
 
     conditioning: BaseConditioningLayerConfig | None = None
-    """:param conditioning: Configurations specifying the conditioning layer to be used.
-        Defaults to ``ConcatConditioningConfig``."""
+    """Configurations specifying the conditioning layer to be used. Defaults to ``ConcatConditioningConfig``."""
 
     field_decoder: MLPConfig | None = None
-    """:param field_decoder: The ``MLPConfig`` for the field decoder."""
+    """The ``MLPConfig`` for the field decoder."""

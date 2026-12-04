@@ -350,5 +350,5 @@ class MatchedTrainingMethod:
 
     @property
     def dtype(self) -> torch.dtype:
-        """The wrapped method's dtype; forwarded for the same reason as :attr:`device`."""
+        """The wrapped method's dtype; forwarded for the same reason as :attr:`~sckitflow.core.methods.MatchedTrainingMethod.device`."""
         return self._method.dtype  # type: ignore[attr-defined]

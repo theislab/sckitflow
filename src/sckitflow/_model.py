@@ -23,8 +23,9 @@ model reads back under the package versions that saved it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
@@ -47,7 +48,8 @@ if TYPE_CHECKING:
 __all__ = ["Model", "ModelConfig"]
 
 
-class Model(NamedTuple):
+@dataclass(frozen=True)
+class Model:
     """A built model: the spec, its schema and the data's dims, the module and its methods."""
 
     spec: ModelConfig

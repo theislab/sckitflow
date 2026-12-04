@@ -4,7 +4,7 @@ from sckitflow.data import _dims as dims
 from sckitflow.data import _group_encoders as group_encoders
 from sckitflow.data import _mixins as mixins
 from sckitflow.data import _utils as utils
-from sckitflow.data import containers, schemas, sim
+from sckitflow.data import containers, schemas
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import (
@@ -26,7 +26,6 @@ __all__ = [
     "mixins",
     "utils",
     "schemas",
-    "sim",
     "DataManager",
     "DataManagerConfig",
     "GroupEncoderConfig",

@@ -14,7 +14,7 @@ from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODE
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
 from sckitflow.data._group_encoders import LabelEncoderConfig
-from sckitflow.data.sim import get_dummy_adata
+from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.trainer import TrainingPlan
 
 ENCODER = {"source_encoder": MLPEncoderConfig(mlp=MLPConfig(hidden_dims=(8,)), output_dim=8)}

@@ -30,7 +30,6 @@
     data.Loader
     data.EvalLoader
     data.LoaderKwargs
-    data.sim.get_dummy_adata
 ```
 
 ### Group encoders
@@ -47,16 +46,17 @@
     data.AffineTransformerConfig
 ```
 
-## `sckitflow.dataset.toy_data`
+## `sckitflow.dataset`
 
 ```{eval-rst}
-.. module:: sckitflow.dataset.toy_data
+.. module:: sckitflow.dataset
 .. currentmodule:: sckitflow
 
 .. autosummary::
     :toctree: generated
 
     dataset.toy_data.get_toy_dataset
+    dataset.sim.get_dummy_adata
 ```
 
 ## `sckitflow.trainer`

@@ -74,7 +74,8 @@ class ConditionDataSchema(StrictDataSchema):
                 >>> # importing libraries
                 >>> import numpy as np
                 >>> from anndata.acc import A
-                >>> from sckitflow.data import schemas, sim
+                >>> from sckitflow.data import schemas
+                >>> from sckitflow.dataset import sim
                 >>> # annotated data
                 >>> adata = sim.get_dummy_adata(rng=np.random.default_rng(0))
                 ... AnnData object with n_obs × n_vars = 60000 × 400

@@ -59,16 +59,16 @@
     dataset.sim.get_dummy_adata
 ```
 
-## `sckitflow.trainer`
+## `sckitflow.training`
 
 ```{eval-rst}
-.. module:: sckitflow.trainer
+.. module:: sckitflow.training
 .. currentmodule:: sckitflow
 
 .. autosummary::
     :toctree: generated
 
-    trainer.TrainingPlan
+    training.TrainingPlan
 ```
 
 ## `sckitflow.core.methods`

@@ -76,7 +76,7 @@ optional-dependencies.doc = [
   "sphinx-autodoc-typehints",
   "sphinxcontrib-bibtex>=1",
 ]
-# Imported lazily inside `sckitflow.trainer._callbacks.WandBLogger`.
+# Imported lazily inside `sckitflow.training._callbacks.WandBLogger`.
 optional-dependencies.logging = [
   "omegaconf",
   "wandb",

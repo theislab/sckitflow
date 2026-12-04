@@ -213,7 +213,7 @@ def predictions_to_adata(
     :param data_dims: The dimensionalities, for the output ``var`` index.
     :param records: One ``{"preds_cls", "preds_fields", "obs", "obsm"}`` per
         predicted group, as
-        :meth:`~sckitflow.trainer.TrainingPlan.predict_step` returns them.
+        :meth:`~sckitflow.training.TrainingPlan.predict_step` returns them.
     :param return_raw: Also return the concatenated raw `PredictionData`.
     :param aggregate: How to lay out several samples per input row; see `predict_adata`.
     """
@@ -257,7 +257,7 @@ def predict_adata(
     A plain pass rather than ``Trainer.predict``: predicting needs no loop
     machinery, and our eval loader cannot shard, so multi-device prediction would
     silently duplicate rows. For a prediction writer or multi-device, drive
-    `~sckitflow.trainer.TrainingPlan.predict_step` through a `lightning.Trainer`
+    `~sckitflow.training.TrainingPlan.predict_step` through a `lightning.Trainer`
     instead, passing ``dataloaders=datamodule.dm.get_eval_loader(adata, ...)``.
 
     :param datamodule: Supplies the schema and the streamed dtype.
@@ -275,7 +275,7 @@ def predict_adata(
     :param matched_keys: ``{source group key: target group key}`` pairs for fixed matching.
     :param predict_kwargs: Forwarded to the inference method's ``predict``.
     :param seed: Each group's noise comes from generators derived from it and the group's position,
-        keyed as in :meth:`~sckitflow.trainer.TrainingPlan.predict_step`, so both predict alike.
+        keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
     :param batch_size: At most this many observations per ``predict`` call; a larger group is split into
         consecutive batches whose predictions are concatenated back, so the output has the same rows. Bounds
         the forward pass memory. Batch ``j`` of group ``i`` draws its noise from the generators keyed

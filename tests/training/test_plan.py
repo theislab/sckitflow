@@ -17,7 +17,7 @@ from sckitflow.core.nn.blocks._time_features import TorchCFMTimeFeaturesConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import OneHotEncoderConfig
-from sckitflow.trainer import TrainingPlan
+from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
 GROUPS = {"groups": ("cell_line",), "groups_encoding": {"cell_line": OneHotEncoderConfig(categories=("c1", "c2"))}}

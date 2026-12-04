@@ -1,6 +1,6 @@
 from importlib.metadata import version
 
-from sckitflow import core, data, dataset, trainer
+from sckitflow import core, data, dataset, training
 from sckitflow._logging import get_logger  # not public API; kept importable for existing scripts
 from sckitflow._model import Model, ModelConfig
 from sckitflow._predict import predict_adata
@@ -16,5 +16,5 @@ __all__ = [
     "core",
     "data",
     "dataset",
-    "trainer",
+    "training",
 ]

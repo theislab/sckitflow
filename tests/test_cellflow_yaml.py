@@ -15,7 +15,7 @@ from sckitflow import Model, ModelConfig, predict_adata
 from sckitflow.core.methods import MatchedTrainingMethod
 from sckitflow.data import FlowDataModule
 from sckitflow.dataset.sim import get_dummy_adata
-from sckitflow.trainer import TrainingPlan
+from sckitflow.training import TrainingPlan
 
 CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
 

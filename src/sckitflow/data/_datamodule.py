@@ -25,7 +25,7 @@ class FlowDataModule(pl.LightningDataModule):
 
     The data half of a run: it owns the schema (:class:`~sckitflow.data.DataManager`) and the
     dimensionalities derived from it, and turns them plus an ``AnnData`` into
-    loaders. Training itself is a :class:`~sckitflow.trainer.TrainingPlan` and a
+    loaders. Training itself is a :class:`~sckitflow.training.TrainingPlan` and a
     ``lightning.Trainer``; neither needs to know how a batch was assembled.
 
     .. code-block:: python

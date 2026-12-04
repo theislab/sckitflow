@@ -115,3 +115,9 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
     reloaded = Model.from_pretrained(tmp_path, _split(without_first))
     assert encodings(reloaded) == encodings(trained)
     assert reloaded.dims.groups_reps_dims == trained.dims.groups_reps_dims
+
+
+def test_predict_needs_an_inference_method(adata_small: AnnData):
+    model = SPEC.model_copy(update={"inference": None}).build(_split(adata_small))
+    with pytest.raises(ValueError, match="no inference method"):
+        model.predict(adata_small)

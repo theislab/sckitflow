@@ -1,61 +1,59 @@
-{{ fullname | escape | underline}}
+{{ fullname | escape | underline }}
 
 .. currentmodule:: {{ module }}
 
 .. add toctree option to make autodoc generate the pages
 
-.. autoclass:: {{ objname }}
+.. autoclass:: {{ fullname }}
+
+{#- sckitflow: the scverse_doc template, minus inherited members (torch.nn.Module, pydantic, lightning). #}
+{% set attributes = attributes | reject("in", inherited_members) | list %}
+{% set methods = methods | select("ne", "__init__") | reject("in", inherited_members) | list %}
+{#- Inside autoclass, names resolve against the class’s real module, so prefix the class name:
+    `objname` can go through a module alias, and bare members break autosummary’s instance attribute fallback. #}
+{% set clsname = fullname.split(".") | last %}
 
 {% block attributes %}
-{% if attributes | reject('in', inherited_members) | list %}
-Attributes table
-~~~~~~~~~~~~~~~~
+{% for item in attributes %}
+{% if loop.first %}
+    Attributes table
+    ~~~~~~~~~~~~~~~~
 
-.. autosummary::
-{% for item in attributes if item not in inherited_members %}
-    ~{{ name }}.{{ item }}
-{%- endfor %}
+    .. autosummary::
 {% endif %}
+       ~{{ [clsname, item] | join(".") }}
+{%- endfor %}
 {% endblock %}
 
 {% block methods %}
-{% if methods | reject('in', inherited_members) | list %}
-Methods table
-~~~~~~~~~~~~~
+{% for item in methods %}
+{% if loop.first %}
+    Methods table
+    ~~~~~~~~~~~~~
 
-.. autosummary::
-{% for item in methods if item not in inherited_members %}
-    {%- if item != '__init__' %}
-    ~{{ name }}.{{ item }}
-    {%- endif -%}
-{%- endfor %}
+    .. autosummary::
 {% endif %}
+       ~{{ [clsname, item] | join(".") }}
+{% endfor %}
 {% endblock %}
 
 {% block attributes_documentation %}
-{% if attributes | reject('in', inherited_members) | list %}
-Attributes
-~~~~~~~~~~
-
-{% for item in attributes if item not in inherited_members %}
-
-.. autoattribute:: {{ [objname, item] | join(".") }}
-{%- endfor %}
+{% for item in attributes %}
+{% if loop.first %}
+    Attributes
+    ~~~~~~~~~~
 
 {% endif %}
+    .. auto{{ [fullname, item] | join(".") | member_type }}:: {{ [fullname, item] | join(".") }}
+{%- endfor %}
 {% endblock %}
 
 {% block methods_documentation %}
-{% if methods | reject('in', inherited_members) | list %}
-Methods
-~~~~~~~
-
-{% for item in methods if item not in inherited_members %}
-{%- if item != '__init__' %}
-
-.. automethod:: {{ [objname, item] | join(".") }}
-{%- endif -%}
-{%- endfor %}
-
+{% for item in methods %}
+{% if loop.first %}
+    Methods
+    ~~~~~~~
 {% endif %}
+    .. automethod:: {{ [fullname, item] | join(".") }}
+{%- endfor %}
 {% endblock %}

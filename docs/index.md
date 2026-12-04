@@ -1,24 +1,32 @@
 ```{include} ../README.md
-
 ```
 
 ```{toctree}
+:caption: Guides
 :hidden: true
 :maxdepth: 1
 
 data_format.md
-api.md
-changelog.md
-contributing.md
-references.md
-```
-
-```{toctree}
-:caption: Tutorials
-:maxdepth: 1
-
 notebooks/try_cfm_toy
 notebooks/try_custom_ae
 notebooks/data_preparation
 notebooks/surrogate_example
+```
+
+```{toctree}
+:caption: Reference
+:hidden: true
+:maxdepth: 1
+
+api.md
+```
+
+```{toctree}
+:caption: Project
+:hidden: true
+:maxdepth: 1
+
+changelog.md
+contributing.md
+references.md
 ```

@@ -216,52 +216,29 @@ class SetEncoderConfig(ComponentConfig):
     """Configuration class for set encoders."""
 
     output_dim: int
-    """
-    :param output_dim: The output dimensionality of the set encoder.
-    :type output_dim: `int`
-    """
+    """The output dimensionality of the set encoder."""
 
     categorical_input_layers: dict[str, MLPEncoderConfig] | None = None
-    """
-    :param categorical_input_layers: Dictionary of ``MLPEncoderConfig``, mapping each categorical
-        condition covariate to the configuration for the corresponding feature extractor.
-    :type categorical_input_layers: `dict[str, MLPEncoderConfig]`
-    """
+    """Dictionary of ``MLPEncoderConfig``, mapping each categorical condition covariate to the configuration for the
+    corresponding feature extractor."""
 
     continuous_input_layers: dict[str, MLPEncoderConfig] | None = None
-    """
-    :param continuous_input_layers: Dictionary of ``MLPEncoderConfig``, mapping each continuous
-        condition covariate to the configuration for the corresponding feature extractor.
-    :type continuous_input_layers: `dict[str, MLPEncoderConfig]`
-    """
+    """Dictionary of ``MLPEncoderConfig``, mapping each continuous condition covariate to the configuration for the
+    corresponding feature extractor."""
 
     pooling: PoolingLayerConfig | None = None
-    """
-    :param pooling: Optional configuration for the pooling layer. When `None`, it will be
-        automatically initialized to `MeanPoolingConfig`.
-    :type pooling: `PoolingLayerConfig | None`
-    """
+    """Optional configuration for the pooling layer. When `None`, it will be automatically initialized to
+    `MeanPoolingConfig`."""
 
     pooling_proj_dim: int | None = None
-    """
-    :param pooling_proj_dim: Shared projection dimension for the covariates to pool,
-        defaults to `None`, in which case it will be set to the minimum output
-        dimensionality of the input encoder for pooled covariates.
-    :type pooling_proj_dim: class: `int | None`
-    """
+    """Shared projection dimension for the covariates to pool, defaults to `None`, in which case it will be set to the
+    minimum output dimensionality of the input encoder for pooled covariates."""
 
     pooling_proj_bias: bool = True
-    """
-    :param pooling_proj_bias: Whether to use bias term for linear projection of
-        covariates to pool, defaults to `True`.
-    :type pooling_proj_bias: class: `bool`
-    """
+    """Whether to use bias term for linear projection of covariates to pool, defaults to `True`."""
 
     output_layer: MLPConfig | None = None
-    """
-    :param output_layer: The configurations for the output MLP layer.
-    :type output_layer: `MLPConfig | None`
-    """
+    """The configurations for the output MLP layer."""
 
     def build(self, categorical_dims: Mapping[str, int], continuous_dims: Mapping[str, int]) -> SetEncoder:
         return SetEncoder(self, categorical_dims=categorical_dims, continuous_dims=continuous_dims)

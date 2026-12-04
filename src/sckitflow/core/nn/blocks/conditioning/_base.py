@@ -64,7 +64,7 @@ class BaseConditioningLayer(abc.ABC, torch.nn.Module):
 
     @property
     def embedding_dim(self) -> int:
-        """Width of the conditioning signal: the time embedding plus the optional condition."""
+        """Width of the conditioning signal, the time embedding plus the optional condition."""
         return self._latent_time_dim + (self._latent_condition_dim or 0)
 
     def _conditions(

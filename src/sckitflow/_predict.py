@@ -21,8 +21,8 @@ from sckitflow._random import PREDICT, generators
 from sckitflow.core._data_utils import subscript_step_data
 from sckitflow.core._types import PredictionData, StepData, concatenate_predictions
 from sckitflow.core.methods._base import SupportsInference
-from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._dims import DataDimensions
+from sckitflow.data._manager import DataManager
 from sckitflow.data._utils import AnnDataLike
 
 __all__ = ["prediction_record", "predictions_to_adata", "predict_adata"]
@@ -213,7 +213,7 @@ def predictions_to_adata(
     :param data_dims: The dimensionalities, for the output ``var`` index.
     :param records: One ``{"preds_cls", "preds_fields", "obs", "obsm"}`` per
         predicted group, as
-        :meth:`~sckitflow.trainer.TrainingPlan.predict_step` returns them.
+        :meth:`~sckitflow.training.TrainingPlan.predict_step` returns them.
     :param return_raw: Also return the concatenated raw `PredictionData`.
     :param aggregate: How to lay out several samples per input row; see `predict_adata`.
     """
@@ -238,8 +238,9 @@ def predictions_to_adata(
 
 @torch.inference_mode()
 def predict_adata(
-    datamodule: FlowDataModule,
-    inference_method: SupportsInference,
+    manager: DataManager,
+    dims: DataDimensions,
+    inference_method: SupportsInference | None,
     adata: AnnDataLike,
     *,
     return_raw: bool = False,
@@ -254,14 +255,17 @@ def predict_adata(
 ) -> AnnData | tuple[AnnData, PredictionData]:
     """Predicts over ``adata``, one deterministic pass per group, into one `AnnData`.
 
-    A plain pass rather than ``Trainer.predict``: predicting needs no loop
-    machinery, and our eval loader cannot shard, so multi-device prediction would
-    silently duplicate rows. For a prediction writer or multi-device, drive
-    `~sckitflow.trainer.TrainingPlan.predict_step` through a `lightning.Trainer`
-    instead, passing ``dataloaders=datamodule.dm.get_eval_loader(adata, ...)``.
+    Batches are built in the module's dtype. With a built or loaded model, pass
+    ``model.manager, model.dims, model.inference_method``.
 
-    :param datamodule: Supplies the schema and the streamed dtype.
-    :param inference_method: The method whose ``predict`` is called per group.
+    A plain pass rather than ``Trainer.predict``: predicting needs no loop machinery, and our eval loader
+    cannot shard, so multi-device prediction would silently duplicate rows. For a prediction writer or
+    multi-device, drive `~sckitflow.training.TrainingPlan.predict_step` through a `lightning.Trainer`
+    instead, passing ``dataloaders=manager.get_eval_loader(adata, ...)``.
+
+    :param manager: The schema to read ``adata`` with, e.g. ``model.manager``.
+    :param dims: The data's dimensions under ``manager``, e.g. ``model.dims``.
+    :param inference_method: The method whose ``predict`` is called per group, e.g. ``model.inference_method``.
     :param adata: The input adata carrying the metadata to predict over, or several read as one dataset.
     :param return_raw: If ``True``, also return the concatenated `PredictionData`.
     :param aggregate: With several samples per input row (``n_samples``), ``"samples"`` returns one row per
@@ -275,20 +279,24 @@ def predict_adata(
     :param matched_keys: ``{source group key: target group key}`` pairs for fixed matching.
     :param predict_kwargs: Forwarded to the inference method's ``predict``.
     :param seed: Each group's noise comes from generators derived from it and the group's position,
-        keyed as in :meth:`~sckitflow.trainer.TrainingPlan.predict_step`, so both predict alike.
+        keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
     :param batch_size: At most this many observations per ``predict`` call; a larger group is split into
         consecutive batches whose predictions are concatenated back, so the output has the same rows. Bounds
         the forward pass memory. Batch ``j`` of group ``i`` draws its noise from the generators keyed
         ``(j, i)``, so the first batch matches the unsplit run and the rest draw their own. ``None`` predicts
         each group in one call.
+    :raises ValueError: If ``inference_method`` is ``None``, as for a model built without one.
     """
+    if inference_method is None:
+        raise ValueError("Got no inference method; set `inference` in the `ModelConfig` to predict.")
     if batch_size is not None and batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
 
-    loader = datamodule.dm.get_eval_loader(
+    param = next(inference_method.module.parameters(), None)
+    loader = manager.get_eval_loader(
         adata,
         to=None,
-        dtype=datamodule.dtype,
+        dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
         control_values_dict=control_values_dict,
@@ -315,7 +323,7 @@ def predict_adata(
         inference_method.module.train(was_training)
 
     return predictions_to_adata(
-        datamodule.data_dims,
+        dims,
         records,
         return_raw=return_raw,
         aggregate=aggregate,

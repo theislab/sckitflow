@@ -8,14 +8,15 @@ import numpy as np
 import pytest
 import torch
 
-from sckitflow import Model, ModelConfig, predict_adata
+from sckitflow import Model, ModelConfig
+from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import GromovWassersteinCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
 from sckitflow.data._group_encoders import LabelEncoderConfig
-from sckitflow.data.sim import get_dummy_adata
-from sckitflow.trainer import TrainingPlan
+from sckitflow.dataset.sim import get_dummy_adata
+from sckitflow.training import TrainingPlan
 
 ENCODER = {"source_encoder": MLPEncoderConfig(mlp=MLPConfig(hidden_dims=(8,)), output_dim=8)}
 
@@ -80,7 +81,7 @@ def test_generating_from_the_sources_own_rep(tmp_path, caplog):
     loaded = Model.from_pretrained(tmp_path, [ctrl, pert])
     for key, weight in model.module.state_dict().items():
         assert loaded.module.state_dict()[key].equal(weight)
-    pred = predict_adata(datamodule, loaded.inference_method, [ctrl, pert], max_per_group=4)
+    pred = predict_adata(loaded.manager, loaded.dims, loaded.inference_method, [ctrl, pert], max_per_group=4)
     assert pred.n_vars == 6 and np.isfinite(np.asarray(pred.X)).all()  # predictions live in the targets' space
 
 
@@ -89,9 +90,8 @@ def test_predictions_name_their_source_cells(aggregate):
     """Each prediction names the control cell it was conditioned on: its cell line's controls in obs order, tiled."""
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
-    datamodule = FlowDataModule(model.manager, model.dims, [ctrl, pert], batch_size=8, n_train_steps=3)
     inference = ODEInference(model.module, ODEInferenceConfig(generate_from_noise=True, n_samples=2), dims=model.dims)
-    pred = predict_adata(datamodule, inference, [ctrl, pert], max_per_group=15, aggregate=aggregate)
+    pred = predict_adata(model.manager, model.dims, inference, [ctrl, pert], max_per_group=15, aggregate=aggregate)
 
     first = pred.obs if aggregate == "mean" else pred.obs[pred.obs["sample_idx"] == 0]
     assert len(first) == len(pred.obs) // (1 if aggregate == "mean" else 2)

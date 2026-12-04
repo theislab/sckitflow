@@ -9,7 +9,7 @@ import torch
 import torchmetrics
 from anndata import AnnData
 
-from sckitflow import predict_adata
+from sckitflow._predict import predict_adata
 from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTraining, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, NeuralVelocity, NeuralVelocityConfig
@@ -17,7 +17,7 @@ from sckitflow.core.nn.blocks._time_features import TorchCFMTimeFeaturesConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import OneHotEncoderConfig
-from sckitflow.trainer import TrainingPlan
+from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
 GROUPS = {"groups": ("cell_line",), "groups_encoding": {"cell_line": OneHotEncoderConfig(categories=("c1", "c2"))}}
@@ -191,14 +191,14 @@ def test_predict_adata_unconditional():
     inference = ODEInference(
         _module(), ODEInferenceConfig(generate_from_noise=True, n_samples=10, n_steps=2), dims=dmod.data_dims
     )
-    pred = predict_adata(dmod, inference, adata)
+    pred = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
     assert pred.n_obs == 10 and pred.n_vars == 2
     assert "source_obs_name" not in pred.obs
 
 
 def test_predict_adata_schema(paired, dims):
     dmod, adata = paired
-    pred = predict_adata(dmod, _inference(_module(), dims), adata)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata)
     assert isinstance(pred, AnnData)
     assert list(pred.var_names) == list(dmod.data_dims.feature_names) == ["g0", "g1"]
     assert {"cell_line", "drug"} <= set(pred.obs.columns)
@@ -208,14 +208,14 @@ def test_predict_adata_schema(paired, dims):
 
 def test_predict_adata_return_raw(paired, dims):
     dmod, adata = paired
-    pred, raw = predict_adata(dmod, _inference(_module(), dims), adata, return_raw=True)
+    pred, raw = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, return_raw=True)
     assert isinstance(raw, PredictionData)
     np.testing.assert_array_equal(np.asarray(raw.X), pred.X)
 
 
 def test_predict_adata_max_per_group(paired, dims):
     dmod, adata = paired
-    pred = predict_adata(dmod, _inference(_module(), dims), adata, max_per_group=2)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, max_per_group=2)
     assert pred.obs.value_counts(["cell_line", "drug"]).max() <= 2
     assert pred.n_obs == 2 * 6
 
@@ -232,7 +232,9 @@ def test_predict_adata_max_per_group(paired, dims):
 def test_predict_adata_control_values(registered, control_values_dict, expected_drugs, dims):
     adata = _adata()
     dmod = _datamodule(adata, **GROUPS, control_values_dict=registered)
-    pred = predict_adata(dmod, _inference(_module(), dims), adata, control_values_dict=control_values_dict)
+    pred = predict_adata(
+        dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, control_values_dict=control_values_dict
+    )
     assert set(pred.obs["drug"]) == expected_drugs
 
 
@@ -240,7 +242,7 @@ def test_predict_adata_control_values(registered, control_values_dict, expected_
 def test_predict_adata_restores_mode(paired, training, dims):
     dmod, adata = paired
     module = _module().train(training)
-    predict_adata(dmod, _inference(module, dims), adata)
+    predict_adata(dmod.dm, dmod.data_dims, _inference(module, dims), adata)
     assert module.training is training
 
 
@@ -357,8 +359,8 @@ def test_validation_scores_every_sample(dims):
 def test_predict_adata_one_sample_unchanged(paired, dims, n_samples):
     dmod, adata = paired
     inference = ODEInference(_module(), ODEInferenceConfig(n_steps=2, n_samples=n_samples), dims=dims)
-    samples = predict_adata(dmod, inference, adata)
-    mean = predict_adata(dmod, inference, adata, aggregate="mean")
+    samples = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
+    mean = predict_adata(dmod.dm, dmod.data_dims, inference, adata, aggregate="mean")
     assert samples.n_obs == mean.n_obs == 30
     np.testing.assert_array_equal(samples.X, mean.X)
     pd.testing.assert_frame_equal(samples.obs.drop(columns="sample_idx", errors="ignore"), mean.obs)
@@ -368,8 +370,8 @@ def test_predict_adata_aggregate(paired, dims):
     """One row per (row, sample) by default, unshrunk; `aggregate="mean"` is the per-row mean with raw samples."""
     dmod, adata = paired
     inference = _noise_inference(dims, n_samples=16)
-    pred, raw = predict_adata(dmod, inference, adata, return_raw=True)
-    mean = predict_adata(dmod, inference, adata, aggregate="mean")
+    pred, raw = predict_adata(dmod.dm, dmod.data_dims, inference, adata, return_raw=True)
+    mean = predict_adata(dmod.dm, dmod.data_dims, inference, adata, aggregate="mean")
 
     assert pred.n_obs == 30 * 16 and mean.n_obs == 30
     assert "raw_samples" not in pred.obsm
@@ -390,8 +392,8 @@ def test_predict_adata_batched_matches_unbatched(paired, dims, batch_size):
     """Flowing from controls with the ODE draws no noise, so splitting each group of five into batches changes nothing."""
     dmod, adata = paired
     inference = _inference(_module(), dims)
-    whole = predict_adata(dmod, inference, adata)
-    batched = predict_adata(dmod, inference, adata, batch_size=batch_size)
+    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
+    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, batch_size=batch_size)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
     np.testing.assert_allclose(batched.X, whole.X, rtol=1e-6, atol=1e-6)
 
@@ -400,8 +402,8 @@ def test_predict_adata_batched_from_noise(paired, dims):
     """Without a source the noise is sized by each batch's `n_obs`: one row per cell, each batch its own noise."""
     dmod, adata = paired
     inference = _noise_inference(dims, n_samples=1)
-    whole = predict_adata(dmod, inference, adata, control_values_dict={})
-    batched = predict_adata(dmod, inference, adata, control_values_dict={}, batch_size=2)
+    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={})
+    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={}, batch_size=2)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
     # the first batch of a group draws the unsplit run's noise; the rest draw their own
     first = (batched.obs.groupby(["cell_line", "drug"], observed=True).cumcount() < 2).to_numpy()
@@ -418,7 +420,7 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)
-    pred = predict_adata(dmod, _inference(module, dims), adata, batch_size=batch_size)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(module, dims), adata, batch_size=batch_size)
 
     np.testing.assert_allclose(pred.X, adata[pred.obs["source_obs_name"]].X, atol=1e-6)
     # each group of five tiles its cell line's two controls, in obs order

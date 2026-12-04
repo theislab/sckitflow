@@ -23,8 +23,9 @@ model reads back under the package versions that saved it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
@@ -47,15 +48,22 @@ if TYPE_CHECKING:
 __all__ = ["Model", "ModelConfig"]
 
 
-class Model(NamedTuple):
+@dataclass(frozen=True)
+class Model:
     """A built model: the spec, its schema and the data's dims, the module and its methods."""
 
     spec: ModelConfig
+    """The spec the model was built from."""
     manager: DataManager
+    """The data schema, built from ``spec.data``."""
     dims: DataDimensions
+    """The data's dimensions under that schema."""
     module: torch.nn.Module
+    """The network, sized by ``dims``."""
     training_method: SupportsTraining
+    """How the module is trained."""
     inference_method: SupportsInference | None
+    """How the module predicts, or ``None`` if the spec has no inference method."""
 
     def save_pretrained(self, path: str | Path, *, overwrite: bool = False) -> None:
         """Writes the spec and the module's weights to the folder ``path``.
@@ -86,7 +94,7 @@ class ModelConfig(PretrainedConfig):
     """Everything portable about a model: what ``config.json`` holds."""
 
     data: DataManagerConfig
-    """The schema: what each observation is, which flow into which, and where the split is read from."""
+    """The schema. It says what each observation is, which flow into which, and where the split is read from."""
     module: ModuleConfig
     """Builds the module from the data's dims."""
     training: TrainingMethodConfig

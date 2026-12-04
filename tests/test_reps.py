@@ -13,7 +13,7 @@ from tests.data.shared import with_split
 from sckitflow import ModelConfig
 from sckitflow.core.coupling import IndependentCouplingConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
-from sckitflow.data.sim import get_dummy_adata
+from sckitflow.dataset.sim import get_dummy_adata
 
 CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
 

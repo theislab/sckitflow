@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from anndata import AnnData
 
-from sckitflow.data.sim._dummy_adata import get_dummy_adata
+from sckitflow.dataset.sim._dummy_adata import get_dummy_adata
 
 
 # Every consumer asserts on shapes and wiring relative to `adata.n_obs`, never on an

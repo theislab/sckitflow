@@ -1,3 +1,3 @@
-from sckitflow.dataset import toy_data
+from sckitflow.dataset import sim, toy_data
 
-__all__ = ["toy_data"]
+__all__ = ["sim", "toy_data"]

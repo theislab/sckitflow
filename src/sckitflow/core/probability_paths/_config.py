@@ -53,7 +53,7 @@ class PathConfig(ComponentConfig):
 
 @component("sckitflow.probability_path.linear")
 class LinearPathConfig(PathConfig):
-    r"""Config for :class:`~LinearPath`.
+    r"""Config for :class:`~sckitflow.core.probability_paths.LinearPath`.
 
     Registered under ``sckitflow.probability_path.linear``. The built path interpolates linearly between
     :math:`\boldsymbol{x}_0` and :math:`\boldsymbol{x}_1` with a :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
@@ -65,7 +65,7 @@ class LinearPathConfig(PathConfig):
 
 @component("sckitflow.probability_path.trig")
 class TrigPathConfig(PathConfig):
-    r"""Config for :class:`~TrigPath`.
+    r"""Config for :class:`~sckitflow.core.probability_paths.TrigPath`.
 
     Registered under ``sckitflow.probability_path.trig``. The built path uses :math:`\cos`/:math:`\sin` interpolation with a
     :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
@@ -77,7 +77,7 @@ class TrigPathConfig(PathConfig):
 
 @component("sckitflow.probability_path.enc_dec")
 class EncDecPathConfig(PathConfig):
-    r"""Config for :class:`~EncDecPath`.
+    r"""Config for :class:`~sckitflow.core.probability_paths.EncDecPath`.
 
     Registered under ``sckitflow.probability_path.enc_dec``. The built path uses the piecewise :math:`\cos^2(\pi t)`
     encoder/decoder schedule with a :math:`\sigma \sin^2(\pi t)` noise profile. ``sigma`` must be positive.

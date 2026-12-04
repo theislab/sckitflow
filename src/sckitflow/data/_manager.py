@@ -9,7 +9,7 @@ import pandas as pd
 from anndata import AnnData
 from anndata.acc import A, AdRef, MultiAcc
 from boundannbatch import obs_columns
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 from pydantic import field_validator
 
 if TYPE_CHECKING:
@@ -717,8 +717,8 @@ class DataManager:
         return self._target_data_schema
 
 
-@component("data_manager")
-class DataManagerConfig(Component):
+@component("sckitflow.data_manager")
+class DataManagerConfig(ComponentConfig):
     """The schema :class:`DataManager` is built from; portable, so it travels inside a run's spec.
 
     What it expects of the ``AnnData``, and how controls are held, is described in ``docs/data_format.md``.

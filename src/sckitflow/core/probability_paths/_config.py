@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, model_validator
 
 from sckitflow._samplers import NoiseSamplerConfig
@@ -21,13 +21,13 @@ __all__ = [
 ]
 
 
-class PathConfig(Component):
+class PathConfig(ComponentConfig):
     r"""Family base for probability path configurations.
 
     Holds the parameters shared by every probability path — the noise strength :math:`\sigma` and an optional
     noise-sampler configuration. Each member builds its own path.
 
-    Concrete members are registered under ``probability_path.*`` keys through :func:`modelbinder.registry.component`. A
+    Concrete members are registered under ``sckitflow.probability_path.*`` keys through :func:`modelbinder.registry.component`. A
     :class:`PathConfig` on its own is a *family base* and is rejected at construction time; instantiate a
     concrete member instead.
 
@@ -51,11 +51,11 @@ class PathConfig(Component):
         r"""Builds the probability path described by this config."""
 
 
-@component("probability_path.linear")
+@component("sckitflow.probability_path.linear")
 class LinearPathConfig(PathConfig):
     r"""Config for :class:`~LinearPath`.
 
-    Registered under ``probability_path.linear``. The built path interpolates linearly between
+    Registered under ``sckitflow.probability_path.linear``. The built path interpolates linearly between
     :math:`\boldsymbol{x}_0` and :math:`\boldsymbol{x}_1` with a :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
     """
 
@@ -63,11 +63,11 @@ class LinearPathConfig(PathConfig):
         return LinearPath(self.sigma, sampler_cfg=self.sampler_cfg)
 
 
-@component("probability_path.trig")
+@component("sckitflow.probability_path.trig")
 class TrigPathConfig(PathConfig):
     r"""Config for :class:`~TrigPath`.
 
-    Registered under ``probability_path.trig``. The built path uses :math:`\cos`/:math:`\sin` interpolation with a
+    Registered under ``sckitflow.probability_path.trig``. The built path uses :math:`\cos`/:math:`\sin` interpolation with a
     :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
     """
 
@@ -75,11 +75,11 @@ class TrigPathConfig(PathConfig):
         return TrigPath(self.sigma, sampler_cfg=self.sampler_cfg)
 
 
-@component("probability_path.enc_dec")
+@component("sckitflow.probability_path.enc_dec")
 class EncDecPathConfig(PathConfig):
     r"""Config for :class:`~EncDecPath`.
 
-    Registered under ``probability_path.enc_dec``. The built path uses the piecewise :math:`\cos^2(\pi t)`
+    Registered under ``sckitflow.probability_path.enc_dec``. The built path uses the piecewise :math:`\cos^2(\pi t)`
     encoder/decoder schedule with a :math:`\sigma \sin^2(\pi t)` noise profile. ``sigma`` must be positive.
     """
 

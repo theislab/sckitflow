@@ -1,10 +1,12 @@
 import json
+import subprocess
+import sys
 
 import pandas as pd
 import pytest
 import torch
 from anndata import AnnData
-from modelbinder.pretrained import save_pretrained
+from pydantic import ValidationError
 from tests.data.shared import with_split
 
 from sckitflow import Model, ModelConfig
@@ -43,8 +45,9 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     model = SPEC.build(adata)
     model.save_pretrained(tmp_path)
     document = json.loads((tmp_path / "config.json").read_text())
-    assert document["type"] == "model" and document["data"]["split_by"] == "split"
-    assert document["data"]["groups_encoding"]["cell_line"]["type"] == "group_encoder.one_hot"
+    assert document["type"] == "sckitflow.model" and document["data"]["split_by"] == "split"
+    assert document["data"]["groups_encoding"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
+    assert "library_name: sckitflow" in (tmp_path / "README.md").read_text()
 
     loaded = Model.from_pretrained(tmp_path, adata)
     assert loaded.spec == SPEC
@@ -68,12 +71,27 @@ def test_checkpoint_state_is_plain_data(tmp_path, adata_small: AnnData):
     assert restored.data_dims.state_dim == datamodule.data_dims.state_dim
 
 
+def test_spec_loads_without_importing_sckitflow(tmp_path):
+    """modelbinder finds the ``sckitflow.*`` ids, the surrogate ones included, through the entry point."""
+    SPEC.save_folder(tmp_path)
+    code = (
+        "import sys; from modelbinder.pretrained import PretrainedConfig; from modelbinder.registry import ComponentConfig; "
+        "assert 'sckitflow' not in sys.modules; "
+        "readout = {'type': 'sckitflow.surrogate.readout.mean_samples', 'version': 1}; "
+        "print(type(ComponentConfig.from_spec(readout)).__qualname__); "
+        "print(type(PretrainedConfig.load_folder(sys.argv[1])[0]).__qualname__)"
+    )
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], capture_output=True, text=True, check=True)
+    assert out.stdout.split() == ["MeanSamplesReadoutConfig", "ModelConfig"]
+
+
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):
-    save_pretrained(tmp_path / "not_a_model", SCHEMA)
-    with pytest.raises(TypeError, match="not a model"):
+    (tmp_path / "not_a_model").mkdir()
+    (tmp_path / "not_a_model" / "config.json").write_text(json.dumps(SCHEMA.to_spec()))
+    with pytest.raises(ValidationError):
         Model.from_pretrained(tmp_path / "not_a_model", adata_small)
-    save_pretrained(tmp_path / "no_weights", SPEC)
-    with pytest.raises(ValueError, match="no module weights"):
+    SPEC.save_folder(tmp_path / "no_weights")
+    with pytest.raises(FileNotFoundError):
         Model.from_pretrained(tmp_path / "no_weights", adata_small)
 
 

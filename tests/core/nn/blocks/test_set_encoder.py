@@ -724,9 +724,9 @@ class TestSetEncoderGradients:
 
 class TestSetEncoderConfigRegistry:
     def test_is_a_component(self) -> None:
-        from modelbinder.registry import Component
+        from modelbinder.registry import ComponentConfig
 
-        assert issubclass(SetEncoderConfig, Component)
+        assert issubclass(SetEncoderConfig, ComponentConfig)
 
     def test_config_with_pooling_round_trips(self) -> None:
         """A nested ``PoolingLayerConfig`` must survive model_dump round-trip."""

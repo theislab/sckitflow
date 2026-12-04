@@ -14,7 +14,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import ClassVar
 
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core._types import MatchFn, MatchFnOut, ScaleMethod
 from sckitflow.core.coupling._coupling import independent_coupling, ot_linear_coupling, ot_quadratic_coupling
@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 
-class CouplingConfig(Component):
+class CouplingConfig(ComponentConfig):
     """Family base for the couplings. ``build`` binds ``method`` and every field to ``fn`` as keyword arguments.
 
     Field defaults must equal ``fn``'s, which the tests check.
@@ -47,7 +47,7 @@ class CouplingConfig(Component):
         return partial(type(self).fn, **kwargs)
 
 
-@component("coupling.independent")
+@component("sckitflow.coupling.independent")
 class IndependentCouplingConfig(CouplingConfig):
     """Random pairs; needs no coupling rep."""
 
@@ -63,7 +63,7 @@ class _LinearCouplingConfig(CouplingConfig):
     num_iter_max: int | None = None
 
 
-@component("coupling.pot.exact")
+@component("sckitflow.coupling.pot.exact")
 class ExactCouplingConfig(_LinearCouplingConfig):
     """Exact linear optimal transport, POT's ``emd``."""
 
@@ -75,14 +75,14 @@ class _EntropicCouplingConfig(_LinearCouplingConfig):
     stop_thr: float | None = None
 
 
-@component("coupling.pot.sinkhorn")
+@component("sckitflow.coupling.pot.sinkhorn")
 class SinkhornCouplingConfig(_EntropicCouplingConfig):
     """Entropic linear optimal transport, POT's ``sinkhorn``."""
 
     method = "sinkhorn"
 
 
-@component("coupling.pot.partial")
+@component("sckitflow.coupling.pot.partial")
 class PartialCouplingConfig(_EntropicCouplingConfig):
     """Entropic partial linear optimal transport, POT's ``entropic_partial_wasserstein``."""
 
@@ -91,7 +91,7 @@ class PartialCouplingConfig(_EntropicCouplingConfig):
     m: float | None = None
 
 
-@component("coupling.pot.unbalanced")
+@component("sckitflow.coupling.pot.unbalanced")
 class UnbalancedCouplingConfig(_EntropicCouplingConfig):
     """Entropic unbalanced linear optimal transport, POT's ``sinkhorn_knopp_unbalanced``."""
 
@@ -115,14 +115,14 @@ class _QuadraticCouplingConfig(CouplingConfig):
     inner_stop_thr: float | None = None
 
 
-@component("coupling.pot.gromov_wasserstein")
+@component("sckitflow.coupling.pot.gromov_wasserstein")
 class GromovWassersteinCouplingConfig(_QuadraticCouplingConfig):
     """Entropic Gromov-Wasserstein, POT's ``entropic_gromov_wasserstein``."""
 
     method = "entropic_gromov_wasserstein"
 
 
-@component("coupling.pot.fused_gromov_wasserstein")
+@component("sckitflow.coupling.pot.fused_gromov_wasserstein")
 class FusedGromovWassersteinCouplingConfig(_QuadraticCouplingConfig):
     """Entropic fused Gromov-Wasserstein, POT's ``entropic_fused_gromov_wasserstein``."""
 

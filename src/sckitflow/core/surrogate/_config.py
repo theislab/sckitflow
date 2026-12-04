@@ -7,7 +7,7 @@ from functools import partial
 from typing import ClassVar
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core._types import PredictionData
 
@@ -40,7 +40,7 @@ def squared_error(y: torch.Tensor, ystar: torch.Tensor) -> torch.Tensor:
     return ((y - ystar) ** 2).sum(-1)
 
 
-class ReadoutConfig(Component):
+class ReadoutConfig(ComponentConfig):
     """Family base for the readouts. ``build`` binds every field to ``fn`` as keyword arguments."""
 
     fn: ClassVar[Callable[..., torch.Tensor]]
@@ -49,7 +49,7 @@ class ReadoutConfig(Component):
         return partial(type(self).fn, **dict(self))
 
 
-class PotentialConfig(Component):
+class PotentialConfig(ComponentConfig):
     """Family base for the potentials. ``build`` binds every field to ``fn`` as keyword arguments."""
 
     fn: ClassVar[Callable[..., torch.Tensor]]
@@ -58,14 +58,14 @@ class PotentialConfig(Component):
         return partial(type(self).fn, **dict(self))
 
 
-@component("surrogate.readout.mean_samples")
+@component("sckitflow.surrogate.readout.mean_samples")
 class MeanSamplesReadoutConfig(ReadoutConfig):
     """See `mean_samples`."""
 
     fn = mean_samples
 
 
-@component("surrogate.potential.squared_error")
+@component("sckitflow.surrogate.potential.squared_error")
 class SquaredErrorPotentialConfig(PotentialConfig):
     """See `squared_error`."""
 

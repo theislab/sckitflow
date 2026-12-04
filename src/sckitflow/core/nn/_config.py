@@ -1,18 +1,18 @@
 from abc import ABC, abstractmethod
 
 import torch
-from modelbinder.registry import Component
+from modelbinder.registry import ComponentConfig
 
 from sckitflow.data._dims import DataDimensions
 
 __all__ = ["ModuleConfig"]
 
 
-class ModuleConfig(Component, ABC):
+class ModuleConfig(ComponentConfig, ABC):
     """Family base for anything that configures a neural module from data dimensionality.
 
     Subclasses must be decorated with ``@component(...)`` to be
-    instantiable (``Component``'s family-base check enforces this) and
+    instantiable (``ComponentConfig``'s family-base check enforces this) and
     must override :meth:`build`.
 
     The return type is deliberately loose (``torch.nn.Module``) so each

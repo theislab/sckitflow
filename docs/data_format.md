@@ -32,7 +32,8 @@ A bare name such as `X_pca` is rejected. Covariates are keyed by their array key
 
 ```yaml
 data:
-  type: data_manager
+  type: sckitflow.data_manager
+  version: 1
   target_sample_rep: layers.lognorm
   rep_lin: obsm.X_pca
   continuous_conditions: [obsm.dose]

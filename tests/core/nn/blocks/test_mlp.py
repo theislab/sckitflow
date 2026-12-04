@@ -582,6 +582,6 @@ class TestFreeVersusBound:
 
     def test_encoder_config_is_a_component(self) -> None:
         """The wrapper must be registrable alongside the rest of the tree."""
-        from modelbinder.registry import Component
+        from modelbinder.registry import ComponentConfig
 
-        assert issubclass(MLPEncoderConfig, Component)
+        assert issubclass(MLPEncoderConfig, ComponentConfig)

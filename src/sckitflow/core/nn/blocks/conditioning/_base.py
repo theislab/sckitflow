@@ -2,7 +2,7 @@ import abc
 from typing import ClassVar
 
 import torch
-from modelbinder.registry import Component
+from modelbinder.registry import ComponentConfig
 
 from sckitflow.core._utils import make_concatenation_possible
 
@@ -112,7 +112,7 @@ class BaseConditioningLayer(abc.ABC, torch.nn.Module):
         return self._latent_condition_dim
 
 
-class BaseConditioningLayerConfig(Component):
+class BaseConditioningLayerConfig(ComponentConfig):
     layer: ClassVar[type[BaseConditioningLayer]]
 
     def build(

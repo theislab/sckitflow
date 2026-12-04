@@ -4,7 +4,7 @@ from functools import partial
 from typing import ClassVar, Protocol, overload
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow._constants import PI
 from sckitflow.core._utils import ensure_2d_tensor_with_singleton_trailing_dim
@@ -97,7 +97,7 @@ class TimeFeaturesFn(Protocol):
     def __call__(self, t: torch.Tensor, n_time_features: int, max_period: int) -> torch.Tensor: ...
 
 
-class TimeFeaturesConfig(Component):
+class TimeFeaturesConfig(ComponentConfig):
     fn: ClassVar[TimeFeaturesFn]
     n_time_features: int
 
@@ -105,12 +105,12 @@ class TimeFeaturesConfig(Component):
         return FunctionalModule(partial(type(self).fn, **dict(self)))
 
 
-@component("nn.time_features.ott_jax")
+@component("sckitflow.nn.time_features.ott_jax")
 class OTTJaxTimeFeaturesConfig(TimeFeaturesConfig):
     fn: ClassVar[TimeFeaturesFn] = _ott_jax_time_features
 
 
-@component("nn.time_features.torch_cfm")
+@component("sckitflow.nn.time_features.torch_cfm")
 class TorchCFMTimeFeaturesConfig(TimeFeaturesConfig):
     fn: ClassVar[TimeFeaturesFn] = _torch_cfm_time_features
     max_period: int

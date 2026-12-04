@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import torch
-from modelbinder.registry import Component, component
+from modelbinder.registry import ComponentConfig, component
 
 from sckitflow._types import ActivationId
 
@@ -176,8 +176,8 @@ _ACTIVATIONS: dict[ActivationId, type[torch.nn.Module]] = {
 }
 
 
-@component("nn.mlp")
-class MLPConfig(Component):
+@component("sckitflow.nn.mlp")
+class MLPConfig(ComponentConfig):
     hidden_dims: tuple[int, ...] | None = None
     activation_cls: ActivationId | None = None
     final_activation_cls: ActivationId | None = None
@@ -210,8 +210,8 @@ class MLPConfig(Component):
         return MLP(input_dim, output_dim, **self.mlp_kwargs())
 
 
-@component("nn.mlp_encoder")
-class MLPEncoderConfig(Component):
+@component("sckitflow.nn.mlp_encoder")
+class MLPEncoderConfig(ComponentConfig):
     output_dim: int
     mlp: MLPConfig
 

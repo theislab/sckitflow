@@ -11,7 +11,7 @@ from sckitflow._samplers import (
     TimeSamplerConfig,
     UniformTimeSamplerConfig,
 )
-from sckitflow.core import methods, probability_paths
+from sckitflow.core import methods, probability_paths, surrogate
 
 __version__ = version("sckitflow")
 

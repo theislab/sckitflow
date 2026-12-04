@@ -5,7 +5,7 @@ predicts. How one training run goes (optimizer, seeds, batch size, steps, the sp
 the experiment's business and stays out, so a saved model loads with sckitflow alone.
 
 A saved model is :mod:`modelbinder.pretrained`'s folder: ``config.json`` holds ``ModelConfig.to_spec()`` and
-``module/model.safetensors`` the module's ``state_dict``. Nothing is pickled. Share it with
+``module/model.safetensors`` the module's weights. Nothing is pickled. Share it with
 ``huggingface_hub.HfApi().upload_folder(repo_id=..., folder_path=path)`` and load it back by its repo id. A
 model reads back under the package versions that saved it.
 
@@ -16,9 +16,9 @@ model reads back under the package versions that saved it.
     datamodule = FlowDataModule(model.manager, model.dims, adata, batch_size=256)
     plan = TrainingPlan(model.training_method, torch.optim.Adam(model.module.parameters()))
     lightning.Trainer(max_steps=1000).fit(plan, datamodule=datamodule)
-    model.save_pretrained("model")
+    model.save_pretrained("./model")
 
-    model = Model.from_pretrained("model", adata)
+    model = Model.from_pretrained("./model", adata)  # "./" keeps a missing folder from being looked up on the Hub
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from modelbinder.pretrained import load_pretrained, save_pretrained
-from modelbinder.registry import Component, component
+from modelbinder.pretrained import PretrainedConfig, load_modules
+from modelbinder.registry import component
 
 from sckitflow.core.methods._base import (
     InferenceMethodConfig,
@@ -60,29 +60,29 @@ class Model(NamedTuple):
     def save_pretrained(self, path: str | Path, *, overwrite: bool = False) -> None:
         """Writes the spec and the module's weights to the folder ``path``.
 
+        A save that fails partway keeps the earlier one.
+
         :raises FileExistsError: If ``path`` holds a model and ``overwrite`` is `False`.
         :raises modelbinder.registry.PortabilityError: If the spec holds a live object, before anything is written.
         """
-        save_pretrained(path, self.spec, {"module": self.module.state_dict()}, overwrite=overwrite)
+        self.spec.save_folder(path, {"module": self.module}, overwrite=overwrite)
 
     @classmethod
     def from_pretrained(cls, path_or_repo_id: str | Path, adata: AnnDataLike, *, revision: str | None = None) -> Model:
         """Rebuilds a model from a folder or a Hub repo id, sized by ``adata`` under the saved schema.
 
         :param revision: The Hub revision to load, for a repo id.
+        :raises FileNotFoundError: If the folder holds no module weights.
+        :raises pydantic.ValidationError: If the folder holds a spec other than a model's.
         """
-        spec, states = load_pretrained(path_or_repo_id, revision=revision)
-        if not isinstance(spec, ModelConfig):
-            raise TypeError(f"{path_or_repo_id} holds a {type(spec).__name__}, not a model.")
-        if "module" not in states:
-            raise ValueError(f"{path_or_repo_id} holds no module weights (no module/model.safetensors).")
+        spec, folder = ModelConfig.load_folder(path_or_repo_id, revision=revision)
         model = spec.build(adata)
-        model.module.load_state_dict(states["module"])
+        load_modules(folder, {"module": model.module})
         return model
 
 
-@component("model")
-class ModelConfig(Component):
+@component("sckitflow.model")
+class ModelConfig(PretrainedConfig):
     """Everything portable about a model: what ``config.json`` holds."""
 
     data: DataManagerConfig
@@ -91,6 +91,10 @@ class ModelConfig(Component):
     """Builds the module from the data's dims."""
     training: TrainingMethodConfig
     inference: InferenceMethodConfig | None = None
+
+    def generate_model_card(self) -> str:
+        """The folder's ``README.md``: a sckitflow model and how to load it."""
+        return "---\nlibrary_name: sckitflow\n---\n\nLoad with `sckitflow.Model.from_pretrained(repo_id, adata)`.\n"
 
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""

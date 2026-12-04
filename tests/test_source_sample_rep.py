@@ -81,7 +81,7 @@ def test_generating_from_the_sources_own_rep(tmp_path, caplog):
     loaded = Model.from_pretrained(tmp_path, [ctrl, pert])
     for key, weight in model.module.state_dict().items():
         assert loaded.module.state_dict()[key].equal(weight)
-    pred = loaded.predict([ctrl, pert], max_per_group=4)
+    pred = predict_adata(loaded.manager, loaded.dims, loaded.inference_method, [ctrl, pert], max_per_group=4)
     assert pred.n_vars == 6 and np.isfinite(np.asarray(pred.X)).all()  # predictions live in the targets' space
 
 

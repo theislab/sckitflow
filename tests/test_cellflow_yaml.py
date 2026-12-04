@@ -15,7 +15,7 @@ from sckitflow import Model, ModelConfig
 from sckitflow.core.methods import MatchedTrainingMethod
 from sckitflow.data import FlowDataModule
 from sckitflow.dataset.sim import get_dummy_adata
-from sckitflow.training import TrainingPlan
+from sckitflow.training import TrainingPlan, predict_adata
 
 CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
 
@@ -69,7 +69,9 @@ def test_cellflow_yaml_trains_saves_and_predicts(tmp_path, adata: AnnData):
     for k, v in model.module.state_dict().items():
         assert loaded.module.state_dict()[k].equal(v)
 
-    pred = loaded.predict(adata[~adata.obs["is_control"]].copy(), max_per_group=8)
+    pred = predict_adata(
+        loaded.manager, loaded.dims, loaded.inference_method, adata[~adata.obs["is_control"]].copy(), max_per_group=8
+    )
     assert isinstance(pred, AnnData)
     assert pred.n_obs > 0
     assert torch.isfinite(torch.as_tensor(np.asarray(pred.X))).all()

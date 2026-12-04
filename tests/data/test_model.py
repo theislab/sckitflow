@@ -16,6 +16,7 @@ from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManagerConfig
+from sckitflow.training import predict_adata
 
 from .conftest import CELL_LINES
 
@@ -120,4 +121,4 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
 def test_predict_needs_an_inference_method(adata_small: AnnData):
     model = SPEC.model_copy(update={"inference": None}).build(_split(adata_small))
     with pytest.raises(ValueError, match="no inference method"):
-        model.predict(adata_small)
+        predict_adata(model.manager, model.dims, model.inference_method, adata_small)

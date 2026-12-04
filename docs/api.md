@@ -1,6 +1,6 @@
 # API
 
-## Model
+## `sckitflow`
 
 ```{eval-rst}
 .. module:: sckitflow
@@ -12,23 +12,9 @@
     Model
     ModelConfig
     predict_adata
-    get_logger
 ```
 
-### Samplers
-
-```{eval-rst}
-.. autosummary::
-    :toctree: generated
-
-    SamplerConfig
-    TimeSamplerConfig
-    NoiseSamplerConfig
-    UniformTimeSamplerConfig
-    IsotropicGaussianNoiseSamplerConfig
-```
-
-## Data
+## `sckitflow.data`
 
 ```{eval-rst}
 .. module:: sckitflow.data
@@ -61,7 +47,7 @@
     data.AffineTransformerConfig
 ```
 
-### Toy datasets
+## `sckitflow.dataset.toy_data`
 
 ```{eval-rst}
 .. module:: sckitflow.dataset.toy_data
@@ -73,7 +59,7 @@
     dataset.toy_data.get_toy_dataset
 ```
 
-## Training
+## `sckitflow.trainer`
 
 ```{eval-rst}
 .. module:: sckitflow.trainer
@@ -85,7 +71,7 @@
     trainer.TrainingPlan
 ```
 
-## Methods
+## `sckitflow.core.methods`
 
 ```{eval-rst}
 .. module:: sckitflow.core.methods
@@ -111,9 +97,22 @@
     core.methods.Matcher
 ```
 
-## Networks
+### Samplers
 
-### Fields
+```{eval-rst}
+.. autosummary::
+    :toctree: generated
+
+    core.methods.SamplerConfig
+    core.methods.TimeSamplerConfig
+    core.methods.NoiseSamplerConfig
+    core.methods.UniformTimeSamplerConfig
+    core.methods.IsotropicGaussianNoiseSamplerConfig
+```
+
+## `sckitflow.core.nn`
+
+### `sckitflow.core.nn.fields`
 
 ```{eval-rst}
 .. module:: sckitflow.core.nn
@@ -128,7 +127,7 @@
     core.nn.fields.NeuralFieldMixin
 ```
 
-### Blocks
+### `sckitflow.core.nn.blocks`
 
 ```{eval-rst}
 .. autosummary::
@@ -145,7 +144,7 @@
     core.nn.blocks.OTTJaxTimeFeaturesConfig
 ```
 
-### Pooling
+#### Pooling
 
 ```{eval-rst}
 .. autosummary::
@@ -162,7 +161,7 @@
     core.nn.blocks.SeedAttentionPooling
 ```
 
-### Conditioning
+#### Conditioning
 
 ```{eval-rst}
 .. autosummary::
@@ -180,7 +179,7 @@
     core.nn.blocks.ResNetConditioning
 ```
 
-## Couplings
+## `sckitflow.core.coupling`
 
 ```{eval-rst}
 .. module:: sckitflow.core.coupling
@@ -202,7 +201,7 @@
     core.coupling.ot_quadratic_coupling
 ```
 
-## Probability paths
+## `sckitflow.core.probability_paths`
 
 ```{eval-rst}
 .. module:: sckitflow.core.probability_paths
@@ -221,7 +220,7 @@
     core.probability_paths.EncDecPath
 ```
 
-## Solvers
+## `sckitflow.core.solvers`
 
 ```{eval-rst}
 .. module:: sckitflow.core.solvers
@@ -235,7 +234,7 @@
     core.solvers.SDESolver
 ```
 
-## Metrics
+## `sckitflow.core.metrics`
 
 ```{eval-rst}
 .. module:: sckitflow.core.metrics
@@ -249,7 +248,7 @@
     core.metrics.rbf_kernel_torch
 ```
 
-## Surrogate
+## `sckitflow.core.surrogate`
 
 ```{eval-rst}
 .. module:: sckitflow.core.surrogate

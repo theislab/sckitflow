@@ -725,11 +725,11 @@ class DataManagerConfig(ComponentConfig):
     """
 
     target_sample_rep: RepField
-    """Required. The targets' state rep, the space the flow lives in. One of ``A.X``, ``A.layers[k]``, ``A.obsm[k]`` or its
-    config string ``"X"``, ``"layers.<k>"``, ``"obsm.<k>"``. The sources read it too unless ``source_sample_rep`` is set."""
+    """Required. The targets' state rep, the space the flow lives in. One of ``A.X``, ``A.layers[k]`` or ``A.obsm[k]``; in a
+    spec its JSON list, e.g. ``["obsm", "pca"]`` (``["layers", null]`` for ``A.X``). The sources read it too unless ``source_sample_rep`` is set."""
 
     source_sample_rep: RepField | None = None
-    """The sources' own state rep (a reference or config string, as ``target_sample_rep``), e.g. ATAC controls
+    """The sources' own state rep (a reference, as ``target_sample_rep``), e.g. ATAC controls
     flowing into RNA targets. The files holding sources need only it, the files holding targets only
     ``target_sample_rep``; any width. A flow cannot start from it, so it needs ``generate_from_noise=True`` and a
     source encoder (as GENOT). ``None``: the sources' state is ``target_sample_rep`` too."""
@@ -744,7 +744,7 @@ class DataManagerConfig(ComponentConfig):
 
     continuous_conditions: tuple[RepField, ...] | None = None
     """Continuous condition covariates, per-observation arrays named by :mod:`anndata.acc` references
-    (``A.obsm[k]`` or ``A.layers[k]``) or their config strings (``"obsm.<k>"``, ``"layers.<k>"``). Each is keyed
+    (``A.obsm[k]`` or ``A.layers[k]``). Each is keyed
     by its array key ``k`` in a batch's condition dict and in the condition encoder's ``continuous_input_layers``,
     so two covariates may not share a key."""
 
@@ -766,7 +766,7 @@ class DataManagerConfig(ComponentConfig):
     means there is no split and every non-control group trains."""
 
     target_continuous_covs: tuple[RepField, ...] | None = None
-    """Continuous target (response) covariates, references or config strings as ``continuous_conditions``, and
+    """Continuous target (response) covariates, references as ``continuous_conditions``, and
     keyed the same way by their array key ``k``."""
 
     groups: tuple[str, ...] | None = None
@@ -784,16 +784,16 @@ class DataManagerConfig(ComponentConfig):
     demand, and the categorical ones list their categories explicitly."""
 
     rep_lin: RepField | None = None
-    """The linear coupling representation (a reference or config string, as ``target_sample_rep``), holding the
+    """The linear coupling representation (a reference, as ``target_sample_rep``), holding the
     features source and target share; used when matching distributions over partially incomparable states.
     ``None``: no linear term."""
 
     source_rep_quad: RepField | None = None
-    """The quadratic coupling representation of the sources (a reference or config string), holding the features
+    """The quadratic coupling representation of the sources (a reference), holding the features
     only the source space has; used when matching distributions over incomparable spaces."""
 
     target_rep_quad: RepField | None = None
-    """The quadratic coupling representation of the targets (a reference or config string), holding the features
+    """The quadratic coupling representation of the targets (a reference), holding the features
     only the target space has; used when matching distributions over incomparable spaces."""
 
     @field_validator("continuous_conditions", "target_continuous_covs")

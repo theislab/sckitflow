@@ -7,6 +7,7 @@ import lightning as pl
 import numpy as np
 import pytest
 import torch
+from anndata.acc import A
 
 from sckitflow import Model, ModelConfig
 from sckitflow._predict import predict_adata
@@ -45,15 +46,15 @@ def _two_spaces(source_width: int = 4):
 def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> ModelConfig:
     return ModelConfig(
         data=DataManagerConfig(
-            target_sample_rep="obsm.X_rna",
-            source_sample_rep="obsm.X_atac",
+            target_sample_rep=A.obsm["X_rna"],
+            source_sample_rep=A.obsm["X_atac"],
             categorical_conditions={"drug": ("drug",)},
             categorical_reps={"drug": "drug"},
             control_values_dict={"drug": "control"},
             groups=("cell_line",),
             groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
-            source_rep_quad="obsm.X_atac",
-            target_rep_quad="obsm.X_rna",
+            source_rep_quad=A.obsm["X_atac"],
+            target_rep_quad=A.obsm["X_rna"],
         ),
         module=NeuralVelocityConfig(**(ENCODER if module is None else module)),
         training=MatchedTrainingConfig(
@@ -148,11 +149,11 @@ def test_each_side_has_its_own_width_under_one_key():
         categorical_conditions={"source": ["source"]},
         categorical_reps={"source": "source"},
         control_values_dict={"source": "control"},
-        target_sample_rep="obsm.X_rep",
-        source_sample_rep="obsm.X_rep",
-        rep_lin="obsm.X_lin",
-        source_rep_quad="obsm.X_quad",
-        target_rep_quad="obsm.X_quad",
+        target_sample_rep=A.obsm["X_rep"],
+        source_sample_rep=A.obsm["X_rep"],
+        rep_lin=A.obsm["X_lin"],
+        source_rep_quad=A.obsm["X_quad"],
+        target_rep_quad=A.obsm["X_quad"],
     ).build()
 
     step_data = next(iter(dm.get_dataloaders([adata0, adata1], batch_size=b)["train"]))

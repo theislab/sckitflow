@@ -31,34 +31,30 @@ type Rep = LayerAcc | MultiAcc
 
 
 class _RepSchema:
-    """Pydantic schema of a rep field: read from a reference or its config string, written as that string."""
+    """Pydantic schema of a rep field: an :mod:`anndata.acc` reference, written in a spec as its JSON list."""
 
     def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> core_schema.CoreSchema:
         return core_schema.no_info_plain_validator_function(
-            self._parse, serialization=core_schema.plain_serializer_function_ser_schema(self._str)
+            self._parse, serialization=core_schema.plain_serializer_function_ser_schema(A.to_json)
         )
 
     @staticmethod
     def _parse(value: Any) -> Rep:
-        # resolved as scanpy resolves `use=` (scanpy.get._use._get_arr), limited to whole obs arrays
+        # copy of annchain._fields.afield (string refusal, JSON list or acc reference); dedupe once a shared home exists
         if isinstance(value, str):
-            value = A.resolve(value, vec=False)
+            raise ValueError(
+                f"reps are anndata.acc references, e.g. A.obsm['pca'], or in a config the JSON list [obsm, pca] "
+                f"([layers, null] for X); got the string {value!r}."
+            )
+        if isinstance(value, list | tuple):  # a spec's JSON list
+            value = A.from_json(list(value))
         if isinstance(value, LayerAcc) or (isinstance(value, MultiAcc) and value.dim == "obs"):
             return value
         raise ValueError(f"a rep is A.X, A.layers[k] or A.obsm[k], got {value!r}.")
 
-    @staticmethod
-    def _str(ref: Rep) -> str:
-        match ref:
-            case LayerAcc(k=None):
-                return "X"
-            case LayerAcc(k=k):
-                return f"layers.{k}"
-        return f"obsm.{ref.k}"
-
 
 RepField = Annotated[Rep, _RepSchema()]
-"""A config field holding a rep: validated from a reference or its config string, written as the string."""
+"""A config field holding a rep: an :mod:`anndata.acc` reference, read from and written to a spec as its JSON list."""
 
 
 def rep_key(ref: Rep) -> str:

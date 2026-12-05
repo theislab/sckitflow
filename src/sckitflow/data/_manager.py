@@ -100,8 +100,9 @@ class LoaderKwargs(TypedDict, total=False):
     copied there -- what ``device`` asserts, and on a GPU the only way to satisfy it (requires
     ``sckitflow[cupy-cuda12]`` or ``[cupy-cuda13]``: cupy, Linux/CUDA only)."""
 
-    return_obs_idx: bool
-    """Add ``{target,source}_adata_idx`` and ``{target,source}_obs_idx``, each row's AnnData and row in it."""
+    return_index: bool
+    """Add ``{target,source}_row``, where each row sits in its AnnData, and with several AnnData
+    ``{target,source}_dataset``, which one."""
 
 
 class DataManager:

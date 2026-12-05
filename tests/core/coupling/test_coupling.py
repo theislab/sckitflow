@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import ot as pot
 import pytest
@@ -80,6 +82,28 @@ def test_ot_linear_coupling_basic(method, small_tensors):
     assert len(tgt_idx) == len(source)
     assert (src_idx >= 0).all() and (src_idx < len(source)).all()
     assert (tgt_idx >= 0).all() and (tgt_idx < len(target)).all()
+
+
+# partial converges slower at small reg, so it gets more iterations
+@pytest.mark.parametrize(("method", "num_iter_max"), [("sinkhorn", None), ("partial", 10000)])
+def test_entropic_couplings_stay_finite_at_small_reg(method, num_iter_max):
+    gen = torch.Generator().manual_seed(0)
+    source, target = torch.randn(256, 10, generator=gen), torch.randn(256, 10, generator=gen) + 0.5
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        *_, plan = ot_linear_coupling(
+            source_lin=source,
+            target_lin=target,
+            method=method,
+            scale_cost="median",
+            num_iter_max=num_iter_max,
+            reg=0.01,
+            generator=gen,
+            return_matrix=True,
+        )
+    assert not [w for w in record if "numerical errors" in str(w.message).lower()]
+    assert torch.isfinite(plan).all()
+    torch.testing.assert_close(plan.sum(1), torch.full((256,), 1 / 256), rtol=1e-3, atol=0)
 
 
 def test_ot_linear_coupling_invalid_method_raises(small_tensors):

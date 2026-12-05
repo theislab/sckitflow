@@ -67,6 +67,10 @@ _STEP_DATA_KEYS = (
     "source_coupling_quad",
     "source_condition_data",
     "source_group_data",
+    "target_dataset",
+    "target_row",
+    "source_dataset",
+    "source_row",
     "n_obs",
 )
 
@@ -435,7 +439,16 @@ class _StepDataBridge:
         if control is not None:
             sources[_CONTROL] = self._files_holding(control, "source")
             self._check_shared_widths(sources)
+        index = {id(a): i for i, a in enumerate(self._adatas)}
+        self._role_files = {role: [index[id(a)] for a in files] for role, files in sources.items()}
         return sources
+
+    def _locate(self, role: str, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """One stream's annbatch rows, which count across the files holding its cells, as (AnnData, row in it)."""
+        files = np.asarray(self._role_files[role])
+        n = np.array([self._adatas[k].n_obs for k in files])
+        which = np.searchsorted(np.cumsum(n), rows, side="right")
+        return files[which], rows - (np.cumsum(n) - n)[which]
 
     def _check_shared_widths(self, sources: dict[str, list[AnnData]]) -> None:
         """The linear coupling term compares sources with targets directly, so one width across every file.
@@ -577,6 +590,12 @@ class Loader(_StepDataBridge):
     :param n_iters: Number of batches one pass yields. ``None`` = one epoch over the primary. The trainer
         sets this to the training-step count (via :meth:`set_n_iters`) and iterates the loader.
     :type n_iters: class: `int | None`
+
+    :param return_index: Add ``{target,source}_row`` to each batch: int64 tensors giving where each
+        ``target_state`` / ``source_state`` row sits in its AnnData. With several AnnData,
+        ``{target,source}_dataset`` also give that AnnData's position in ``adata``; with one they stay ``None``.
+        A row is ``adata[dataset][row]``, ``adata[row]`` for a single AnnData. Defaults to ``False``.
+    :type return_index: class: `bool`
     """
 
     def __init__(
@@ -602,6 +621,7 @@ class Loader(_StepDataBridge):
         chunk_size: int = 1,
         preload_nchunks: int | None = None,
         preload_to_gpu: bool = False,
+        return_index: bool = False,
     ) -> None:
         super().__init__(
             adata,
@@ -616,6 +636,7 @@ class Loader(_StepDataBridge):
             device=device,
         )
         self._rows_per_batch = batch_size
+        self._return_index = return_index
         sampler = SamplerParams(
             batch_size=batch_size,
             chunk_size=chunk_size,
@@ -672,7 +693,23 @@ class Loader(_StepDataBridge):
         """
         leaf = self._strip(batch["leaves"][_PRIMARY], self._n_prefix)
         # every training batch is exactly `batch_size` rows (the sampler drops the short tail)
-        return self._step_data_from_batch(batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch)
+        step_data = self._step_data_from_batch(
+            batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch
+        )
+        if self._return_index:
+            import torch
+
+            # set after `_conform_batch` so they stay int64; the source aligned as `_align_source` aligns its state
+            rows = batch["rows"]
+            sides = {"target": (_PRIMARY, rows[_PRIMARY])}
+            if _CONTROL in batch:
+                sides["source"] = (_CONTROL, rows[_CONTROL][_tile_index(len(rows[_CONTROL]), step_data["n_obs"])])
+            for side, (role, side_rows) in sides.items():
+                dataset, row = self._locate(role, side_rows)
+                step_data[f"{side}_row"] = torch.as_tensor(row)
+                if len(self._adatas) > 1:
+                    step_data[f"{side}_dataset"] = torch.as_tensor(dataset)
+        return step_data
 
     def __iter__(self) -> Iterator[StepData]:
         """One finite pass of ``StepData`` batches; re-iterable, so the trainer just iterates it."""

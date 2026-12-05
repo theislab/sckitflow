@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations. Requires boundannbatch 0.2.2
 - `DataManager.get_required_fields()`: the `anndata.acc` references and `uns` tables the schema reads, so a caller can open only those parts of a file
 - `AdaLNZeroConditioning` (`sckitflow.nn.conditioning.adaln_zero`): adaLN-Zero as in DiT, the state layer-normed without a learned affine and modulated by `(1 + gamma)`, `beta` projected from the SiLU of time and condition, the projection starting at zero as in FiLM
 - `predict_adata` names the source cell behind each prediction in `obs["source_obs_name"]` when the batch has a source (one name per row, aligned as the source state is, repeated per sample under `aggregate="samples"`); `EvalLoader.source_obs_names` holds them per group

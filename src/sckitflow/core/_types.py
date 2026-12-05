@@ -116,6 +116,8 @@ class StepData(TypedDict, total=False):
     source_coupling_quad: torch.Tensor | None
     source_condition_data: BaseData | dict[str, torch.Tensor] | None
     source_group_data: BaseData | dict[str, torch.Tensor] | None
+    # Row of each `source_state` row in the source panel; set by `Loader(return_source_idx=True)`.
+    source_obs_idx: torch.Tensor | None
     n_obs: int | None
 
 
@@ -137,6 +139,7 @@ def new_step_data(**fields: Unpack[StepData]) -> StepData:
         "source_coupling_quad": None,
         "source_condition_data": None,
         "source_group_data": None,
+        "source_obs_idx": None,
         "n_obs": None,
     }
     data.update(fields)  # type: ignore[typeddict-item]

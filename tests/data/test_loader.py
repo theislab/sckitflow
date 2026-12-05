@@ -147,6 +147,20 @@ class TestLoaderStepDataMapping:
         sd = next(iter(_loader(loader_adata, _dm())))
         assert set(_STEP_DATA_KEYS) <= set(sd)
 
+    def test_source_obs_idx_names_source_rows(self, loader_adata):
+        """``return_source_idx`` rows index back to ``source_state``, also after a coupling permutes the batch."""
+        from sckitflow.core._data_utils import subscript_step_data
+
+        ad = loader_adata
+        assert next(iter(_loader(ad, _dm())))["source_obs_idx"] is None
+        loader = _loader(ad, _dm(), return_source_idx=True, batch_size=16)  # 12 matched controls, so tiled
+        sd = next(iter(loader))
+        perm = torch.randperm(sd["n_obs"])
+        for batch in (sd, subscript_step_data(sd, src_idxs=perm, tgt_idxs=perm)):
+            idx = batch["source_obs_idx"]
+            assert idx.dtype == torch.int64
+            np.testing.assert_array_equal(ad[loader.control_obs_names[idx.numpy()]].X, batch["source_state"].numpy())
+
 
 class TestLoaderIterationContract:
     def test_iter_is_finite_and_reiterable(self, loader_adata):

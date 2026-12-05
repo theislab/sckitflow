@@ -76,6 +76,7 @@ def subscript_step_data(
         "source_coupling_quad",
         "source_condition_data",
         "source_group_data",
+        "source_obs_idx",
     )
     target_fields = (
         "target_state",

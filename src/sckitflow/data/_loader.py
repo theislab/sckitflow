@@ -67,6 +67,7 @@ _STEP_DATA_KEYS = (
     "source_coupling_quad",
     "source_condition_data",
     "source_group_data",
+    "source_obs_idx",
     "n_obs",
 )
 
@@ -435,7 +436,13 @@ class _StepDataBridge:
         if control is not None:
             sources[_CONTROL] = self._files_holding(control, "source")
             self._check_shared_widths(sources)
+        self._control_files = sources.get(_CONTROL, [])
         return sources
+
+    @cached_property
+    def control_obs_names(self) -> np.ndarray:
+        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
+        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._control_files])
 
     def _check_shared_widths(self, sources: dict[str, list[AnnData]]) -> None:
         """The linear coupling term compares sources with targets directly, so one width across every file.
@@ -577,6 +584,10 @@ class Loader(_StepDataBridge):
     :param n_iters: Number of batches one pass yields. ``None`` = one epoch over the primary. The trainer
         sets this to the training-step count (via :meth:`set_n_iters`) and iterates the loader.
     :type n_iters: class: `int | None`
+
+    :param return_source_idx: Add ``source_obs_idx`` to each batch: the int64 row of each ``source_state`` row
+        in the control source, so :attr:`control_obs_names` ``[idx]`` names it. Defaults to ``False``.
+    :type return_source_idx: class: `bool`
     """
 
     def __init__(
@@ -602,6 +613,7 @@ class Loader(_StepDataBridge):
         chunk_size: int = 1,
         preload_nchunks: int | None = None,
         preload_to_gpu: bool = False,
+        return_source_idx: bool = False,
     ) -> None:
         super().__init__(
             adata,
@@ -616,6 +628,7 @@ class Loader(_StepDataBridge):
             device=device,
         )
         self._rows_per_batch = batch_size
+        self._return_source_idx = return_source_idx
         sampler = SamplerParams(
             batch_size=batch_size,
             chunk_size=chunk_size,
@@ -672,7 +685,16 @@ class Loader(_StepDataBridge):
         """
         leaf = self._strip(batch["leaves"][_PRIMARY], self._n_prefix)
         # every training batch is exactly `batch_size` rows (the sampler drops the short tail)
-        return self._step_data_from_batch(batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch)
+        step_data = self._step_data_from_batch(
+            batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch
+        )
+        if self._return_source_idx and _CONTROL in batch:
+            import torch
+
+            # aligned as `_align_source` aligns the source state; set after `_conform_batch` so it stays int64
+            rows = batch["rows"][_CONTROL]
+            step_data["source_obs_idx"] = torch.as_tensor(rows[_tile_index(len(rows), step_data["n_obs"])])
+        return step_data
 
     def __iter__(self) -> Iterator[StepData]:
         """One finite pass of ``StepData`` batches; re-iterable, so the trainer just iterates it."""
@@ -793,7 +815,6 @@ class EvalLoader(_StepDataBridge):
         control_stream = self._control_link(control_weights)
         links = {_CONTROL: control_stream} if control_stream is not None else {}
         sources = self._sources_by_role(primary, control_stream)
-        self._control_files = sources.get(_CONTROL, [])
         self.source_obs_names: dict[tuple, np.ndarray] = {}
 
         self._loader = BoundEvalLoader(
@@ -815,13 +836,8 @@ class EvalLoader(_StepDataBridge):
             if _CONTROL in batch:
                 # aligned as `_align_source` aligns the source state; kept by leaf, as Lightning fetches ahead
                 rows = batch["rows"][_CONTROL]
-                self.source_obs_names[leaf] = self._control_names[rows[_tile_index(len(rows), step_data["n_obs"])]]
+                self.source_obs_names[leaf] = self.control_obs_names[rows[_tile_index(len(rows), step_data["n_obs"])]]
             yield step_data, leaf
-
-    @cached_property
-    def _control_names(self) -> np.ndarray:
-        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
-        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._control_files])
 
     def __len__(self) -> int:
         """Number of groups (== number of batches) this pass yields."""

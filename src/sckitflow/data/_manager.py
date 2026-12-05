@@ -100,6 +100,9 @@ class LoaderKwargs(TypedDict, total=False):
     copied there -- what ``device`` asserts, and on a GPU the only way to satisfy it (requires
     ``sckitflow[cupy-cuda12]`` or ``[cupy-cuda13]``: cupy, Linux/CUDA only)."""
 
+    return_source_idx: bool
+    """Add ``source_obs_idx``, each source row's index into the control source, to every batch."""
+
 
 class DataManager:
     """The schema: everything sckitflow needs to know about an ``AnnData`` before it can read one.

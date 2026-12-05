@@ -443,21 +443,6 @@ class _StepDataBridge:
         self._role_files = {role: [index[id(a)] for a in files] for role, files in sources.items()}
         return sources
 
-    def obs_names_at(self, dataset: Any | None, row: Any) -> np.ndarray:
-        """The obs names at a batch's ``*_dataset`` / ``*_row``: row ``row`` of the AnnData at ``dataset``.
-
-        ``dataset`` is ``None`` when the loader reads a single AnnData.
-        """
-        row = np.asarray(row.cpu() if hasattr(row, "cpu") else row)
-        if dataset is None:
-            return self._adatas[0].obs_names.to_numpy(dtype=str)[row]
-        dataset = np.asarray(dataset.cpu() if hasattr(dataset, "cpu") else dataset)
-        names = np.empty(len(row), dtype=object)
-        for k in np.unique(dataset):
-            at = dataset == k
-            names[at] = self._adatas[k].obs_names.to_numpy()[row[at]]
-        return names.astype(str)
-
     def _locate(self, role: str, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """One stream's annbatch rows, which count across the files holding its cells, as (AnnData, row in it)."""
         files = np.asarray(self._role_files[role])
@@ -609,7 +594,7 @@ class Loader(_StepDataBridge):
     :param return_index: Add ``{target,source}_row`` to each batch: int64 tensors giving where each
         ``target_state`` / ``source_state`` row sits in its AnnData. With several AnnData,
         ``{target,source}_dataset`` also give that AnnData's position in ``adata``; with one they stay ``None``.
-        :meth:`obs_names_at` names them. Defaults to ``False``.
+        A row is ``adata[dataset][row]``, ``adata[row]`` for a single AnnData. Defaults to ``False``.
     :type return_index: class: `bool`
     """
 
@@ -845,6 +830,7 @@ class EvalLoader(_StepDataBridge):
         control_stream = self._control_link(control_weights)
         links = {_CONTROL: control_stream} if control_stream is not None else {}
         sources = self._sources_by_role(primary, control_stream)
+        self._control_files = sources.get(_CONTROL, [])
         self.source_obs_names: dict[tuple, np.ndarray] = {}
 
         self._loader = BoundEvalLoader(
@@ -866,9 +852,13 @@ class EvalLoader(_StepDataBridge):
             if _CONTROL in batch:
                 # aligned as `_align_source` aligns the source state; kept by leaf, as Lightning fetches ahead
                 rows = batch["rows"][_CONTROL]
-                src = rows[_tile_index(len(rows), step_data["n_obs"])]
-                self.source_obs_names[leaf] = self.obs_names_at(*self._locate(_CONTROL, src))
+                self.source_obs_names[leaf] = self._control_names[rows[_tile_index(len(rows), step_data["n_obs"])]]
             yield step_data, leaf
+
+    @cached_property
+    def _control_names(self) -> np.ndarray:
+        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
+        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._control_files])
 
     def __len__(self) -> int:
         """Number of groups (== number of batches) this pass yields."""

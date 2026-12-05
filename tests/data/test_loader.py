@@ -172,7 +172,6 @@ class TestLoaderStepDataMapping:
                 np.testing.assert_array_equal(
                     np.stack([adatas[i].X[j] for i, j in zip(k_list, r.tolist(), strict=True)]), state
                 )
-                np.testing.assert_array_equal(ad[loader.obs_names_at(k, r)].X, state)
         if split:
             assert set(sd["source_dataset"].tolist()) == {1}
 

@@ -313,9 +313,12 @@ def ot_linear_coupling(
     if method == "exact":
         ot_fn = partial(pot.emd, **opts)
     elif method == "sinkhorn":
-        ot_fn = partial(pot.sinkhorn, reg=reg, **opts)
+        # log domain, as plain Sinkhorn-Knopp underflows at small `reg` on float32
+        ot_fn = partial(pot.sinkhorn, reg=reg, method="sinkhorn_log", **opts)
     elif method == "partial":
-        ot_fn = partial(pot.partial.entropic_partial_wasserstein, reg=reg, m=m, **opts)
+        # a tensor `m`, as POT 0.9.7's log-domain partial solver takes `torch.log` of it
+        m = None if m is None else distance_matrix.new_tensor(m)
+        ot_fn = partial(pot.partial.entropic_partial_wasserstein, reg=reg, m=m, method="sinkhorn_log", **opts)
     elif method == "unbalanced":
         if reg_m is None:
             msg = f"{method=} requires `reg_m` to be a `float`, `None` found"

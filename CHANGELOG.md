@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- The `sinkhorn` and `partial` couplings solve in the log domain (POT's `method="sinkhorn_log"`), so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32. Requires POT 0.9.7. `unbalanced` is unchanged: POT has no log-domain unbalanced solver
 - `sckitflow.trainer` is renamed `sckitflow.training`; importing `sckitflow.trainer` still works but warns
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
 - `Model` is a frozen dataclass rather than a `NamedTuple`, so it no longer unpacks or indexes

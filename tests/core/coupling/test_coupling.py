@@ -19,7 +19,12 @@ from sckitflow.core.coupling import (
     ot_linear_coupling,
     ot_quadratic_coupling,
 )
-from sckitflow.core.coupling._coupling import _sanitize_coupling_matrix, _scale_distance_matrix, _select_indices
+from sckitflow.core.coupling._coupling import (
+    _sanitize_coupling_matrix,
+    _scale_distance_matrix,
+    _select_indices,
+    _sinkhorn_unbalanced_log,
+)
 
 # The coupling functions take their settings without defaults; the configs hold those.
 LIN = {"num_iter_max": None, "reg": 0.5, "reg_m": 1.0}
@@ -104,6 +109,18 @@ def test_entropic_couplings_stay_finite_at_small_reg(method, num_iter_max):
     assert not [w for w in record if "numerical errors" in str(w.message).lower()]
     assert torch.isfinite(plan).all()
     torch.testing.assert_close(plan.sum(1), torch.full((256,), 1 / 256), rtol=1e-3, atol=0)
+
+
+def test_unbalanced_coupling_matches_pots_float64_plan_on_float32_at_small_reg():
+    gen = torch.Generator().manual_seed(0)
+    source, target = torch.randn(256, 10, generator=gen), torch.randn(256, 10, generator=gen) + 0.5
+    cost = (torch.cdist(source, target) ** 2).double()
+    cost = cost / cost.median()
+    a = torch.full((256,), 1 / 256, dtype=torch.float64)
+    # POT's Sinkhorn-Knopp still solves reg 0.01 in float64, and gives an all-zero plan in float32
+    expected = pot.unbalanced.sinkhorn_knopp_unbalanced(a, a, cost, 0.01, 1.0)
+    plan = _sinkhorn_unbalanced_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0)
+    torch.testing.assert_close(plan.double() * 256**2, expected * 256**2, atol=2e-3, rtol=0)
 
 
 def test_ot_linear_coupling_invalid_method_raises(small_tensors):

@@ -128,6 +128,35 @@ def _select_indices(
     return choices // coupling_matrix.shape[1], choices % coupling_matrix.shape[1]
 
 
+def _sinkhorn_unbalanced_log(
+    a: torch.Tensor,
+    b: torch.Tensor,
+    M: torch.Tensor,
+    *,
+    reg: float,
+    reg_m: float,
+    numItermax: int = 1000,
+    stopThr: float = 1e-6,
+) -> torch.Tensor:
+    """POT's ``sinkhorn_knopp_unbalanced`` (KL, reference ``a b^T``) in the log domain.
+
+    It does not underflow at small ``reg``. ``stopThr`` bounds the change of the log scalings.
+    """
+    # POT up to 0.9.8dev has no log-domain unbalanced solver; switch to it once it has one
+    fi = 1.0 if reg_m == float("inf") else reg_m / (reg_m + reg)
+    log_a, log_b = a.log(), b.log()
+    log_k = -M / reg + log_a[:, None] + log_b[None, :]
+    f, g = torch.zeros_like(a), torch.zeros_like(b)
+    for _ in range(numItermax):
+        f_new = fi * (log_a - torch.logsumexp(log_k + g[None, :], 1))
+        g_new = fi * (log_b - torch.logsumexp(log_k + f_new[:, None], 0))
+        err = 0.5 * ((f_new - f).abs().max() + (g_new - g).abs().max())
+        f, g = f_new, g_new
+        if err < stopThr:
+            break
+    return (f[:, None] + log_k + g[None, :]).exp()
+
+
 def independent_coupling(
     *,
     source_lin: TensorLike | None,
@@ -323,7 +352,7 @@ def ot_linear_coupling(
         if reg_m is None:
             msg = f"{method=} requires `reg_m` to be a `float`, `None` found"
             raise ValueError(msg)
-        ot_fn = partial(pot.unbalanced.sinkhorn_knopp_unbalanced, reg=reg, reg_m=reg_m, **opts)
+        ot_fn = partial(_sinkhorn_unbalanced_log, reg=reg, reg_m=reg_m, **opts)
     else:
         msg = f"{method=} is not found, please specify a custom `method` in `ot_fn`"
         raise ValueError(msg)

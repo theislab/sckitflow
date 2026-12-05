@@ -93,7 +93,7 @@ class PartialCouplingConfig(_EntropicCouplingConfig):
 
 @component("sckitflow.coupling.pot.unbalanced")
 class UnbalancedCouplingConfig(_EntropicCouplingConfig):
-    """Entropic unbalanced linear optimal transport, POT's ``sinkhorn_knopp_unbalanced``."""
+    """Entropic unbalanced linear optimal transport, POT's ``sinkhorn_knopp_unbalanced`` in the log domain."""
 
     method = "unbalanced"
 

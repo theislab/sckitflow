@@ -8,6 +8,7 @@ import pytest
 import torch
 import torchmetrics
 from anndata import AnnData
+from anndata.acc import A
 
 from sckitflow._predict import predict_adata
 from sckitflow.core._types import PredictionData
@@ -63,7 +64,7 @@ def dims() -> DataDimensions:
 
 def _datamodule(adata: AnnData, **dm_kwargs) -> FlowDataModule:
     dm = DataManagerConfig(
-        target_sample_rep="X",
+        target_sample_rep=A.X,
         categorical_conditions={"drug": ("drug",)},
         categorical_reps={"drug": "drug"},
         **dm_kwargs,
@@ -187,7 +188,7 @@ def paired(dims):
 def test_predict_adata_unconditional():
     """No groups or conditions: one group of every cell, generated from noise, one row per sample."""
     adata = AnnData(np.random.default_rng(0).standard_normal((20, 2)).astype(np.float32))
-    dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep="X").build(), batch_size=8)
+    dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep=A.X).build(), batch_size=8)
     inference = ODEInference(
         _module(), ODEInferenceConfig(generate_from_noise=True, n_samples=10, n_steps=2), dims=dmod.data_dims
     )

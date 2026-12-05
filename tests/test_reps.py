@@ -1,4 +1,4 @@
-"""Reps are :mod:`anndata.acc` references, written in configs as anndata's dotted strings."""
+"""Reps are :mod:`anndata.acc` references, written in configs as their JSON lists."""
 
 from pathlib import Path
 
@@ -19,23 +19,24 @@ CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
 
 
 @pytest.mark.parametrize(
-    ("text", "ref"), [("X", A.X), ("obsm.X_pca", A.obsm["X_pca"]), ("layers.counts", A.layers["counts"])]
+    ("json", "ref"),
+    [(["layers", None], A.X), (["obsm", "X_pca"], A.obsm["X_pca"]), (["layers", "counts"], A.layers["counts"])],
 )
-def test_strings_parse_to_references(text, ref):
-    assert DataManagerConfig(target_sample_rep=text).target_sample_rep == ref
+def test_spec_lists_parse_to_references(json, ref):
+    assert DataManagerConfig.model_validate({"target_sample_rep": json}).target_sample_rep == ref
 
 
-@pytest.mark.parametrize("bad", ["X_pca", "obs.drug", "varm.PCs", A.var["gene"], 3])
+@pytest.mark.parametrize("bad", ["X", "obsm.X_pca", ["obs", "drug"], ["obsm", "X_pca", 0], A.var["gene"], 3])
 def test_only_whole_obs_arrays(bad):
     with pytest.raises(ValueError):
         DataManagerConfig(target_sample_rep=bad)
 
 
 def test_covariates_are_references_too():
-    config = DataManagerConfig(target_sample_rep="X", continuous_conditions=("obsm.dose", "layers.time", "X"))
-    assert config.continuous_conditions == (A.obsm["dose"], A.layers["time"], A.X)
+    refs = (A.obsm["dose"], A.layers["time"], A.X)
+    assert DataManagerConfig(target_sample_rep=A.X, continuous_conditions=refs).continuous_conditions == refs
     with pytest.raises(ValueError, match=r"\['dose'\] name several"):
-        DataManagerConfig(target_sample_rep="X", continuous_conditions=("obsm.dose", "layers.dose"))
+        DataManagerConfig(target_sample_rep=A.X, continuous_conditions=(A.obsm["dose"], A.layers["dose"]))
 
 
 def test_the_state_rep_is_required():
@@ -46,13 +47,14 @@ def test_the_state_rep_is_required():
 def test_the_spec_round_trips_through_yaml():
     config = DataManagerConfig(
         target_sample_rep=A.layers["counts"],
-        rep_lin="X",
-        source_rep_quad="obsm.X_src",
-        continuous_conditions=("obsm.dose",),
+        rep_lin=A.X,
+        source_rep_quad=A.obsm["X_src"],
+        continuous_conditions=(A.obsm["dose"],),
     )
     spec = config.to_spec()
-    assert (spec["target_sample_rep"], spec["rep_lin"], spec["source_rep_quad"]) == ("layers.counts", "X", "obsm.X_src")
-    assert spec["continuous_conditions"] == ["obsm.dose"]
+    assert spec["target_sample_rep"] == ["layers", "counts"]
+    assert (spec["rep_lin"], spec["source_rep_quad"]) == (["layers", None], ["obsm", "X_src"])
+    assert spec["continuous_conditions"] == [["obsm", "dose"]]
     assert DataManagerConfig.from_spec(yaml.safe_load(yaml.safe_dump(spec))) == config
 
 
@@ -82,12 +84,12 @@ def _cellflow(**data) -> ModelConfig:
 def test_matching_without_a_coupling_rep_is_refused_at_build(adata: AnnData):
     """No `rep_lin`, no quadratics: OT has nothing to match on, and there is no silent fallback to .X."""
     with pytest.raises(ValueError, match="matches on rep_lin, but the data manager names no rep_lin"):
-        _cellflow(target_sample_rep="layers.lognorm", rep_lin=None).build(adata)
+        _cellflow(target_sample_rep=["layers", "lognorm"], rep_lin=None).build(adata)
 
 
 def test_independent_coupling_needs_no_coupling_rep(adata: AnnData):
     """Random pairs read only the row counts, so they pair the states without a coupling rep."""
-    spec = _cellflow(target_sample_rep="layers.lognorm", rep_lin=None).to_spec()
+    spec = _cellflow(target_sample_rep=["layers", "lognorm"], rep_lin=None).to_spec()
     spec["training"]["coupling"] = IndependentCouplingConfig().to_spec()
     model = ModelConfig.from_spec(spec).build(adata)
     datamodule = FlowDataModule(model.manager, model.dims, adata, batch_size=32, n_train_steps=1)

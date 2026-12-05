@@ -50,14 +50,14 @@ def loader_adata() -> AnnData:
 
 def _dm(**overrides) -> DataManager:
     base = {
-        "target_sample_rep": "X",
+        "target_sample_rep": A.X,
         "categorical_conditions": {"drug": ("drugA",)},
         "categorical_reps": {"drug": "drug"},
-        "continuous_conditions": ["obsm.Xcond"],
+        "continuous_conditions": [A.obsm["Xcond"]],
         "groups": ("source_split",),
         "groups_reps": {"source_split": "source_split"},
         "control_values_dict": {"drug": "control"},
-        "target_continuous_covs": ["obsm.ytgt"],
+        "target_continuous_covs": [A.obsm["ytgt"]],
     }
     base.update(overrides)
     return DataManager(DataManagerConfig(**base))
@@ -110,14 +110,14 @@ class TestLoaderStepDataMapping:
     def test_sample_rep_reads_state_from_obsm(self, loader_adata):
         """With target_sample_rep set, target_state comes from that obsm key instead of .X."""
         ad = loader_adata
-        sd = next(iter(_loader(ad, _dm(target_sample_rep="obsm.Xrep"))))
+        sd = next(iter(_loader(ad, _dm(target_sample_rep=A.obsm["Xrep"]))))
         assert sd["target_state"].shape[1] == REP_DIM
 
     def test_sample_rep_reads_state_from_a_layer(self, loader_adata):
         """A layer is a state rep too: target and source states are rows of that layer, not of .X."""
         ad = loader_adata
         ad.layers["counts"] = ad.X + 100.0  # same width as X, values .X never has
-        sd = next(iter(_loader(ad, _dm(target_sample_rep="layers.counts"))))
+        sd = next(iter(_loader(ad, _dm(target_sample_rep=A.layers["counts"]))))
         assert sd["target_state"].shape[1] == ad.n_vars
         for state in (sd["target_state"], sd["source_state"]):
             assert state.min() > 50.0
@@ -128,7 +128,7 @@ class TestLoaderStepDataMapping:
         """A continuous covariate in a layer streams per cell, keyed by its layer name."""
         ad = loader_adata
         ad.layers["dose"] = ad.X * 2.0
-        sd = next(iter(_loader(ad, _dm(continuous_conditions=["layers.dose"]))))
+        sd = next(iter(_loader(ad, _dm(continuous_conditions=[A.layers["dose"]]))))
         dose = sd["target_condition_data"]["dose"]
         assert dose.shape == (sd["target_state"].shape[0], ad.n_vars)
         assert all(np.any(np.all(np.isclose(ad.layers["dose"], r), axis=1)) for r in dose.numpy())
@@ -169,7 +169,7 @@ class TestLoaderIterationContract:
         """An unconditional schema still streams: every cell is in the one group ``()``."""
         ad = loader_adata
         before = list(ad.obs.columns)
-        loader = Loader(ad, **DataManagerConfig(target_sample_rep="X").build()._loader_schema, batch_size=8)
+        loader = Loader(ad, **DataManagerConfig(target_sample_rep=A.X).build()._loader_schema, batch_size=8)
         sd = next(iter(loader))
 
         assert sd["target_state"].shape == (8, ad.n_vars)

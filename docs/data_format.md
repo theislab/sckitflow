@@ -20,23 +20,23 @@ everything lives; nothing is inferred from the data.
 ## Naming arrays
 
 The fields that name an array take an [`anndata.acc`](https://anndata.readthedocs.io/en/latest/generated/anndata.acc.html)
-reference in Python and, in a YAML or JSON config, its dotted string:
+reference in Python and, in a YAML or JSON config, its JSON list (`A.to_json`), as annchain writes fields:
 
-| Config string | Reference |
+| Config list | Reference |
 | --- | --- |
-| `X` | `A.X` |
-| `layers.counts` | `A.layers["counts"]` |
-| `obsm.X_pca` | `A.obsm["X_pca"]` |
+| `[layers, null]` | `A.X` |
+| `[layers, counts]` | `A.layers["counts"]` |
+| `[obsm, X_pca]` | `A.obsm["X_pca"]` |
 
-A bare name such as `X_pca` is rejected. Covariates are keyed by their array key, `A.X` by `X`.
+Strings such as `obsm.X_pca` are rejected. Covariates are keyed by their array key, `A.X` by `X`.
 
 ```yaml
 data:
   type: sckitflow.data_manager
   version: 1
-  target_sample_rep: layers.lognorm
-  rep_lin: obsm.X_pca
-  continuous_conditions: [obsm.dose]
+  target_sample_rep: [layers, lognorm]
+  rep_lin: [obsm, X_pca]
+  continuous_conditions: [[obsm, dose]]
 ```
 
 ## Controls

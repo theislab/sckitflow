@@ -114,7 +114,7 @@ def mean_mse_surrogate(inferer, ystar, datamodule, adata, **kwargs):
 def build_datamodule(
     adata,
     *,
-    target_sample_rep="X",
+    target_sample_rep=A.X,
     categorical_conditions=None,
     categorical_reps=None,
     continuous_conditions=None,

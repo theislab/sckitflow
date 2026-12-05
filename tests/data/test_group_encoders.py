@@ -5,6 +5,7 @@ import pickle
 import cloudpickle
 import numpy as np
 import pytest
+from anndata.acc import A
 
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
@@ -36,7 +37,7 @@ class TestVocabularyIsExplicit:
 
     def test_datamanager_rejects_string_ids(self) -> None:
         with pytest.raises(ValueError, match="groups_encoding"):
-            DataManagerConfig(target_sample_rep="X", groups=("drug",), groups_encoding={"drug": "one-hot"})
+            DataManagerConfig(target_sample_rep=A.X, groups=("drug",), groups_encoding={"drug": "one-hot"})
 
 
 class TestPortableSpec:
@@ -107,7 +108,7 @@ class TestSerialization:
 
     def test_datamanager_round_trips(self) -> None:
         dm = DataManagerConfig(
-            target_sample_rep="X",
+            target_sample_rep=A.X,
             groups=("cell_line",),
             groups_encoding={"cell_line": AffineTransformerConfig(scale=2.0, shift=1.0)},
         ).build()

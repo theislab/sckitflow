@@ -7,8 +7,8 @@ version: 1
 data:
   type: sckitflow.data_manager
   version: 1
-  target_sample_rep: obsm.X_pca   # where the state lives: X, obsm.<key> or layers.<key>
-  rep_lin: obsm.X_pca             # OT cost on the PCA space; required for the matched training below
+  target_sample_rep: [obsm, X_pca]   # where the state lives: [layers, null] for X, [obsm, <key>] or [layers, <key>]
+  rep_lin: [obsm, X_pca]             # OT cost on the PCA space; required for the matched training below
   categorical_conditions:
     drug: [drug1, drug2]          # a combination is a set of drugs
   categorical_reps:

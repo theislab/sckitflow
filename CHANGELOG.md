@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
-- `Loader(return_source_idx=True)` adds `source_obs_idx` to each batch, the row of each `source_state` row in the control source (`Loader.control_obs_names[idx]` names it), kept aligned through coupling permutations; also a `LoaderKwargs` option
+- `Loader(return_obs_idx=True)` (also a `LoaderKwargs` option) adds `target_adata_idx`, `target_obs_idx`, `source_adata_idx` and `source_obs_idx` to each batch: each row's AnnData, by its position in the list passed, and its row in that AnnData, kept aligned through coupling permutations; `Loader.obs_names_at(adata_idx, obs_idx)` names them. Needs the boundannbatch release with theislab/boundannbatch#7
 - `DataManager.get_required_fields()`: the `anndata.acc` references and `uns` tables the schema reads, so a caller can open only those parts of a file
 - `AdaLNZeroConditioning` (`sckitflow.nn.conditioning.adaln_zero`): adaLN-Zero as in DiT, the state layer-normed without a learned affine and modulated by `(1 + gamma)`, `beta` projected from the SiLU of time and condition, the projection starting at zero as in FiLM
 - `predict_adata` names the source cell behind each prediction in `obs["source_obs_name"]` when the batch has a source (one name per row, aligned as the source state is, repeated per sample under `aggregate="samples"`); `EvalLoader.source_obs_names` holds them per group

@@ -67,6 +67,9 @@ _STEP_DATA_KEYS = (
     "source_coupling_quad",
     "source_condition_data",
     "source_group_data",
+    "target_adata_idx",
+    "target_obs_idx",
+    "source_adata_idx",
     "source_obs_idx",
     "n_obs",
 )
@@ -436,13 +439,25 @@ class _StepDataBridge:
         if control is not None:
             sources[_CONTROL] = self._files_holding(control, "source")
             self._check_shared_widths(sources)
-        self._control_files = sources.get(_CONTROL, [])
+        index = {id(a): i for i, a in enumerate(self._adatas)}
+        self._role_files = {role: [index[id(a)] for a in files] for role, files in sources.items()}
         return sources
 
-    @cached_property
-    def control_obs_names(self) -> np.ndarray:
-        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
-        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._control_files])
+    def obs_names_at(self, adata_idx: Any, obs_idx: Any) -> np.ndarray:
+        """The obs names of rows ``obs_idx`` of AnnData ``adata_idx``, as a batch's ``*_adata_idx`` / ``*_obs_idx``."""
+        adata_idx, obs_idx = (np.asarray(i.cpu() if hasattr(i, "cpu") else i) for i in (adata_idx, obs_idx))
+        names = np.empty(len(obs_idx), dtype=object)
+        for k in np.unique(adata_idx):
+            at = adata_idx == k
+            names[at] = self._adatas[k].obs_names.to_numpy()[obs_idx[at]]
+        return names.astype(str)
+
+    def _obs_idx(self, role: str, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """One stream's annbatch rows, which count across the files holding its cells, as (AnnData, row in it)."""
+        files = np.asarray(self._role_files[role])
+        n = np.array([self._adatas[k].n_obs for k in files])
+        which = np.searchsorted(np.cumsum(n), rows, side="right")
+        return files[which], rows - (np.cumsum(n) - n)[which]
 
     def _check_shared_widths(self, sources: dict[str, list[AnnData]]) -> None:
         """The linear coupling term compares sources with targets directly, so one width across every file.
@@ -585,9 +600,10 @@ class Loader(_StepDataBridge):
         sets this to the training-step count (via :meth:`set_n_iters`) and iterates the loader.
     :type n_iters: class: `int | None`
 
-    :param return_source_idx: Add ``source_obs_idx`` to each batch: the int64 row of each ``source_state`` row
-        in the control source, so :attr:`control_obs_names` ``[idx]`` names it. Defaults to ``False``.
-    :type return_source_idx: class: `bool`
+    :param return_obs_idx: Add ``{target,source}_adata_idx`` and ``{target,source}_obs_idx`` to each batch: for
+        each ``target_state`` / ``source_state`` row, int64 tensors of its AnnData's position in ``adata`` and its
+        row in that AnnData. :meth:`obs_names_at` names them. Defaults to ``False``.
+    :type return_obs_idx: class: `bool`
     """
 
     def __init__(
@@ -613,7 +629,7 @@ class Loader(_StepDataBridge):
         chunk_size: int = 1,
         preload_nchunks: int | None = None,
         preload_to_gpu: bool = False,
-        return_source_idx: bool = False,
+        return_obs_idx: bool = False,
     ) -> None:
         super().__init__(
             adata,
@@ -628,7 +644,7 @@ class Loader(_StepDataBridge):
             device=device,
         )
         self._rows_per_batch = batch_size
-        self._return_source_idx = return_source_idx
+        self._return_obs_idx = return_obs_idx
         sampler = SamplerParams(
             batch_size=batch_size,
             chunk_size=chunk_size,
@@ -688,12 +704,18 @@ class Loader(_StepDataBridge):
         step_data = self._step_data_from_batch(
             batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch
         )
-        if self._return_source_idx and _CONTROL in batch:
+        if self._return_obs_idx:
             import torch
 
-            # aligned as `_align_source` aligns the source state; set after `_conform_batch` so it stays int64
-            rows = batch["rows"][_CONTROL]
-            step_data["source_obs_idx"] = torch.as_tensor(rows[_tile_index(len(rows), step_data["n_obs"])])
+            # set after `_conform_batch` so they stay int64; the source aligned as `_align_source` aligns its state
+            rows = batch["rows"]
+            sides = {"target": (_PRIMARY, rows[_PRIMARY])}
+            if _CONTROL in batch:
+                sides["source"] = (_CONTROL, rows[_CONTROL][_tile_index(len(rows[_CONTROL]), step_data["n_obs"])])
+            for side, (role, side_rows) in sides.items():
+                adata_idx, obs_idx = self._obs_idx(role, side_rows)
+                step_data[f"{side}_adata_idx"] = torch.as_tensor(adata_idx)
+                step_data[f"{side}_obs_idx"] = torch.as_tensor(obs_idx)
         return step_data
 
     def __iter__(self) -> Iterator[StepData]:
@@ -836,7 +858,8 @@ class EvalLoader(_StepDataBridge):
             if _CONTROL in batch:
                 # aligned as `_align_source` aligns the source state; kept by leaf, as Lightning fetches ahead
                 rows = batch["rows"][_CONTROL]
-                self.source_obs_names[leaf] = self.control_obs_names[rows[_tile_index(len(rows), step_data["n_obs"])]]
+                src = rows[_tile_index(len(rows), step_data["n_obs"])]
+                self.source_obs_names[leaf] = self.obs_names_at(*self._obs_idx(_CONTROL, src))
             yield step_data, leaf
 
     def __len__(self) -> int:

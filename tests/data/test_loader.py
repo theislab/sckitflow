@@ -147,19 +147,29 @@ class TestLoaderStepDataMapping:
         sd = next(iter(_loader(loader_adata, _dm())))
         assert set(_STEP_DATA_KEYS) <= set(sd)
 
-    def test_source_obs_idx_names_source_rows(self, loader_adata):
-        """``return_source_idx`` rows index back to ``source_state``, also after a coupling permutes the batch."""
+    @pytest.mark.parametrize("split", [False, True], ids=["one-adata", "two-adatas"])
+    def test_obs_idx_names_batch_rows(self, loader_adata, split):
+        """``return_obs_idx`` ids index back to both states' rows, also after a coupling permutes the batch."""
         from sckitflow.core._data_utils import subscript_step_data
 
         ad = loader_adata
-        assert next(iter(_loader(ad, _dm())))["source_obs_idx"] is None
-        loader = _loader(ad, _dm(), return_source_idx=True, batch_size=16)  # 12 matched controls, so tiled
+        sd = next(iter(_loader(ad, _dm())))
+        keys = [f"{side}_{kind}_idx" for side in ("source", "target") for kind in ("adata", "obs")]
+        assert all(sd[k] is None for k in keys)
+        # split: the s0 controls (first 12 rows) live in the second AnnData, their targets in the first
+        adatas = [ad[12:].copy(), ad[:12].copy()] if split else [ad]
+        loader = _loader(adatas, _dm(), return_obs_idx=True, batch_size=16)  # 12 matched controls, so tiled
         sd = next(iter(loader))
-        perm = torch.randperm(sd["n_obs"])
-        for batch in (sd, subscript_step_data(sd, src_idxs=perm, tgt_idxs=perm)):
-            idx = batch["source_obs_idx"]
-            assert idx.dtype == torch.int64
-            np.testing.assert_array_equal(ad[loader.control_obs_names[idx.numpy()]].X, batch["source_state"].numpy())
+        n = sd["n_obs"]
+        for batch in (sd, subscript_step_data(sd, src_idxs=torch.randperm(n), tgt_idxs=torch.randperm(n))):
+            for side in ("source", "target"):
+                k, r, state = batch[f"{side}_adata_idx"], batch[f"{side}_obs_idx"], batch[f"{side}_state"].numpy()
+                assert k.dtype == r.dtype == torch.int64 and k.shape == r.shape == (n,)
+                np.testing.assert_array_equal(
+                    np.stack([adatas[i].X[j] for i, j in zip(k.tolist(), r.tolist(), strict=True)]), state
+                )
+                np.testing.assert_array_equal(ad[loader.obs_names_at(k, r)].X, state)
+        assert set(sd["source_adata_idx"].tolist()) == {1 if split else 0}
 
 
 class TestLoaderIterationContract:

@@ -76,6 +76,7 @@ def subscript_step_data(
         "source_coupling_quad",
         "source_condition_data",
         "source_group_data",
+        "source_adata_idx",
         "source_obs_idx",
     )
     target_fields = (
@@ -84,6 +85,8 @@ def subscript_step_data(
         "target_coupling_quad",
         "target_condition_data",
         "target_response_data",
+        "target_adata_idx",
+        "target_obs_idx",
     )
     batch_fields = ("target_group_data", "n_obs")
 

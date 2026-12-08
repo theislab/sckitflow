@@ -48,7 +48,8 @@ class _RepSchema:
             )
         if isinstance(value, list | tuple):  # a spec's JSON list
             value = A.from_json(list(value))
-        if isinstance(value, LayerAcc) or (isinstance(value, MultiAcc) and value.dim == "obs"):
+        is_rep = isinstance(value, LayerAcc) or (isinstance(value, MultiAcc) and value.dim == "obs")
+        if is_rep and value.scope is None:  # not an array of an AnnData held in .uns
             return value
         raise ValueError(f"a rep is A.X, A.layers[k] or A.obsm[k], got {value!r}.")
 

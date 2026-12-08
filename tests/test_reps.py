@@ -35,12 +35,16 @@ def test_spec_lists_parse_to_references(json, ref):
         ["obsm", "X_pca", 0],
         A.var["gene"],
         3,
-        A.uns["n"].AD.obsm["X_pca"],
-        A.uns["n"].AD.X,
     ],
 )
 def test_only_whole_obs_arrays(bad):
     with pytest.raises(ValueError):
+        DataManagerConfig(target_sample_rep=bad)
+
+
+@pytest.mark.parametrize("bad", [A.uns["n"].AD.obsm["X_pca"], A.uns["n"].AD.X])
+def test_no_arrays_of_an_anndata_in_uns(bad):
+    with pytest.raises(ValueError, match=r"not of one in \.uns"):
         DataManagerConfig(target_sample_rep=bad)
 
 

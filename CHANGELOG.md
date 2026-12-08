@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
-- `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations. Requires boundannbatch 0.2.2
-- `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`. Requires boundannbatch 0.3
+- `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations
+- `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`
 - `AdaLNZeroConditioning` (`sckitflow.nn.conditioning.adaln_zero`): adaLN-Zero as in DiT, the state layer-normed without a learned affine and modulated by `(1 + gamma)`, `beta` projected from the SiLU of time and condition, the projection starting at zero as in FiLM
 - `predict_adata` names the source cell behind each prediction in `obs["source_obs_name"]` when the batch has a source (one name per row, aligned as the source state is, repeated per sample under `aggregate="samples"`); `EvalLoader.source_obs_names` holds them per group
 - `predict_adata(batch_size=...)` caps the observations per `predict` call, splitting a larger group into batches whose predictions are concatenated back (replaces `chunk_size`; `progress_total` is removed, the bar counts groups again without reading the data twice). A split batch keeps its group's encoding and has its own `n_obs`, so predicting from noise without a source no longer fails. Requires scfit 0.0.12
@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
-- Breaking: requires Python 3.13, as anndata 0.14 does. A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
+- Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
+- A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none
 - `sckitflow.trainer` is renamed `sckitflow.training`; importing `sckitflow.trainer` still works but warns
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
@@ -36,7 +37,7 @@ and this project adheres to [Semantic Versioning][].
 - Breaking: nothing defaults to `.X`: `target_sample_rep` is required, `DataManager()` without a config is removed, and a linear coupling term is read only when `rep_lin` is set. A matched method missing its coupling rep raises at build
 - Breaking for Python callers: the loaders (`Loader`, `EvalLoader`) and the schemas (`StateDataSchema`, `CouplingDataSchema`, `ConditionDataSchema`, `ResponseDataSchema`) take references instead of `obsm` keys, `target_sample_rep` is required by the loaders, and `sckitflow.data._loader.get_rep` and `_get_loc` are removed (`adata[ref]` and `ref.isin(adata)` replace them)
 - Breaking: `use_linear` is removed; leave `rep_lin` unset for pure Gromov-Wasserstein. One rep may serve several coupling terms
-- scfit is replaced by its two successors: `modelbinder>=0.3` (the component registry, `save_folder` / `load_folder`) and `boundannbatch>=0.2` (the streaming data layer, with the `anndata.acc` reference API). The `cupy-cuda12` / `cupy-cuda13` extras install boundannbatch's
+- scfit is replaced by its two successors: `modelbinder>=0.3` (the component registry, `save_folder` / `load_folder`) and `boundannbatch>=0.3` (the streaming data layer, with the `anndata.acc` reference API). The `cupy-cuda12` / `cupy-cuda13` extras install boundannbatch's
 - The velocity field is rebuilt from nested configs: `MLPVelocity` / `MLPVelocityConfig` (`velocity_field.mlp`) are replaced by `NeuralVelocity` / `NeuralVelocityConfig` (`sckitflow.nn.models.velocity`), whose `state_encoder`, `time_features`, `time_encoder`, `condition_encoder`, `source_encoder`, `conditioning` and `field_decoder` are configs of their own instead of flat `*_kwargs` and `*_id` arguments. The blocks move to `sckitflow.core.nn.blocks` and `sckitflow.core.nn.composite` with `sckitflow.nn.*` type ids (`mlp` is `sckitflow.nn.mlp`), and `Resnet1d`, `BaseVelocityField`, `get_time_features_fn`, `make_custom_time_features`, `ott_jax_time_features` and `torch_cfm_time_features` are removed. Specs and models saved before do not load; `docs/configs/cellflow.yaml` shows the new form
 - `SetEncoder` is built from a `SetEncoderConfig` and the per-covariate input widths (`categorical_dims`, `continuous_dims`), which come from the data
 - `FiLMConditioning`: `gamma` and `beta` are a linear map of the SiLU of time and condition, no longer passed through a SiLU themselves (that bounded both below about -0.28), and the state becomes `(1 + gamma) * x + beta`, so `gamma` is an offset from 1 as in the FiLM paper. The projection starts at zero, as DiT's, so the layer starts as the identity

@@ -534,11 +534,11 @@ class TestGetRequiredFields:
     def test_the_named_parts_are_enough_to_train(self, adata_small: AnnData, tmp_path):
         ad = _with_split(adata_small)
         ad.obsm["X_repr"] = np.ones((ad.n_obs, 2), dtype=np.float32)
-        ad.obsm["unused"], ad.obs["unused"] = np.zeros((ad.n_obs, 3)), "x"
+        ad.obsm["unused"], ad.obs["unused"], ad.uns["unused"] = np.zeros((ad.n_obs, 3)), "x", {"a": 1}
         dm = _make_manager_with_continuous(control_values_dict={"drug": "control"}, split_by="split")
         ad.write_zarr(tmp_path / "d.zarr")
         reduced = open_adata(tmp_path / "d.zarr", *dm.get_required_fields())
-        assert "unused" not in reduced.obsm and "unused" not in reduced.obs
+        assert "unused" not in reduced.obsm and "unused" not in reduced.obs and "unused" not in reduced.uns
         loaders = dm.get_dataloaders(reduced, batch_size=8)
         assert set(loaders) == {"train", "val"}
         assert next(iter(loaders["train"]))["target_state"] is not None

@@ -41,7 +41,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache-dependency-glob: pyproject.toml
       - name: Install package with notebooks extra
         run: uv sync --extra notebooks --extra cpu

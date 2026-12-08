@@ -21,7 +21,7 @@ classifiers = [
 dynamic = [ "version" ]
 dependencies = [
   "anndata>=0.14",      # the anndata.acc reference system, with A.uns[k]
-  "boundannbatch>=0.2.2", # annbatch-native streaming data layer
+  "boundannbatch>=0.3", # annbatch-native streaming data layer
   "lightning>=2.2",     # the training loop, optimizer stepping and logging
   "modelbinder>=0.3",   # the component registry and Hub save/load
   "numpy>=1.26",
@@ -56,10 +56,10 @@ optional-dependencies.cu130 = [
 # GPU-resident streaming (`preload_to_gpu`): annbatch keeps the read window on-device via cupy. Pick the CUDA
 # major of your torch build; cupy brings its CUDA toolkit wheels, so only a driver is needed.
 optional-dependencies.cupy-cuda12 = [
-  "boundannbatch[cupy-cuda12]>=0.2.2",
+  "boundannbatch[cupy-cuda12]>=0.3",
 ]
 optional-dependencies.cupy-cuda13 = [
-  "boundannbatch[cupy-cuda13]>=0.2.2",
+  "boundannbatch[cupy-cuda13]>=0.3",
 ]
 
 optional-dependencies.dev = [

@@ -521,9 +521,15 @@ class TestGetRequiredFields:
 
     def test_names_what_the_schema_reads(self):
         dm = _make_manager_with_continuous(control_values_dict={"drug": "control"}, split_by="split")
-        refs, uns = dm.get_required_fields()
-        assert refs == [A.X, A.obsm["X_repr"], A.obs["cell_line"], A.obs["drug"], A.obs["split"]]
-        assert uns == ["cell_line", "drug"]
+        assert dm.get_required_fields() == [
+            A.X,
+            A.obsm["X_repr"],
+            A.obs["cell_line"],
+            A.obs["drug"],
+            A.obs["split"],
+            A.uns["cell_line"],
+            A.uns["drug"],
+        ]
 
     def test_the_named_parts_are_enough_to_train(self, adata_small: AnnData, tmp_path):
         ad = _with_split(adata_small)
@@ -531,8 +537,7 @@ class TestGetRequiredFields:
         ad.obsm["unused"], ad.obs["unused"] = np.zeros((ad.n_obs, 3)), "x"
         dm = _make_manager_with_continuous(control_values_dict={"drug": "control"}, split_by="split")
         ad.write_zarr(tmp_path / "d.zarr")
-        refs, uns = dm.get_required_fields()
-        reduced = open_adata(tmp_path / "d.zarr", *refs, uns_keys=uns)
+        reduced = open_adata(tmp_path / "d.zarr", *dm.get_required_fields())
         assert "unused" not in reduced.obsm and "unused" not in reduced.obs
         loaders = dm.get_dataloaders(reduced, batch_size=8)
         assert set(loaders) == {"train", "val"}
@@ -540,7 +545,7 @@ class TestGetRequiredFields:
 
     def test_a_state_only_schema_reads_only_its_state(self):
         dm = DataManagerConfig(target_sample_rep=A.layers["counts"]).build()
-        assert dm.get_required_fields() == ([A.layers["counts"]], [])
+        assert dm.get_required_fields() == [A.layers["counts"]]
 
     def test_every_rep_role_is_named(self):
         dm = DataManagerConfig(
@@ -552,8 +557,7 @@ class TestGetRequiredFields:
             continuous_conditions=(A.obsm["dose"],),
             target_continuous_covs=(A.layers["resp"],),
         ).build()
-        refs, _ = dm.get_required_fields()
-        assert refs == [
+        assert dm.get_required_fields() == [
             A.X,
             A.obsm["src"],
             A.obsm["lin"],

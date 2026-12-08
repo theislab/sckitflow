@@ -13,15 +13,14 @@ maintainers = [
 authors = [
   { name = "Lorenzo Consoli" },
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
 ]
 dynamic = [ "version" ]
 dependencies = [
-  "anndata>=0.13",      # annbatch streams via the anndata>=0.13 acc reference system
+  "anndata>=0.14",      # the anndata.acc reference system, with A.uns[k]
   "boundannbatch>=0.2.2", # annbatch-native streaming data layer
   "lightning>=2.2",     # the training loop, optimizer stepping and logging
   "modelbinder>=0.3",   # the component registry and Hub save/load
@@ -133,7 +132,7 @@ scripts.clean = "git clean -fdX -- {args:docs}"
 # Test the lowest and highest supported Python versions with normal deps
 [[tool.hatch.envs.hatch-test.matrix]]
 deps = [ "stable" ]
-python = [ "3.12", "3.13" ]
+python = [ "3.13" ]
 
 # Test the newest supported Python version also with pre-release deps
 [[tool.hatch.envs.hatch-test.matrix]]

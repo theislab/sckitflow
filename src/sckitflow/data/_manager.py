@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata.acc import A, AdRef, MultiAcc
+from anndata.acc import A, AdRef, ItemAcc, MultiAcc
 from boundannbatch import obs_columns
 from modelbinder.registry import ComponentConfig, component
 from pydantic import field_validator
@@ -375,8 +375,8 @@ class DataManager:
             parts.append(local)
         return parts
 
-    def get_required_fields(self) -> tuple[list[Rep | AdRef], list[str]]:
-        """The :mod:`anndata.acc` references and ``uns`` keys this schema reads, e.g. for ``boundannbatch.open_adata(path, *refs, uns_keys=uns)``."""
+    def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
+        """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""
         state = self._state_data_schema.sample_rep
         coupling = self._coupling_data_schema
         refs = dict.fromkeys((state, self.config.source_sample_rep or state))
@@ -384,9 +384,8 @@ class DataManager:
         refs.update(dict.fromkeys(self._condition_data_schema.continuous_conditions))
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
         cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
-        refs = [*refs, *(A.obs[c] for c in sorted(cols))]
         uns = sorted({*(self.config.categorical_reps or {}).values(), *(self.config.groups_reps or {}).values()})
-        return refs, uns
+        return [*refs, *(A.obs[c] for c in sorted(cols)), *(A.uns[k] for k in uns)]
 
     def get_feature_names(self, adata: AnnDataLike) -> pd.Index:
         """Registers the feature names from the input data according to the current schema.

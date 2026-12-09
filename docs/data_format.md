@@ -9,10 +9,10 @@ everything lives; nothing is inferred from the data.
 | --- | --- | --- | --- |
 | State | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_sample_rep` | One float matrix, the same width for every cell. |
 | Condition | `A.obs[col]` | `categorical_conditions` | Per condition level, one or more columns. Several columns form a set, e.g. `drug: [drug1, drug2]` for combinations. |
-| Condition embeddings | `.uns[rep]` | `categorical_reps` | A dict from every value in those columns to a vector, `(d,)` or `(1, d)`, all of one width. Include the control value when it fills an unused slot, e.g. `drug2 == "control"` for a single drug. |
+| Condition embeddings | `A.uns[rep]` | `categorical_reps` | A dict from every value in those columns to a vector, `(d,)` or `(1, d)`, all of one width. Include the control value when it fills an unused slot, e.g. `drug2 == "control"` for a single drug. |
 | Continuous condition covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `continuous_conditions` | Per-cell arrays, keyed by `key` in the batch and in the condition encoder's `continuous_input_layers`. |
 | Groups | `A.obs[col]` | `groups` | Columns controls are matched within, e.g. `cell_line`. |
-| Group embeddings | `.uns[rep]`, or an encoder | `groups_reps`, `groups_encoding` | Like condition embeddings, or an encoder with an explicit vocabulary. |
+| Group embeddings | `A.uns[rep]`, or an encoder | `groups_reps`, `groups_encoding` | Like condition embeddings, or an encoder with an explicit vocabulary. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
 | Coupling representations | `A.X`, `A.layers[key]` or `A.obsm[key]` | `rep_lin`, `source_rep_quad`, `target_rep_quad` | What an OT-matched method matches on. Nothing is streamed unless named; a matched method with none raises. |
 | Split | `A.obs[split_by]` | `split_by` | Written before the data reaches a run, e.g. by [flowrun](https://github.com/selmanozleyen/flowrun)'s split step: the split is the experiment's choice, not the model's. A `"split"` column the schema does not declare is an error. |
@@ -57,9 +57,7 @@ Wherever an `AnnData` is taken, a list of them is too, read as one dataset: thei
 order with categories unioned, and the controls of any of them can serve the targets of any other. Every
 file reading the state (`target_sample_rep`) must agree on its width and feature names, and a split column (`split_by`) must be in each. Each
 `.uns` table the schema reads must be in at least one of them: its entries are merged, an entry in several
-must be the same in each, and every value looked up must have one. A list of zarr stores is opened lazily with `boundannbatch.open_source(paths,
-*refs, uns_keys=uns)`, listing every store explicitly; `refs, uns = manager.get_required_fields()` names exactly what the
-schema reads. A store holding only controls is just one more
+must be the same in each, and every value looked up must have one. A store holding only controls is just one more
 entry. A store only needs the representations of the cells it holds: the target side reads the stores holding
 targets and the source side the stores holding sources, so e.g. `source_rep_quad` can live only with the controls. The
 sources may even have their own state rep, e.g. ATAC controls flowing into RNA targets: name it with

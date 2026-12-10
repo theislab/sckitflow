@@ -3,6 +3,7 @@ from typing import Literal, overload
 
 import ot as pot
 import torch
+from ot.gromov import gwggrad, init_matrix
 
 from sckitflow.core._types import (
     CostFN,
@@ -155,6 +156,40 @@ def _sinkhorn_unbalanced_log(
         if err < stopThr:
             break
     return (f[:, None] + log_k + g[None, :]).exp()
+
+
+def _entropic_gromov_wasserstein_log(
+    C1: torch.Tensor,
+    C2: torch.Tensor,
+    M: torch.Tensor | None = None,
+    *,
+    alpha: float = 1.0,
+    epsilon: float,
+    max_iter: int,
+    tol: float,
+    **inner,
+) -> torch.Tensor:
+    """POT's ``entropic_fused_gromov_wasserstein`` with its inner Sinkhorn solves in the log domain.
+
+    Projected gradient, square loss, uniform marginals, as POT; it does not underflow at small ``epsilon``. Without
+    ``M`` and with ``alpha=1``: POT's ``entropic_gromov_wasserstein``. ``inner``: POT's ``sinkhorn`` arguments
+    (``numItermax``, ``stopThr``).
+    """
+    # POT up to 0.9.8dev hard-codes `method="sinkhorn"` for these inner solves; switch back once it takes a method
+    nx = pot.backend.get_backend(C1, C2)
+    p = torch.full((C1.shape[0],), 1 / C1.shape[0], dtype=C1.dtype, device=C1.device)
+    q = torch.full((C2.shape[0],), 1 / C2.shape[0], dtype=C2.dtype, device=C2.device)
+    terms = [init_matrix(C1, C2, p, q, "square_loss", nx)]
+    if not (torch.allclose(C1, C1.T, atol=1e-10) and torch.allclose(C2, C2.T, atol=1e-10)):
+        terms.append(init_matrix(C1.T, C2.T, p, q, "square_loss", nx))  # as POT: the mean of both gradients
+    plan = p[:, None] * q[None, :]
+    for i in range(max_iter):
+        grad = sum(gwggrad(*t, plan, nx) for t in terms) / len(terms)
+        cost = alpha * grad if M is None else alpha * grad + (1 - alpha) * M
+        previous, plan = plan, pot.sinkhorn(p, q, cost, epsilon, method="sinkhorn_log", **inner)
+        if i % 10 == 0 and torch.linalg.norm(plan - previous) <= tol:  # as POT: checked every 10th iteration
+            break
+    return plan
 
 
 def independent_coupling(
@@ -429,7 +464,8 @@ def ot_quadratic_coupling(
 ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Matches source and target groups using an optimal transport-based quadratic coupling (Gromov-Wasserstein or fused Gromov-Wasserstein) and returns the respective indices.
 
-    The solve is delegated to POT, so the solvers' behaviour and defaults follow the installed POT version.
+    POT's projected-gradient solver, run here so that its inner Sinkhorn solves use POT's log-domain ``sinkhorn``;
+    their defaults follow the installed POT version.
 
     :param source_quad: A tensor containing pairwise relationships within the source
         distribution (source-source structure).
@@ -530,7 +566,7 @@ def ot_quadratic_coupling(
     inner = {"numItermax": inner_num_iter_max, "stopThr": inner_stop_thr}
     opts = {"epsilon": epsilon, "max_iter": max_iter, "tol": tol, **{k: v for k, v in inner.items() if v is not None}}
     if method == "entropic_gromov_wasserstein":
-        ot_fn = partial(pot.gromov.entropic_gromov_wasserstein, **opts)
+        ot_fn = partial(_entropic_gromov_wasserstein_log, **opts)
         # computing coupling matrix
         coupling_matrix = ot_fn(
             C1=distance_matrix_source_quad,
@@ -543,7 +579,7 @@ def ot_quadratic_coupling(
         if alpha is None:
             msg = f"{method=} requires `alpha` to be a `float`, `None` found"
             raise ValueError(msg)
-        ot_fn = partial(pot.gromov.entropic_fused_gromov_wasserstein, alpha=alpha, **opts)
+        ot_fn = partial(_entropic_gromov_wasserstein_log, alpha=alpha, **opts)
         # computing coupling matrix
         coupling_matrix = ot_fn(
             C1=distance_matrix_source_quad,

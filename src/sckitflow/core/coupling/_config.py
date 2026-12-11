@@ -117,14 +117,14 @@ class _QuadraticCouplingConfig(CouplingConfig):
 
 @component("sckitflow.coupling.pot.gromov_wasserstein")
 class GromovWassersteinCouplingConfig(_QuadraticCouplingConfig):
-    """Entropic Gromov-Wasserstein, POT's ``entropic_gromov_wasserstein``."""
+    """Entropic Gromov-Wasserstein, POT's ``entropic_gromov_wasserstein`` with log-domain inner solves."""
 
     method = "entropic_gromov_wasserstein"
 
 
 @component("sckitflow.coupling.pot.fused_gromov_wasserstein")
 class FusedGromovWassersteinCouplingConfig(_QuadraticCouplingConfig):
-    """Entropic fused Gromov-Wasserstein, POT's ``entropic_fused_gromov_wasserstein``."""
+    """Entropic fused Gromov-Wasserstein, POT's ``entropic_fused_gromov_wasserstein`` with log-domain inner solves."""
 
     method = "entropic_fused_gromov_wasserstein"
 

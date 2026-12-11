@@ -20,6 +20,7 @@ from sckitflow.core.coupling import (
     ot_quadratic_coupling,
 )
 from sckitflow.core.coupling._coupling import (
+    _entropic_gromov_wasserstein_log,
     _sanitize_coupling_matrix,
     _scale_distance_matrix,
     _select_indices,
@@ -121,6 +122,55 @@ def test_unbalanced_coupling_matches_pots_float64_plan_on_float32_at_small_reg()
     expected = pot.unbalanced.sinkhorn_knopp_unbalanced(a, a, cost, 0.01, 1.0)
     plan = _sinkhorn_unbalanced_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0)
     torch.testing.assert_close(plan.double() * 256**2, expected * 256**2, atol=2e-3, rtol=0)
+
+
+def _gw_costs():
+    gen = torch.Generator().manual_seed(0)
+    xs, xt = torch.randn(256, 7, generator=gen), torch.randn(256, 12, generator=gen)
+    ls, lt = torch.randn(256, 16, generator=gen), torch.randn(256, 16, generator=gen) + 0.3
+    return [(c / c.median()).double() for c in (torch.cdist(*xy) ** 2 for xy in ((xs, xs), (xt, xt), (ls, lt)))]
+
+
+GW = {"max_iter": 100, "tol": 1e-5, "stopThr": 1e-4, "numItermax": 10_000}
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_gromov_wasserstein_log_is_pots_solver(fused):
+    C1, C2, M = _gw_costs()
+    if fused:
+        expected = pot.gromov.entropic_fused_gromov_wasserstein(M, C1, C2, alpha=0.25, epsilon=0.1, **GW)
+        plan = _entropic_gromov_wasserstein_log(C1, C2, M, alpha=0.25, epsilon=0.1, **GW)
+    else:
+        expected = pot.gromov.entropic_gromov_wasserstein(C1, C2, epsilon=0.1, **GW)
+        plan = _entropic_gromov_wasserstein_log(C1, C2, epsilon=0.1, **GW)
+    torch.testing.assert_close(plan, expected, atol=1e-9, rtol=1e-6)
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_gromov_wasserstein_keeps_its_marginals_on_float32_with_far_out_cells(fused):
+    # a few far-out cells, as real batches have: POT's plain Sinkhorn-Knopp inner solves underflow here at epsilon 0.1
+    # and return a plan of almost no mass, finite, so the uniform fallback never sees it
+    gen = torch.Generator().manual_seed(0)
+    xs, xt = torch.randn(128, 7, generator=gen), torch.randn(128, 12, generator=gen)
+    ls, lt = torch.randn(128, 16, generator=gen), torch.randn(128, 16, generator=gen) + 0.3
+    for x in (xs, xt, ls, lt):
+        x[:4] *= 4
+    C1, C2, M = (c / c.median() for c in (torch.cdist(*xy) ** 2 for xy in ((xs, xs), (xt, xt), (ls, lt))))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", "numerical errors|failed to produce")  # underflow
+        plan = _entropic_gromov_wasserstein_log(
+            C1,
+            C2,
+            *([M] if fused else []),
+            alpha=0.25 if fused else 1.0,
+            epsilon=0.1,
+            max_iter=20,
+            tol=1e-5,
+            stopThr=1e-4,
+        )
+    assert torch.isfinite(plan).all()
+    torch.testing.assert_close(plan.sum(1), torch.full((128,), 1 / 128), rtol=1e-3, atol=0)
+    torch.testing.assert_close(plan.sum(0), torch.full((128,), 1 / 128), rtol=2e-2, atol=0)  # within stopThr
 
 
 def test_ot_linear_coupling_invalid_method_raises(small_tensors):
@@ -391,15 +441,15 @@ def test_plan_sampling_does_not_sync_with_the_host():
 def test_quadratic_inner_sinkhorn_settings_reach_pot(config, monkeypatch, small_tensors):
     seen = {}
 
-    def solver(*, C1, C2, M=None, **kwargs):
+    def sinkhorn(a, b, M, reg, **kwargs):
         seen.update(kwargs)
-        return torch.full((C1.shape[0], C2.shape[0]), 1.0)
+        return a[:, None] * b[None, :]
 
-    monkeypatch.setattr(pot.gromov, config.method, solver)
+    monkeypatch.setattr(pot, "sinkhorn", sinkhorn)
     source, target = small_tensors
     match = config(inner_num_iter_max=7, inner_stop_thr=1e-4).build()
     match(source_lin=source, target_lin=target, source_quad=source, target_quad=target, generator=torch.Generator())
-    assert seen["numItermax"] == 7 and seen["stopThr"] == 1e-4
+    assert seen["numItermax"] == 7 and seen["stopThr"] == 1e-4 and seen["method"] == "sinkhorn_log"
     seen.clear()
     config().build()(
         source_lin=source, target_lin=target, source_quad=source, target_quad=target, generator=torch.Generator()

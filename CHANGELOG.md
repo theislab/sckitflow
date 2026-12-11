@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning][].
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none
+- The Gromov-Wasserstein couplings (`gromov_wasserstein`, `fused_gromov_wasserstein`) solve their inner Sinkhorn steps in the log domain, so a small `epsilon` such as 0.1 no longer underflows on float32 to a plan that has lost its marginals (POT's warning "Solver failed to produce a transport plan"), which `_sanitize_coupling_matrix` does not catch. POT hard-codes plain Sinkhorn-Knopp there, so sckitflow runs POT's projected-gradient loop itself
 - `sckitflow.trainer` is renamed `sckitflow.training`; importing `sckitflow.trainer` still works but warns
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
 - `Model` is a frozen dataclass rather than a `NamedTuple`, so it no longer unpacks or indexes

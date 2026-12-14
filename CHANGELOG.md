@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `NeuralFieldMixin.encode_condition(condition_dict)`: the condition encoder's embedding alone, without the source encoder, for CellFlow's `get_condition_embedding`; `None` for a field without a condition encoder
 - `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations
 - `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`
 - `AdaLNZeroConditioning` (`sckitflow.nn.conditioning.adaln_zero`): adaLN-Zero as in DiT, the state layer-normed without a learned affine and modulated by `(1 + gamma)`, `beta` projected from the SiLU of time and condition, the projection starting at zero as in FiLM

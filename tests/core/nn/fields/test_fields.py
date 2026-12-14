@@ -3,7 +3,7 @@
 import pandas as pd
 import torch
 
-from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
+from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.data._dims import DataDimensions
 
 
@@ -38,3 +38,20 @@ def test_sources_sharing_the_state_are_encoded_from_it():
     module = cfg.build(_dims())
     t, x = torch.rand(8), torch.randn(8, 5)
     assert not torch.allclose(module(t, x, source=torch.randn(8, 5)), module(t, x, source=torch.randn(8, 5)))
+
+
+def test_encode_condition_is_the_condition_encoder_alone():
+    """The source encoder, which ``_encode_condition`` folds in, plays no part."""
+    torch.manual_seed(0)
+    encoder = SetEncoderConfig(
+        output_dim=6, categorical_input_layers={"drug": MLPEncoderConfig(mlp=MLPConfig(), output_dim=4)}
+    )
+    source_encoder = MLPEncoderConfig(mlp=MLPConfig(), output_dim=4)
+    dims = _dims(condition_reps_dims={"drug": 3})
+    module = NeuralVelocityConfig(condition_encoder=encoder, source_encoder=source_encoder).build(dims).eval()
+    cond = {"drug": torch.randn(2, 1, 3)}
+
+    z = module.encode_condition(cond)
+    assert z.shape == (2, 6)
+    torch.testing.assert_close(z, module._field["condition_encoder"](cond))
+    assert NeuralVelocityConfig().build(_dims()).encode_condition(cond) is None

@@ -4,6 +4,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 from boundannbatch import open_adata
+from tests.data.conftest import REP_DIM
 from tests.data.shared import with_split
 
 from sckitflow.data._manager import DataManager, DataManagerConfig
@@ -566,3 +567,115 @@ class TestGetRequiredFields:
             A.obsm["dose"],
             A.layers["resp"],
         ]
+
+
+class TestControlSlots:
+    """A slot holding its level's control value is empty: it leaves the set, and the control value needs no entry."""
+
+    @staticmethod
+    def _two_slots(adata: AnnData) -> AnnData:
+        """Two drug slots: aspirin with ibuprofen, paclitaxel in the second slot, every other drug alone.
+
+        A control holds the control value in both slots, and comes first in obs.
+        """
+        ad = _with_split(adata)
+        drug = ad.obs["drug"].astype(str).to_numpy()
+        second = np.where(drug == "aspirin", "ibuprofen", "control").astype(object)
+        swap = drug == "paclitaxel"
+        second[swap], drug[swap] = "paclitaxel", "control"  # control in the first slot, the drug in the second
+        ad.obs["drug"], ad.obs["drug2"] = pd.Categorical(drug), pd.Categorical(second)
+        is_control = (ad.obs["drug"] == "control") & (ad.obs["drug2"] == "control")
+        return ad[np.argsort(~is_control.to_numpy(), kind="stable")].copy()
+
+    @staticmethod
+    def _manager(**overrides) -> DataManager:
+        return _make_manager(
+            categorical_conditions={"drug": ("drug", "drug2")},
+            control_values_dict={"drug": "control"},
+            split_by="split",
+            **overrides,
+        )
+
+    def test_a_control_slot_leaves_the_set(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        loader = self._manager().get_eval_loader(ad)
+        sets = set()
+        for step_data, leaf in loader:
+            values = dict(zip(loader.group_cols, leaf, strict=True))
+            drugs = [d for d in (values["drug"], values["drug2"]) if d != "control"]
+            expected = np.stack([np.ravel(ad.uns["drug"][d]) for d in drugs])
+            np.testing.assert_array_equal(step_data["target_group_data"]["drug"][0].numpy(), expected)
+            sets.add(tuple(drugs))
+        assert {("aspirin", "ibuprofen"), ("ibuprofen",), ("paclitaxel",)} <= sets
+
+    def test_training_drops_the_control_slot_too(self, adata_small: AnnData):
+        loader = self._manager().get_dataloaders(self._two_slots(adata_small), batch_size=8, seed=0)["train"]
+        sizes = {batch["target_group_data"]["drug"].shape[-2] for batch, _ in zip(loader, range(200), strict=False)}
+        assert sizes == {1, 2}  # single drugs and aspirin with ibuprofen
+
+    def test_controls_need_no_entry(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        del ad.uns["drug"]["control"]
+        dm = self._manager()
+        assert set(dm.get_dataloaders(ad, batch_size=8)) == {"train", "val"}
+        assert dm.get_data_dimensionalities(ad).condition_reps_dims == {"drug": REP_DIM}  # sized on a control row
+
+    def test_a_target_value_still_needs_an_entry(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        del ad.uns["drug"]["ibuprofen"]
+        with pytest.raises(KeyError, match=r"has no entry for \['ibuprofen'\]"):
+            self._manager().get_dataloaders(ad, batch_size=8)
+
+    def test_without_control_values_the_control_value_needs_an_entry(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        del ad.uns["drug"]["control"]
+        with pytest.raises(KeyError, match=r"has no entry for \['control'\]"):  # up front, not mid-iteration
+            self._manager().get_eval_loader(ad, control_values_dict={})
+
+    def test_a_table_shared_by_two_levels_needs_both_levels_values(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        del ad.uns["drug"]["aspirin"]  # only the first level holds it
+        dm = _make_manager(
+            categorical_conditions={"drug": ("drug",), "co_drug": ("drug2",)},
+            categorical_reps={"drug": "drug", "co_drug": "drug"},
+            control_values_dict={"drug": "control", "co_drug": "control"},
+            split_by="split",
+        )
+        with pytest.raises(KeyError, match=r"has no entry for \['aspirin'\]"):
+            dm.get_dataloaders(ad, batch_size=8)
+
+
+class TestDataFrameTables:
+    """A table may be a DataFrame with one row per value, read as its dict."""
+
+    @staticmethod
+    def _first_batch(ad: AnnData) -> dict:
+        dm = _make_manager(control_values_dict={"drug": "control"}, split_by="split")
+        return next(iter(dm.get_dataloaders(ad, batch_size=8, seed=0)["train"]))
+
+    @staticmethod
+    def _frame(table: dict) -> pd.DataFrame:
+        return pd.DataFrame({k: np.ravel(v) for k, v in table.items()}).T
+
+    def test_a_dataframe_table_reads_as_its_dict(self, adata_small: AnnData):
+        ad = _with_split(adata_small)
+        as_dict = self._first_batch(ad)
+        ad.uns["drug"] = self._frame(ad.uns["drug"])
+        as_frame = self._first_batch(ad)
+        np.testing.assert_array_equal(as_frame["target_group_data"]["drug"], as_dict["target_group_data"]["drug"])
+
+    def test_a_repeated_row_label_is_refused(self, adata_small: AnnData):
+        ad = _with_split(adata_small)
+        frame = self._frame(ad.uns["drug"])
+        frame.index = [frame.index[1], *frame.index[1:]]
+        ad.uns["drug"] = frame
+        with pytest.raises(ValueError, match="duplicate row labels"):
+            self._first_batch(ad)
+
+    def test_a_column_of_text_is_refused(self, adata_small: AnnData):
+        ad = _with_split(adata_small)
+        frame = self._frame(ad.uns["drug"])
+        frame[0] = frame[0].astype(str)
+        ad.uns["drug"] = frame
+        with pytest.raises(TypeError, match="not numbers"):
+            self._first_batch(ad)

@@ -71,6 +71,7 @@ _STEP_DATA_KEYS = (
     "target_row",
     "source_dataset",
     "source_row",
+    "group",
     "n_obs",
 )
 
@@ -293,7 +294,7 @@ class _StepDataBridge:
         if self._dtype is None and self._device is None:
             return step_data
         for key, value in step_data.items():
-            if value is None or key == "n_obs":
+            if value is None or key in ("n_obs", "group"):
                 continue
             step_data[key] = (
                 {k: self._conform(v) for k, v in value.items()} if isinstance(value, dict) else self._conform(value)
@@ -398,6 +399,7 @@ class _StepDataBridge:
         step_data["target_group_data"] = group or None
         step_data["target_response_data"] = response or None
         step_data["n_obs"] = batch_size
+        step_data["group"] = self._leaves[gid]
         # Update step data with coupling reps
         step_data.update(src_couplings)
         step_data.update(tgt_couplings)

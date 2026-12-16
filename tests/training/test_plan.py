@@ -428,3 +428,68 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     controls = {"c1": ["0", "1"], "c2": ["20", "21"]}
     for (cell_line, _), obs in pred.obs.groupby(["cell_line", "drug"], observed=True):
         assert list(obs["source_obs_name"]) == [controls[cell_line][i % 2] for i in range(5)]
+
+
+def _val_batch(plan_kwargs=None):
+    """A plan whose inference draws three samples per cell, and a batch of its first validation set."""
+    inference = _noise_inference(_dims(), n_samples=3)
+    plan = TrainingPlan(CFMTraining(inference.module, dims=_dims()), inference_method=inference, **(plan_kwargs or {}))
+    dmod = _datamodule(_adata(), **GROUPS, split_by="split", control_values_dict={"drug": "control"})
+    dmod.setup("fit")
+    return plan, dmod
+
+
+def test_validation_step_returns_named_outputs_row_aligned():
+    plan, dmod = _val_batch({"return_outputs": True})
+    batch = next(iter(dmod.val_dataloader()[0]))
+    out = plan.validation_step(batch, 0)
+
+    n = len(batch["target_state"])
+    assert out["val_name"] == plan._val_names[0]
+    assert out["preds"].shape == (3 * n, 2) and out["target"].shape == (n, 2)
+    torch.testing.assert_close(out["source"], batch["source_state"].repeat(3, 1))  # sample-major, as `preds`
+
+
+def test_group_ids_are_the_same_for_a_group_and_apart_between_groups():
+    plan, dmod = _val_batch({"return_outputs": True})
+    ids = {}
+    for batch in dmod.val_dataloader()[0]:
+        ids.setdefault(batch["group"], set()).add(plan.validation_step(batch, 0)["group"])
+    assert len(ids) == 2 and all(len(v) == 1 for v in ids.values())  # (c1, b) and (c2, b): one id each
+    assert len(set.union(*ids.values())) == 2
+    assert all(isinstance(i, int) for i in set.union(*ids.values()))
+
+
+def test_validation_step_predicts_only_when_asked():
+    plan, dmod = _val_batch()
+    assert plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0) is None  # no metrics, outputs not asked for
+
+
+def test_validation_step_refuses_rows_that_are_no_whole_number_of_samples():
+    plan, dmod = _val_batch({"pred_transform": lambda x: x[1:], "return_outputs": True})
+    with pytest.raises(ValueError, match="no whole number of samples"):
+        plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0)
+
+
+def test_test_split_is_tested_not_validated(dims):
+    adata = _adata()
+    dm = _datamodule(adata, **GROUPS, split_by="split", control_values_dict={"drug": "control"}).dm
+    dmod = FlowDataModule.from_adata(adata, dm, test_split="val2", batch_size=8)
+    assert dmod.val_names == ["val1"]
+    assert dmod.state_dict()["test_split"] == "val2"
+    inference = _inference(_module(), dims)
+    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference, val_names=dmod.val_names)
+
+    class Record(pl.Callback):
+        def __init__(self):
+            self.outputs = []
+
+        def on_test_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
+            self.outputs.append((batch["group"], outputs))
+
+    record = Record()
+    _trainer(callbacks=[record]).test(plan, datamodule=dmod)
+    assert {group[1] for group, _ in record.outputs} == {"c"}  # val2 is drug `c`
+    assert {out["val_name"] for _, out in record.outputs} == {"test"}
+    with pytest.raises(ValueError, match="held out of training and validation"):
+        FlowDataModule.from_adata(adata, dm, test_split="val2", val_splits=("val2",))

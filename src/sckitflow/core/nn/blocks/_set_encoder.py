@@ -194,16 +194,23 @@ class SetEncoder(torch.nn.Module):
                         f"{label} covariate {covariate} not found in {condition_dict}. "
                         f"Available keys are {sorted(condition_dict)}."
                     )
+                if kind == _CATEGORICAL_LAYERS_KEY and condition_dict[covariate].shape[-2] == 0:
+                    continue  # every slot of this set is empty: it pools to zeros
                 encoded[kind][covariate] = covariate_layer(condition_dict[covariate])
 
         # The pooled categorical covariates come first, then the concatenated continuous ones; at least one of the
         # two is present, as checked at initialization.
         parts = []
-        if encoded[_CATEGORICAL_LAYERS_KEY]:
+        if categorical := self._set_encoder[_INPUT_LAYERS_KEY][_CATEGORICAL_LAYERS_KEY]:
             projected = [
                 self._set_encoder[_PROJECTION_LAYERS_KEY][k](z) for k, z in encoded[_CATEGORICAL_LAYERS_KEY].items()
             ]
-            parts.append(self._set_encoder[_POOLING_LAYER_KEY](torch.concatenate(projected, dim=-2)))
+            pool = self._set_encoder[_POOLING_LAYER_KEY]
+            if projected:
+                parts.append(pool(torch.concatenate(projected, dim=-2)))
+            else:  # an empty set pools to zeros
+                x = condition_dict[next(iter(categorical))]
+                parts.append(x.new_zeros((*x.shape[:-2], pool.output_dim)))
         if encoded[_CONTINUOUS_LAYERS_KEY]:
             parts.append(torch.concatenate(tuple(encoded[_CONTINUOUS_LAYERS_KEY].values()), dim=-1))
         if len(parts) == 2:

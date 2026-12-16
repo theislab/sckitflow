@@ -19,7 +19,7 @@ without any ``ann_df`` / container round-trip.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -180,6 +180,7 @@ class _StepDataBridge:
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
         pair_key: str | None = None,
+        control_values: Mapping[str, str] | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
         assert_device: bool = True,
@@ -187,6 +188,7 @@ class _StepDataBridge:
         # The two schemas that answer a *per-group* question (`_encode_group`, so they outlive construction);
         # everything else the schema declares is read once here, into the locs and columns below.
         self._cond_schema = condition_schema
+        self._control_values = {level: str(v) for level, v in (control_values or {}).items()}
         self._groups_schema = groups_schema
         self._coupling_schema = coupling_schema
         self._dtype = dtype
@@ -316,12 +318,17 @@ class _StepDataBridge:
         """Encode one group's values -- its group columns and categorical conditions -- to ``{key: vector}``."""
         entry: dict[str, np.ndarray] = {}
         values = pd.DataFrame([leaf], columns=list(self._group_cols))
-        for data in (
-            self._cond_schema.categorical_data(values, self._uns),
-            self._groups_schema.categorical_data(values, self._uns),
-        ):
-            if data is not None:
-                entry.update({k: _leaf_encoding(v) for k, v in data.extract_reps().mapping.items()})
+        condition = self._cond_schema.categorical_data(values, self._uns)
+        if condition is not None:
+            for level, encoded in condition.extract_reps().mapping.items():
+                vectors = _leaf_encoding(encoded)
+                if level in self._control_values:  # a slot holding the control value is empty: it leaves the set
+                    cols = self._cond_schema.categorical_conditions[level]
+                    vectors = vectors[[str(values[col].iat[0]) != self._control_values[level] for col in cols]]
+                entry[level] = vectors
+        groups = self._groups_schema.categorical_data(values, self._uns)
+        if groups is not None:
+            entry.update({k: _leaf_encoding(v) for k, v in groups.extract_reps().mapping.items()})
         return entry
 
     def _batch_size(self, batch: dict, target_state: Any, n_rows: int) -> int:
@@ -574,6 +581,10 @@ class Loader(_StepDataBridge):
         columns instead.
     :type pair_key: class: `str | None`
 
+    :param control_values: Per condition level, its control value: a slot holding it is empty and leaves the
+        condition set, so a control encodes as the empty set. ``None`` leaves every slot in.
+    :type control_values: class: `Mapping[str, str] | None`
+
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed). Set from the
         method's ``dtype`` so a ``float64`` source does not reach ``float32`` modules.
     :type dtype: class: `torch.dtype | None`
@@ -612,6 +623,7 @@ class Loader(_StepDataBridge):
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
+        control_values: Mapping[str, str] | None = None,
         to: str | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
@@ -632,6 +644,7 @@ class Loader(_StepDataBridge):
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
             pair_key=pair_key,
+            control_values=control_values,
             dtype=dtype,
             device=device,
         )
@@ -769,6 +782,9 @@ class EvalLoader(_StepDataBridge):
         :class:`Loader`.
     :type pair_key: class: `str | None`
 
+    :param control_values: Per condition level, its control value, an empty slot; see :class:`Loader`.
+    :type control_values: class: `Mapping[str, str] | None`
+
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed).
     :type dtype: class: `torch.dtype | None`
 
@@ -790,6 +806,7 @@ class EvalLoader(_StepDataBridge):
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
+        control_values: Mapping[str, str] | None = None,
         require_target_state: bool = True,
         max_per_group: int | None = None,
         subsample: str = "head",
@@ -806,6 +823,7 @@ class EvalLoader(_StepDataBridge):
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
             pair_key=pair_key,
+            control_values=control_values,
             dtype=dtype,
             device=device,
             assert_device=False,

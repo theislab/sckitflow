@@ -194,7 +194,11 @@ class DataManager:
         fold coupling back into :attr:`_loader_schema` ("it's just one more key") is exactly what this
         separation exists to prevent.
         """
-        return {**self._loader_schema, "coupling_schema": self._coupling_data_schema}
+        return {
+            **self._loader_schema,
+            "coupling_schema": self._coupling_data_schema,
+            "control_values": self._control_values_dict,
+        }
 
     def _get_feature_names(
         self,
@@ -338,33 +342,56 @@ class DataManager:
             roles.append((not leaves.isdisjoint(sources), not leaves.isdisjoint(targets)))
         return roles
 
-    def _parts(self, adata: AnnDataLike) -> list[AnnData]:
+    def _parts(self, adata: AnnDataLike, control_values_dict: dict[str, str] | None = None) -> list[AnnData]:
         """``adata`` as a list read as one dataset, each part carrying the merged ``.uns`` tables the schema reads.
 
         A table may live in any of the parts: its entries are merged across them, so a part holding only
-        controls need not repeat the condition tables. An entry in several parts must be the same in each, and
-        every value the schema looks up must have an entry. The parts are shallow copies; the caller's AnnData
-        are untouched.
+        controls need not repeat the condition tables. An entry in several parts must be the same in each.
+
+        A table needs an entry for every value of the groups it encodes. A slot holding its level's control value
+        (``control_values_dict``, by default the schema's) is empty: it leaves the condition set when a group is
+        encoded, so the control value needs no entry, and a control, whose every slot is empty, encodes as the
+        empty set. Without control values every value needs an entry. The parts are shallow copies; the caller's
+        AnnData are untouched.
         """
         adatas = as_adatas(adata)
+        cvd = control_values_dict if control_values_dict is not None else self._control_values_dict
         cond = self._condition_data_schema.categorical_conditions
-        cols_of = {rep: list(cond[level]) for level, rep in (self.config.categorical_reps or {}).items()}
+        groups = list(self._groups_data_schema.groups)
+        uniq = obs_columns(adatas, [*self._condition_data_schema.all_condition_cols, *groups]).drop_duplicates()
+        needs: dict[str, set] = {}
+        empty: dict[str, set] = {}  # per table, the control values that stand for an empty slot
+        for level, rep in (self.config.categorical_reps or {}).items():
+            control = {str((cvd or {})[level])} if level in (cvd or {}) else set()
+            values = {v for v in uniq[list(cond[level])].to_numpy().ravel() if str(v) not in control}
+            needs.setdefault(rep, set()).update(values)
+            empty.setdefault(rep, set()).update(control)
         for col, rep in (self.config.groups_reps or {}).items():
-            cols_of.setdefault(rep, []).append(col)
+            needs.setdefault(rep, set()).update(uniq[col])
         tables: dict[str, dict] = {}
-        for key, cols in cols_of.items():
+        for key, used in needs.items():
             table, owner = {}, {}
             for i, part in enumerate(adatas):
-                for name, vector in part.uns.get(key, {}).items():
+                stored = part.uns.get(key, {})
+                if isinstance(stored, pd.DataFrame):
+                    if not stored.index.is_unique:
+                        raise ValueError(f".uns[{key!r}] has duplicate row labels in AnnData {i}.")
+                    if not all(pd.api.types.is_numeric_dtype(d) for d in stored.dtypes):
+                        raise TypeError(f".uns[{key!r}] has columns that are not numbers in AnnData {i}.")
+                    entries = zip(stored.index, stored.to_numpy(), strict=True)
+                else:
+                    entries = stored.items()
+                for name, vector in entries:
                     if name in table and not np.array_equal(table[name], vector):
                         raise ValueError(f".uns[{key!r}][{name!r}] differs between AnnData {owner[name]} and {i}.")
                     table.setdefault(name, vector)
                     owner.setdefault(name, i)
             if not table:
                 raise KeyError(f"no AnnData has .uns[{key!r}], which the schema reads.")
-            used = pd.unique(obs_columns(adatas, cols).to_numpy().ravel())
             if missing := sorted(str(v) for v in used if v not in table):
                 raise KeyError(f".uns[{key!r}] has no entry for {missing}.")
+            for value in empty.get(key, set()) - set(map(str, table)):  # looked up, then left out of the set
+                table[value] = np.zeros_like(next(iter(table.values())))
             tables[key] = table
         if not tables:
             return adatas
@@ -653,7 +680,7 @@ class DataManager:
         from sckitflow.data._loader import EvalLoader
 
         sel = self._selection(
-            self._parts(adata),
+            self._parts(adata, control_values_dict),
             control_values_dict=control_values_dict,
             matched_keys=matched_keys,
         )
@@ -670,6 +697,7 @@ class DataManager:
             primary_weights=primary_weights,
             control_weights=control_weights,
             pair_key=sel.pair_key,
+            control_values=control_values_dict if control_values_dict is not None else self._control_values_dict,
             require_target_state=require_target_state,
             max_per_group=max_per_group,
             subsample=subsample,

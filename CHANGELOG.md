@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `DataManagerConfig.source_continuous_conditions`: continuous condition covariates read from the source cells, e.g. the instrument settings each was measured at. They fill `source_condition_data` (declared, but never filled before), row-aligned with `source_state` and carried through the matching, and reach the condition encoder beside the targets' `continuous_conditions` in training, inference and `predict_adata` (whose `obsm` holds them too). A key may not be on both sides
 - `NeuralFieldMixin.encode_condition(condition_dict)`: the condition encoder's embedding alone, without the source encoder, for CellFlow's `get_condition_embedding`; `None` for a field without a condition encoder
 - `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations
 - `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`

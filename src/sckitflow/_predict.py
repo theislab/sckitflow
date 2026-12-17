@@ -108,7 +108,7 @@ def _get_pred_obsm_dict(
     if raw_samples is not None:
         obsm_dict["raw_samples"] = raw_samples
 
-    condition = step_data["target_condition_data"] or {}
+    condition = {**(step_data.get("source_condition_data") or {}), **(step_data["target_condition_data"] or {})}
     response = step_data["target_response_data"] or {}
     for key in cont_keys:
         if key in condition:
@@ -188,7 +188,7 @@ def prediction_record(
     :param leaf: The group's ``group_by`` value tuple.
     :param preds: What the inference method returned.
     """
-    cont_keys = (*loader.cond_cont_keys, *loader.resp_keys)
+    cont_keys = (*loader.cond_cont_keys, *loader.src_cond_keys, *loader.resp_keys)
     obs = _pred_obs_from_leaf(loader.group_cols, leaf, preds)
     source_names = loader.source_obs_names.get(leaf)
     if source_names is not None:

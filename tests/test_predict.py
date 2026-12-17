@@ -56,11 +56,13 @@ class FakeLoader:
         self,
         items,
         cond_cont_keys: tuple[str, ...] = (),
+        src_cond_keys: tuple[str, ...] = (),
         resp_keys: tuple[str, ...] = (),
         group_cols: tuple[str, ...] = (),
     ):
         self.items = items
         self.cond_cont_keys = cond_cont_keys
+        self.src_cond_keys = src_cond_keys
         self.resp_keys = resp_keys
         self.group_cols = group_cols
         self.source_obs_names: dict = {}

@@ -10,7 +10,7 @@ from anndata import AnnData
 from anndata.acc import A, AdRef, ItemAcc, MultiAcc
 from boundannbatch import obs_columns
 from modelbinder.registry import ComponentConfig, component
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 
 if TYPE_CHECKING:
     import torch
@@ -178,6 +178,7 @@ class DataManager:
             "target_sample_rep": self._state_data_schema.sample_rep,
             "source_sample_rep": self.config.source_sample_rep,
             "response_covs": self._target_data_schema.continuous_covs,
+            "source_condition_covs": tuple(self.config.source_continuous_conditions or ()),
         }
 
     @property
@@ -294,8 +295,14 @@ class DataManager:
             feature_names=names[first],
             condition_reps_dims=reps["conditions"],
             condition_continuous_dims={
-                rep_key(c): width(c, "targets", "continuous_conditions")
-                for c in self._condition_data_schema.continuous_conditions
+                **{
+                    rep_key(c): width(c, "targets", "continuous_conditions")
+                    for c in self._condition_data_schema.continuous_conditions
+                },
+                **{
+                    rep_key(c): width(c, "sources", "source_continuous_conditions")
+                    for c in (cfg.source_continuous_conditions or ())
+                },
             },
             response_reps_dims={},
             response_continuous_dims={
@@ -409,6 +416,7 @@ class DataManager:
         refs = dict.fromkeys((state, self.config.source_sample_rep or state))
         refs.update(dict.fromkeys([*coupling.source_terms.values(), *coupling.target_terms.values()]))
         refs.update(dict.fromkeys(self._condition_data_schema.continuous_conditions))
+        refs.update(dict.fromkeys(self.config.source_continuous_conditions or ()))
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
         cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
         uns = sorted({*(self.config.categorical_reps or {}).values(), *(self.config.groups_reps or {}).values()})
@@ -779,6 +787,13 @@ class DataManagerConfig(ComponentConfig):
     by its array key ``k`` in a batch's condition dict and in the condition encoder's ``continuous_input_layers``,
     so two covariates may not share a key."""
 
+    source_continuous_conditions: tuple[RepField, ...] | None = None
+    """Continuous condition covariates of the source cells, e.g. the instrument settings each was measured at:
+    references as ``continuous_conditions``, but read from the source rows. Each follows its source cell through
+    the matching and reaches the condition encoder's ``continuous_input_layers`` by its array key ``k``, beside
+    the targets' ``continuous_conditions``; the two share that dict, so no key may be on both sides. Only the
+    files holding source cells need them."""
+
     control_values_dict: dict[str, str] | None = None
     """Dictionary mapping each condition level to the corresponding value used to indicate control
     observations. Pass `{}` at call time (`get_eval_loader`, `predict_adata`) to predict
@@ -827,13 +842,23 @@ class DataManagerConfig(ComponentConfig):
     """The quadratic coupling representation of the targets (a reference), holding the features
     only the target space has; used when matching distributions over incomparable spaces."""
 
-    @field_validator("continuous_conditions", "target_continuous_covs")
+    @field_validator("continuous_conditions", "source_continuous_conditions", "target_continuous_covs")
     @classmethod
     def _unique_keys(cls, refs: tuple[Rep, ...] | None) -> tuple[Rep, ...] | None:
         keys = [rep_key(r) for r in refs or ()]
         if dups := sorted({k for k in keys if keys.count(k) > 1}):
             raise ValueError(f"continuous covariates are keyed by their array key, and {dups} name several.")
         return refs
+
+    @model_validator(mode="after")
+    def _one_side_per_condition_key(self) -> DataManagerConfig:
+        target = {rep_key(r) for r in self.continuous_conditions or ()}
+        if both := sorted(target & {rep_key(r) for r in self.source_continuous_conditions or ()}):
+            raise ValueError(
+                f"{both} key both a target condition (`continuous_conditions`) and a source one "
+                "(`source_continuous_conditions`); they share the condition encoder's dict, so name them apart."
+            )
+        return self
 
     def build(self) -> DataManager:
         """The data manager."""

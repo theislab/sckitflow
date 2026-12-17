@@ -37,7 +37,7 @@ def test_the_dimensions_read_shapes_not_data():
             target_sample_rep=A.obsm["X_pca"],
             categorical_conditions={"drug": ("drug",)},
             categorical_reps={"drug": "drug"},
-            continuous_conditions=(A.obsm["dose"],),
+            target_cell_conditions=(A.obsm["dose"],),
             control_values_dict={"drug": "control"},
             groups=("cell_line",),
             groups_encoding={"cell_line": OneHotEncoderConfig(categories=("x", "y"))},

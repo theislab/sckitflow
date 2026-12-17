@@ -48,7 +48,7 @@ def _data(**kwargs) -> DataManagerConfig:
         "control_values_dict": {"drug": "control"},
         "groups": ("cell_line",),
         "groups_encoding": {"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
-        "source_continuous_conditions": (VOLTAGE,),
+        "source_cell_conditions": (VOLTAGE,),
     }
     return DataManagerConfig(**(defaults | kwargs))
 
@@ -103,14 +103,14 @@ def test_the_files_holding_sources_must_have_it():
     ctrl, pert = _panels()
     del ctrl.obsm["voltage"]
     pert.obsm["voltage"] = np.zeros((pert.n_obs, 2), dtype="float32")  # on the targets, it is not read
-    with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obsm\['voltage'\] \(`source_continuous_conditions`\)"):
+    with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obsm\['voltage'\] \(`source_cell_conditions`\)"):
         _spec().build([ctrl, pert])
 
 
 @pytest.mark.parametrize(
     "taken",
     [
-        {"continuous_conditions": (A.layers["voltage"],)},
+        {"target_cell_conditions": (A.layers["voltage"],)},
         {"groups": ("voltage",)},
         {"categorical_conditions": {"voltage": ("drug",)}},
     ],
@@ -123,5 +123,5 @@ def test_a_key_the_condition_dict_has_is_refused(taken):
 def test_unpaired_prediction_has_no_sources_to_read_it_from():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
-    with pytest.raises(ValueError, match="Unpaired prediction.*source_continuous_conditions"):
+    with pytest.raises(ValueError, match="Unpaired prediction.*source_cell_conditions"):
         predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control_values_dict={})

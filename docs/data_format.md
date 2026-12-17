@@ -10,8 +10,8 @@ everything lives; nothing is inferred from the data.
 | State | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_sample_rep` | One float matrix, the same width for every cell. |
 | Condition | `A.obs[col]` | `categorical_conditions` | Per condition level, one or more columns. Several columns form a set, e.g. `drug: [drug1, drug2]` for combinations. |
 | Condition embeddings | `A.uns[rep]` | `categorical_reps` | A dict from each value in those columns to a vector, `(d,)` or `(1, d)`, or a DataFrame with one row per value; all of one width. A slot holding the level's control value (`control_values_dict`) is empty and leaves the set, e.g. `drug2 == "control"` for a single drug, and the control value needs no entry; a control encodes as the empty set. Without control values every value needs an entry. |
-| Continuous condition covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `continuous_conditions` | Per-cell arrays, keyed by `key` in the batch and in the condition encoder's `continuous_input_layers`. |
-| Source condition covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `source_continuous_conditions` | Per-cell arrays of the source cells, keyed as continuous condition covariates; no key the condition dict already has. |
+| Target cell conditions | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_cell_conditions` | Per-cell arrays (a categorical one one-hot), keyed by `key` in the batch and in the condition encoder's `continuous_input_layers`. |
+| Source cell conditions | `A.X`, `A.layers[key]` or `A.obsm[key]` | `source_cell_conditions` | As target cell conditions, of the source cells; no key the condition dict already has. |
 | Groups | `A.obs[col]` | `groups` | Columns controls are matched within, e.g. `cell_line`. |
 | Group embeddings | `A.uns[rep]`, or an encoder | `groups_reps`, `groups_encoding` | Like condition embeddings, or an encoder with an explicit vocabulary. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
@@ -37,7 +37,7 @@ data:
   version: 1
   target_sample_rep: [layers, lognorm]
   rep_lin: [obsm, X_pca]
-  continuous_conditions: [[obsm, dose]]
+  target_cell_conditions: [[obsm, dose]]
 ```
 
 ## Controls

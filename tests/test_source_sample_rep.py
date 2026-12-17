@@ -48,11 +48,11 @@ def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> Mo
         data=DataManagerConfig(
             target_sample_rep=A.obsm["X_rna"],
             source_sample_rep=A.obsm["X_atac"],
-            categorical_conditions={"drug": ("drug",)},
-            categorical_reps={"drug": "drug"},
-            control_values_dict={"drug": "control"},
-            groups=("cell_line",),
-            groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
+            group_by=("cell_line", "drug"),
+            control={"drug": "control"},
+            match_on=("cell_line",),
+            group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
+            encodings={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1")), "drug": "drug"},
             source_rep_quad=A.obsm["X_atac"],
             target_rep_quad=A.obsm["X_rna"],
         ),
@@ -146,9 +146,10 @@ def test_each_side_has_its_own_width_under_one_key():
         X=x1, obs={"source": "target"}, obsm={"X_rep": x1, "X_lin": x1[:, :shared], "X_quad": x1[:, shared:]}, uns=uns
     )
     dm = DataManagerConfig(
-        categorical_conditions={"source": ["source"]},
-        categorical_reps={"source": "source"},
-        control_values_dict={"source": "control"},
+        group_by=("source",),
+        control={"source": "control"},
+        group_conditions={"source": ("source",)},
+        encodings={"source": "source"},
         target_sample_rep=A.obsm["X_rep"],
         source_sample_rep=A.obsm["X_rep"],
         rep_lin=A.obsm["X_lin"],

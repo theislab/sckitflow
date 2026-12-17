@@ -68,6 +68,7 @@
     :toctree: generated
 
     training.TrainingPlan
+    training.ValidationOutput
     training.predict_adata
 ```
 

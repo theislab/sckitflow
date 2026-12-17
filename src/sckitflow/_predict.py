@@ -108,7 +108,7 @@ def _get_pred_obsm_dict(
     if raw_samples is not None:
         obsm_dict["raw_samples"] = raw_samples
 
-    condition = {**(step_data.get("source_condition_data") or {}), **(step_data["target_condition_data"] or {})}
+    condition = {**(step_data["target_condition_data"] or {}), **(step_data.get("source_condition_data") or {})}
     response = step_data["target_response_data"] or {}
     for key in cont_keys:
         if key in condition:
@@ -291,6 +291,8 @@ def predict_adata(
         raise ValueError("Got no inference method; set `inference` in the `ModelConfig` to predict.")
     if batch_size is not None and batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
+    if control_values_dict == {} and manager.config.source_continuous_conditions:
+        raise ValueError("Unpaired prediction has no source cells to read `source_continuous_conditions` from.")
 
     param = next(inference_method.module.parameters(), None)
     loader = manager.get_eval_loader(

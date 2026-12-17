@@ -53,6 +53,8 @@ def test_covariates_are_references_too():
     assert DataManagerConfig(target_sample_rep=A.X, continuous_conditions=refs).continuous_conditions == refs
     with pytest.raises(ValueError, match=r"\['dose'\] name several"):
         DataManagerConfig(target_sample_rep=A.X, continuous_conditions=(A.obsm["dose"], A.layers["dose"]))
+    with pytest.raises(ValueError, match=r"\['dose'\] name several"):
+        DataManagerConfig(target_sample_rep=A.X, source_continuous_conditions=(A.obsm["dose"], A.layers["dose"]))
 
 
 def test_the_state_rep_is_required():
@@ -66,11 +68,13 @@ def test_the_spec_round_trips_through_yaml():
         rep_lin=A.X,
         source_rep_quad=A.obsm["X_src"],
         continuous_conditions=(A.obsm["dose"],),
+        source_continuous_conditions=(A.obsm["voltage"],),
     )
     spec = config.to_spec()
     assert spec["target_sample_rep"] == ["layers", "counts"]
     assert (spec["rep_lin"], spec["source_rep_quad"]) == (["layers", None], ["obsm", "X_src"])
     assert spec["continuous_conditions"] == [["obsm", "dose"]]
+    assert spec["source_continuous_conditions"] == [["obsm", "voltage"]]
     assert DataManagerConfig.from_spec(yaml.safe_load(yaml.safe_dump(spec))) == config
 
 

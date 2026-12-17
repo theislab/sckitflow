@@ -91,8 +91,8 @@ def _tile_index(n_source: int, batch_size: int) -> np.ndarray:
     if n_source == 0:
         raise ValueError(
             "a group was matched to zero control observations, so there is no source to flow from. Check that "
-            "every group value present in the primary also has controls (matching is on the group "
-            "columns, or on the pair id under `matched_keys`), or predict unpaired by passing "
+            "every group value present in the primary also has controls (matching is on the `match_on` "
+            "columns, or on the pair id under `pairs`), or predict unpaired by passing "
             "`control={}`."
         )
     return np.arange(batch_size) % n_source
@@ -207,7 +207,7 @@ class _StepDataBridge:
         # The sources' state: their own rep when the schema gives them one, else the targets'.
         self._source_state_loc = source_sample_rep if source_sample_rep is not None else target_sample_rep
         self._group_cols: tuple[str, ...] = tuple(group_cols)
-        # Fixed matching (`matched_keys`) rides as one derived column shared by a target group and the source
+        # Fixed matching (`pairs`) rides as one derived column shared by a target group and the source
         # group it flows from -- appended to `group_by` so annbatch can `match_on` it, and stripped back off
         # before a leaf is used as a group identity (see `_strip`).
         self._pair_cols: tuple[str, ...] = (pair_key,) if pair_key is not None else ()
@@ -607,7 +607,7 @@ class Loader(_StepDataBridge):
     :type control_weights: class: `dict | None`
 
     :param pair_key: An ``.obs`` column whose value a target group shares with the source group it flows
-        from -- how fixed matching (:class:`~sckitflow.data.DataManager`'s ``matched_keys``) is expressed. Appended to both
+        from -- how fixed matching (:class:`~sckitflow.data.DataManager`'s ``pairs``) is expressed. Appended to both
         streams' ``group_by`` and matched on, then stripped back off the leaf. ``None`` matches on the group
         columns instead.
     :type pair_key: class: `str | None`
@@ -891,7 +891,7 @@ class EvalLoader(_StepDataBridge):
             reps=primary_reps,
             weights=primary_weights,
         )
-        # Control link (source), matched on the group columns -- controls always carry a state to flow from.
+        # Control link (source), matched on `match_on` -- controls always carry a state to flow from.
         control_stream = self._control_link(control_weights)
         links = {_CONTROL: control_stream} if control_stream is not None else {}
         sources = self._sources_by_role(primary, control_stream)

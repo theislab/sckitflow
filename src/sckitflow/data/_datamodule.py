@@ -31,7 +31,9 @@ class FlowDataModule(pl.LightningDataModule):
 
     .. code-block:: python
 
-        dm = DataManagerConfig(target_sample_rep=A.X, categorical_conditions=..., groups=..., split_by="split").build()
+        dm = DataManagerConfig(
+            target_sample_rep=A.X, group_by=..., control=..., group_conditions=..., split_by="split"
+        ).build()
         dmod = FlowDataModule.from_adata(adata, dm)
         module = NeuralVelocityConfig().build(dmod.data_dims)
         plan = TrainingPlan(CFMTraining(module, dims=dmod.data_dims), torch.optim.Adam(module.parameters()))

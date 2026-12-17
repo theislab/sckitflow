@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Collection, Mapping
-from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, Unpack
 
 import numpy as np
 import pandas as pd
@@ -161,7 +161,7 @@ class DataManager:
         )
         self._target_data_schema = ResponseDataSchema(continuous_covs=config.target_continuous_covs)
 
-    def _obs_conditions(self, side: str) -> dict[str, Rep]:
+    def _obs_conditions(self, side: Literal["target", "source"]) -> dict[str, Rep]:
         """``{name: array}`` of a side's obs conditions, an ``.obs`` column's being its per-row encoding."""
         conditions = (
             self.config.target_obs_conditions if side == "target" else self.config.source_obs_conditions
@@ -330,11 +330,13 @@ class DataManager:
         encoded = encode(leaf, self.config.group_conditions, self.config.encodings or {}, parts[0].uns)
         return {name: int(v.shape[-1]) for name, v in encoded.items()}
 
-    def _roles(self, parts: list[AnnData]) -> list[tuple[bool, bool]]:
+    def _roles(
+        self, parts: list[AnnData], control: dict[str, str] | None = None, pairs: Mapping[tuple, tuple] | None = None
+    ) -> list[tuple[bool, bool]]:
         """Per AnnData, whether it holds sources and whether it holds targets, as the loaders route them."""
         if not self.group_cols:
             return [(False, True)] * len(parts)  # unconditional: every cell is a target, flowing from noise
-        sel = self._selection(parts)
+        sel = self._selection(parts, control=control, pairs=pairs)
         n = len(self.group_cols)
         sources = {key[:n] for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
         targets = {key[:n] for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
@@ -344,10 +346,10 @@ class DataManager:
             roles.append((not leaves.isdisjoint(sources), not leaves.isdisjoint(targets)))
         return roles
 
-    def _parts(self, adata: AnnDataLike, control: dict[str, str] | None = None) -> list[AnnData]:
-        """``adata`` as a list read as one dataset, with the merged ``.uns`` tables and per-row encodings it reads.
-
-        Each part carries the ``.uns`` tables the schema reads and its ``.obs`` column conditions encoded per row.
+    def _parts(
+        self, adata: AnnDataLike, control: dict[str, str] | None = None, pairs: Mapping[tuple, tuple] | None = None
+    ) -> list[AnnData]:
+        """``adata`` as a list read as one dataset, each part with the ``.uns`` tables and per-row encodings it reads.
 
         A table may live in any of the parts: its entries are merged across them, so a part holding only
         controls need not repeat the condition tables. An entry in several parts must be the same in each.
@@ -359,9 +361,14 @@ class DataManager:
         """
         adatas = as_adatas(adata)
         cfg = self.config
+        roles = (
+            self._roles(adatas, control, pairs)
+            if cfg.obs_column_conditions("target") or cfg.obs_column_conditions("source")
+            else []
+        )
         control = {col: str(v) for col, v in (control if control is not None else self._control or {}).items()}
         encodings = cfg.encodings or {}
-        obs_cols = {**cfg.obs_columns("target"), **cfg.obs_columns("source")}
+        obs_cols = {**cfg.obs_column_conditions("target"), **cfg.obs_column_conditions("source")}
         uniq = obs_columns(adatas, list(self.group_cols)).drop_duplicates() if self.group_cols else None
         needs: dict[str, set] = {}
         empty: dict[str, set] = {}  # per table, the control values that stand for an empty slot
@@ -402,34 +409,48 @@ class DataManager:
             tables[key] = table
         if not tables and not obs_cols:
             return adatas
+        # an .obs column condition is encoded only where its side's cells are, and must be there
         parts = []
-        for part in adatas:
+        for i, part in enumerate(adatas):
             local = copy.copy(part)
             local.uns = {**part.uns, **tables}
-            held = {name: col for name, col in obs_cols.items() if col in part.obs}
-            if held:
-                local.obsm = {
-                    **part.obsm,
-                    **{_encoded(name).k: self._encode_obs(part, name, col, local.uns) for name, col in held.items()},
-                }
+            encoded = {}
+            for side, reads in (
+                ("target", roles[i][1] if roles else False),
+                ("source", roles[i][0] if roles else False),
+            ):
+                for name, col in cfg.obs_column_conditions(side).items() if reads else ():
+                    if col not in part.obs:
+                        raise KeyError(
+                            f"AnnData {i} lacks A.obs[{col!r}] (`{side}_obs_conditions[{name!r}]`), which its cells read."
+                        )
+                    encoded[_encoded(name).k] = self._encode_obs(
+                        part.obs[col], f"{side}_obs_conditions", name, local.uns
+                    )
+            if encoded:
+                local.obsm = {**part.obsm, **encoded}
             parts.append(local)
         return parts
 
-    def _encode_obs(self, part: AnnData, name: str, col: str, uns: Mapping[str, Any]) -> np.ndarray:
-        """An ``.obs`` column condition encoded per row, ``(n_obs, d)``: a categorical, with no missing values."""
-        field = f"`{'source' if name in self.config.obs_columns('source') else 'target'}_obs_conditions[{name!r}]`"
-        values = part.obs[col]
+    def _encode_obs(self, values: pd.Series, field: str, name: str, uns: Mapping[str, Any]) -> np.ndarray:
+        """An ``.obs`` column condition encoded per row, ``(n_obs, d)`` float32: each category once, then by code."""
+        where = f"`{field}[{name!r}]` reads A.obs[{values.name!r}]"
         if pd.api.types.is_float_dtype(values):
             raise TypeError(
-                f"{field} reads A.obs[{col!r}], which holds floats. An .obs column condition is a categorical; a "
-                "continuous value per cell goes in an array, e.g. A.obsm[...]."
+                f"{where}, which holds floats. An .obs column condition is a categorical; a continuous value per cell "
+                "goes in an array, e.g. A.obsm[...]."
             )
         if values.isna().any():
-            raise ValueError(f"{field} reads A.obs[{col!r}], which has missing values.")
+            raise ValueError(f"{where}, which has missing values.")
+        codes, categories = pd.factorize(values)
         try:
-            return encode(part.obs[[col]], {name: (col,)}, self.config.encodings, uns)[name][:, 0, :]
+            vectors = [
+                encode(pd.DataFrame({"value": [c]}), {name: ("value",)}, self.config.encodings, uns)[name][0, 0]
+                for c in categories
+            ]
         except (KeyError, ValueError) as e:
-            raise ValueError(f"{field} cannot encode A.obs[{col!r}]: {e}") from e
+            raise ValueError(f"{where}, which it cannot encode: {e}") from e
+        return np.asarray(vectors, dtype=np.float32)[codes]
 
     def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
         """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""
@@ -709,8 +730,11 @@ class DataManager:
         """
         from sckitflow.data._loader import EvalLoader
 
+        unpaired = control == {} and not (self._pairs if pairs is None else pairs)
+        if unpaired and self.config.source_obs_conditions:
+            raise ValueError("Unpaired prediction has no source cells to read `source_obs_conditions` from.")
         sel = self._selection(
-            self._parts(adata, control),
+            self._parts(adata, control, pairs),
             control=control,
             pairs=pairs,
         )
@@ -854,16 +878,15 @@ class DataManagerConfig(ComponentConfig):
 
     @model_validator(mode="after")
     def _consistent(self) -> DataManagerConfig:
-        by = set(self.group_by)
         group = self.group_conditions or {}
+        cols = [col for cols in group.values() for col in cols]
         for field, read in (
             ("control", list(self.control or {})),
             ("match_on", list(self.match_on)),
-            ("group_conditions", [col for cols in group.values() for col in cols]),
+            ("group_conditions", cols),
         ):
-            if outside := sorted(set(read) - by):
+            if outside := sorted(set(read) - set(self.group_by)):
                 raise ValueError(f"`{field}` reads {outside}, which are not in `group_by`.")
-        cols = [col for cols in group.values() for col in cols]
         if shared := sorted({col for col in cols if cols.count(col) > 1}):
             raise ValueError(f"{shared} are in several `group_conditions`; a column is in one.")
         for source, target in self.pairs or ():
@@ -872,14 +895,14 @@ class DataManagerConfig(ComponentConfig):
         names = [*group, *(self.target_obs_conditions or {}), *(self.source_obs_conditions or {})]
         if dups := sorted({n for n in names if names.count(n) > 1}):
             raise ValueError(f"{dups} name several conditions; a name is the key of one encoder input.")
-        encoded = {*group, *self.obs_columns("target"), *self.obs_columns("source")}
+        encoded = {*group, *self.obs_column_conditions("target"), *self.obs_column_conditions("source")}
         if missing := sorted(encoded - set(self.encodings or {})):
             raise ValueError(f"{missing} need an `encodings` entry: an .uns table key or an encoder.")
         if extra := sorted(set(self.encodings or {}) - encoded):
             raise ValueError(f"`encodings` {extra} encode no group condition or .obs column condition.")
         return self
 
-    def obs_columns(self, side: str) -> dict[str, str]:
+    def obs_column_conditions(self, side: Literal["target", "source"]) -> dict[str, str]:
         """``{name: column}`` of a side's ``.obs`` column conditions, which are encoded per row."""
         conditions = (self.target_obs_conditions if side == "target" else self.source_obs_conditions) or {}
         return {name: ref.idx for name, ref in conditions.items() if is_obs_column(ref)}

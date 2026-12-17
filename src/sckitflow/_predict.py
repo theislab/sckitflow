@@ -291,8 +291,6 @@ def predict_adata(
         raise ValueError("Got no inference method; set `inference` in the `ModelConfig` to predict.")
     if batch_size is not None and batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
-    if control == {} and manager.config.source_obs_conditions:
-        raise ValueError("Unpaired prediction has no source cells to read `source_obs_conditions` from.")
 
     param = next(inference_method.module.parameters(), None)
     loader = manager.get_eval_loader(

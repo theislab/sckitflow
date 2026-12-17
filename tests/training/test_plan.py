@@ -21,7 +21,14 @@ from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
-GROUPS = {"groups": ("cell_line",), "groups_encoding": {"cell_line": OneHotEncoderConfig(categories=("c1", "c2"))}}
+DRUG = {"group_by": ("drug",), "group_conditions": {"drug": ("drug",)}, "encodings": {"drug": "drug"}}
+# Targets draw controls of their own cell line, which the model sees too.
+GROUPS = {
+    "group_by": ("cell_line", "drug"),
+    "match_on": ("cell_line",),
+    "group_conditions": {"cell_line": ("cell_line",), "drug": ("drug",)},
+    "encodings": {"cell_line": OneHotEncoderConfig(categories=("c1", "c2")), "drug": "drug"},
+}
 
 
 def _adata() -> AnnData:
@@ -45,11 +52,11 @@ def _dims() -> DataDimensions:
     return DataDimensions(
         state_dim=2,
         feature_names=pd.Index(["g0", "g1"]),
-        condition_reps_dims={"drug": 3},
+        condition_reps_dims={"cell_line": 2, "drug": 3},
         condition_continuous_dims=None,
         response_reps_dims=None,
         response_continuous_dims=None,
-        groups_reps_dims={"cell_line": 2},
+        groups_reps_dims={},
         source_lin_dim=None,
         source_quad_dim=None,
         target_lin_dim=None,
@@ -63,12 +70,7 @@ def dims() -> DataDimensions:
 
 
 def _datamodule(adata: AnnData, **dm_kwargs) -> FlowDataModule:
-    dm = DataManagerConfig(
-        target_sample_rep=A.X,
-        categorical_conditions={"drug": ("drug",)},
-        categorical_reps={"drug": "drug"},
-        **dm_kwargs,
-    ).build()
+    dm = DataManagerConfig(target_sample_rep=A.X, **{**DRUG, **dm_kwargs}).build()
     return FlowDataModule.from_adata(adata, dm, n_train_steps=10, batch_size=8)
 
 
@@ -182,7 +184,7 @@ def test_same_seed_same_weights(dims):
 def paired(dims):
     """A datamodule with `control` registered as the drug's control value."""
     adata = _adata()
-    return _datamodule(adata, **GROUPS, control_values_dict={"drug": "control"}), adata
+    return _datamodule(adata, **GROUPS, control={"drug": "control"}), adata
 
 
 def test_predict_adata_unconditional():
@@ -222,7 +224,7 @@ def test_predict_adata_max_per_group(paired, dims):
 
 
 @pytest.mark.parametrize(
-    ("registered", "control_values_dict", "expected_drugs"),
+    ("registered", "control", "expected_drugs"),
     [
         ({"drug": "control"}, None, {"a", "b", "c"}),
         ({"drug": "control"}, {}, set(DRUGS)),
@@ -230,12 +232,10 @@ def test_predict_adata_max_per_group(paired, dims):
         (None, {"drug": "nonexistent"}, set(DRUGS)),
     ],
 )
-def test_predict_adata_control_values(registered, control_values_dict, expected_drugs, dims):
+def test_predict_adata_control(registered, control, expected_drugs, dims):
     adata = _adata()
-    dmod = _datamodule(adata, **GROUPS, control_values_dict=registered)
-    pred = predict_adata(
-        dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, control_values_dict=control_values_dict
-    )
+    dmod = _datamodule(adata, **GROUPS, control=registered)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, control=control)
     assert set(pred.obs["drug"]) == expected_drugs
 
 
@@ -403,8 +403,8 @@ def test_predict_adata_batched_from_noise(paired, dims):
     """Without a source the noise is sized by each batch's `n_obs`: one row per cell, each batch its own noise."""
     dmod, adata = paired
     inference = _noise_inference(dims, n_samples=1)
-    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={})
-    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={}, batch_size=2)
+    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control={})
+    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control={}, batch_size=2)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
     # the first batch of a group draws the unsplit run's noise; the rest draw their own
     first = (batched.obs.groupby(["cell_line", "drug"], observed=True).cumcount() < 2).to_numpy()
@@ -417,7 +417,7 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     """A zero velocity field returns its source, so each row's `source_obs_name` is the control it came from."""
     adata = _adata()
     adata = adata[(adata.obs["drug"] != "control") | adata.obs_names.isin(["0", "1", "20", "21"])].copy()
-    dmod = _datamodule(adata, **GROUPS, control_values_dict={"drug": "control"})
+    dmod = _datamodule(adata, **GROUPS, control={"drug": "control"})
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)

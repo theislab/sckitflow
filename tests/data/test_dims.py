@@ -8,7 +8,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import DataManagerConfig
+from sckitflow.data import DataManagerConfig, GroupCondition, TargetCondition
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 
 
@@ -38,9 +38,13 @@ def test_the_dimensions_read_shapes_not_data():
             group_by=("cell_line", "drug"),
             control={"drug": "control"},
             match_on=("cell_line",),
-            group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
-            encodings={"cell_line": OneHotEncoderConfig(categories=("x", "y")), "drug": "drug"},
-            target_obs_conditions={"dose": A.obsm["dose"]},
+            conditions={
+                "cell_line": GroupCondition(
+                    columns=("cell_line",), encoding=OneHotEncoderConfig(categories=("x", "y"))
+                ),
+                "drug": GroupCondition(columns=("drug",), encoding="drug"),
+                "dose": TargetCondition(A.obsm["dose"]),
+            },
             rep_lin=A.obsm["X_pca"],
             source_rep_quad=A.obsm["X_quad"],
             target_rep_quad=A.obsm["X_quad"],

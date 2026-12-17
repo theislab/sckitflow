@@ -32,7 +32,7 @@ class FlowDataModule(pl.LightningDataModule):
     .. code-block:: python
 
         dm = DataManagerConfig(
-            target_sample_rep=A.X, group_by=..., control=..., group_conditions=..., split_by="split"
+            target_sample_rep=A.X, group_by=..., control=..., conditions=..., split_by="split"
         ).build()
         dmod = FlowDataModule.from_adata(adata, dm)
         module = NeuralVelocityConfig().build(dmod.data_dims)

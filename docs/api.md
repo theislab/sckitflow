@@ -31,6 +31,17 @@
     data.LoaderKwargs
 ```
 
+### Conditions
+
+```{eval-rst}
+.. autosummary::
+    :toctree: generated
+
+    data.conditions.GroupCondition
+    data.conditions.SourceCondition
+    data.conditions.TargetCondition
+```
+
 ### Group encoders
 
 ```{eval-rst}

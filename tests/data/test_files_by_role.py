@@ -5,7 +5,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupCondition
 from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 
@@ -36,8 +36,12 @@ def _manager():
         group_by=("cell_line", "drug"),
         control={"drug": "control"},
         match_on=("cell_line",),
-        group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
-        encodings={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1")), "drug": "drug"},
+        conditions={
+            "cell_line": GroupCondition(
+                columns=("cell_line",), encoding=LabelEncoderConfig(classes=("cell_line0", "cell_line1"))
+            ),
+            "drug": GroupCondition(columns=("drug",), encoding="drug"),
+        },
         source_rep_quad=A.obsm["X_src"],
         target_rep_quad=A.obsm["X_tgt"],
     ).build()

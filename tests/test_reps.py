@@ -12,7 +12,7 @@ from tests.data.shared import with_split
 
 from sckitflow import ModelConfig
 from sckitflow.core.coupling import IndependentCouplingConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, SourceCondition, TargetCondition
 from sckitflow.dataset.sim import get_dummy_adata
 
 CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
@@ -50,13 +50,8 @@ def test_no_arrays_of_an_anndata_in_uns(bad):
 
 def test_covariates_are_references_too():
     refs = {"dose": A.obsm["dose"], "time": A.layers["time"], "X": A.X}
-    assert DataManagerConfig(target_sample_rep=A.X, target_obs_conditions=refs).target_obs_conditions == refs
-    with pytest.raises(ValueError, match=r"\['dose'\] name several"):
-        DataManagerConfig(
-            target_sample_rep=A.X,
-            target_obs_conditions={"dose": A.obsm["dose"]},
-            source_obs_conditions={"dose": A.layers["dose"]},
-        )
+    config = DataManagerConfig(target_sample_rep=A.X, conditions={k: TargetCondition(v) for k, v in refs.items()})
+    assert {k: c.ref for k, c in config.conditions.items()} == refs
 
 
 def test_the_state_rep_is_required():
@@ -69,14 +64,13 @@ def test_the_spec_round_trips_through_yaml():
         target_sample_rep=A.layers["counts"],
         rep_lin=A.X,
         source_rep_quad=A.obsm["X_src"],
-        target_obs_conditions={"dose": A.obsm["dose"]},
-        source_obs_conditions={"voltage": A.obsm["voltage"]},
+        conditions={"dose": TargetCondition(A.obsm["dose"]), "voltage": SourceCondition(A.obsm["voltage"])},
     )
     spec = config.to_spec()
     assert spec["target_sample_rep"] == ["layers", "counts"]
     assert (spec["rep_lin"], spec["source_rep_quad"]) == (["layers", None], ["obsm", "X_src"])
-    assert spec["target_obs_conditions"] == {"dose": ["obsm", "dose"]}
-    assert spec["source_obs_conditions"] == {"voltage": ["obsm", "voltage"]}
+    assert spec["conditions"]["dose"]["ref"] == ["obsm", "dose"]
+    assert spec["conditions"]["voltage"]["ref"] == ["obsm", "voltage"]
     assert DataManagerConfig.from_spec(yaml.safe_load(yaml.safe_dump(spec))) == config
 
 

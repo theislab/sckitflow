@@ -14,7 +14,7 @@ from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import GromovWassersteinCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupCondition
 from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
@@ -51,8 +51,12 @@ def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> Mo
             group_by=("cell_line", "drug"),
             control={"drug": "control"},
             match_on=("cell_line",),
-            group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
-            encodings={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1")), "drug": "drug"},
+            conditions={
+                "cell_line": GroupCondition(
+                    columns=("cell_line",), encoding=LabelEncoderConfig(classes=("cell_line0", "cell_line1"))
+                ),
+                "drug": GroupCondition(columns=("drug",), encoding="drug"),
+            },
             source_rep_quad=A.obsm["X_atac"],
             target_rep_quad=A.obsm["X_rna"],
         ),
@@ -148,8 +152,7 @@ def test_each_side_has_its_own_width_under_one_key():
     dm = DataManagerConfig(
         group_by=("source",),
         control={"source": "control"},
-        group_conditions={"source": ("source",)},
-        encodings={"source": "source"},
+        conditions={"source": GroupCondition(columns=("source",), encoding="source")},
         target_sample_rep=A.obsm["X_rep"],
         source_sample_rep=A.obsm["X_rep"],
         rep_lin=A.obsm["X_lin"],

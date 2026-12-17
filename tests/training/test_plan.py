@@ -15,20 +15,22 @@ from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTraining, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, NeuralVelocity, NeuralVelocityConfig
 from sckitflow.core.nn.blocks._time_features import TorchCFMTimeFeaturesConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule, GroupCondition
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
-DRUG = {"group_by": ("drug",), "conditions": {"drug": GroupCondition(columns=("drug",), encoding="drug")}}
+DRUG = {"group_by": ("drug",), "conditions": {"drug": GroupConditionConfig(columns=("drug",), encoding="drug")}}
 # Targets draw controls of their own cell line, which the model sees too.
 GROUPS = {
     "group_by": ("cell_line", "drug"),
     "match_on": ("cell_line",),
     "conditions": {
-        "cell_line": GroupCondition(columns=("cell_line",), encoding=OneHotEncoderConfig(categories=("c1", "c2"))),
-        "drug": GroupCondition(columns=("drug",), encoding="drug"),
+        "cell_line": GroupConditionConfig(
+            columns=("cell_line",), encoding=OneHotEncoderConfig(categories=("c1", "c2"))
+        ),
+        "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
     },
 }
 

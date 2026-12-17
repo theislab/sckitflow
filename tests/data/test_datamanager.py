@@ -7,7 +7,7 @@ from boundannbatch import open_adata
 from tests.data.conftest import REP_DIM
 from tests.data.shared import with_split
 
-from sckitflow.data import GroupCondition, TargetCondition
+from sckitflow.data import GroupConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
 
@@ -19,8 +19,8 @@ def _make_manager(**overrides) -> DataManager:
         "group_by": ("cell_line", "drug"),
         "match_on": ("cell_line",),
         "conditions": {
-            "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
-            "drug": GroupCondition(columns=("drug",), encoding="drug"),
+            "cell_line": GroupConditionConfig(columns=("cell_line",), encoding="cell_line"),
+            "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
         },
     }
     defaults.update(overrides)
@@ -32,7 +32,7 @@ def _make_manager(**overrides) -> DataManager:
 def _make_manager_with_continuous(**overrides) -> DataManager:
     """As :func:`_make_manager`, plus a continuous condition covariate (``X_repr``) from obsm."""
     return _make_manager(
-        conditions={**_make_manager().config.conditions, "X_repr": TargetCondition(A.obsm["X_repr"])}, **overrides
+        conditions={**_make_manager().config.conditions, "X_repr": TargetConditionConfig(A.obsm["X_repr"])}, **overrides
     )
 
 
@@ -561,7 +561,7 @@ class TestGetRequiredFields:
             rep_lin=A.obsm["lin"],
             source_rep_quad=A.obsm["sq"],
             target_rep_quad=A.layers["tq"],
-            conditions={"dose": TargetCondition(A.obsm["dose"])},
+            conditions={"dose": TargetConditionConfig(A.obsm["dose"])},
             target_continuous_covs=(A.layers["resp"],),
         ).build()
         assert dm.get_required_fields() == [
@@ -598,8 +598,8 @@ class TestControlSlots:
         return _make_manager(
             group_by=("cell_line", "drug", "drug2"),
             conditions={
-                "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
-                "drug": GroupCondition(columns=("drug", "drug2"), encoding=drug_encoding),
+                "cell_line": GroupConditionConfig(columns=("cell_line",), encoding="cell_line"),
+                "drug": GroupConditionConfig(columns=("drug", "drug2"), encoding=drug_encoding),
             },
             control={"drug": "control", "drug2": "control"},
             split_by="split",
@@ -660,9 +660,9 @@ class TestControlSlots:
         dm = _make_manager(
             group_by=("cell_line", "drug", "drug2"),
             conditions={
-                "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
-                "drug": GroupCondition(columns=("drug",), encoding="drug"),
-                "co_drug": GroupCondition(columns=("drug2",), encoding="drug"),
+                "cell_line": GroupConditionConfig(columns=("cell_line",), encoding="cell_line"),
+                "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
+                "co_drug": GroupConditionConfig(columns=("drug2",), encoding="drug"),
             },
             control={"drug": "control", "drug2": "control"},
             split_by="split",

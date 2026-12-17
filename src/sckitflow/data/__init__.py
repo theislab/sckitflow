@@ -16,13 +16,13 @@ from sckitflow.data._group_encoders import (
     OneHotEncoderConfig,
 )
 from sckitflow.data._manager import DataManager, DataManagerConfig, LoaderKwargs
-from sckitflow.data.conditions import GroupCondition, SourceCondition, TargetCondition
+from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 
 __all__ = [
     "conditions",
-    "GroupCondition",
-    "SourceCondition",
-    "TargetCondition",
+    "GroupConditionConfig",
+    "SourceConditionConfig",
+    "TargetConditionConfig",
     "FlowDataModule",
     "DataDimensions",
     "containers",

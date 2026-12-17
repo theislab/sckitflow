@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
-- Conditions per observation on either side: `TargetCondition` and `SourceCondition` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow
+- Conditions per observation on either side: `TargetConditionConfig` and `SourceConditionConfig` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow
 - `NeuralFieldMixin.encode_condition(condition_dict)`: the condition encoder's embedding alone, without the source encoder, for CellFlow's `get_condition_embedding`; `None` for a field without a condition encoder
 - `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations
 - `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
-- Breaking: `DataManagerConfig` separates sampling from conditioning. `group_by`, `control`, `match_on` and `pairs` decide batches and pairing and reach no model; the single `conditions` mapping names each `GroupCondition`, `TargetCondition` or `SourceCondition` and keeps its encoding with its input. They replace `categorical_conditions`, `categorical_reps`, `continuous_conditions`, `control_values_dict`, `matched_pairs`, `groups`, `groups_reps` and `groups_encoding`; `get_eval_loader` and `predict_adata` take `control` and `pairs`. `ConditionDataSchema` and `GroupsDataSchema` are removed
+- Breaking: `DataManagerConfig` separates sampling from conditioning. `group_by`, `control`, `match_on` and `pairs` decide batches and pairing and reach no model; the single `conditions` mapping names each `GroupConditionConfig`, `TargetConditionConfig` or `SourceConditionConfig` and keeps its encoding with its input. They replace `categorical_conditions`, `categorical_reps`, `continuous_conditions`, `control_values_dict`, `matched_pairs`, `groups`, `groups_reps` and `groups_encoding`; `get_eval_loader` and `predict_adata` take `control` and `pairs`. `ConditionDataSchema` and `GroupsDataSchema` are removed
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none

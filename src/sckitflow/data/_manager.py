@@ -27,7 +27,7 @@ from sckitflow.data._utils import (
     rep_key,
     with_derived_obs_stacked,
 )
-from sckitflow.data.conditions import GroupCondition, SourceCondition, TargetCondition
+from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 from sckitflow.data.schemas import CouplingDataSchema, ResponseDataSchema, StateDataSchema
 
 __all__ = ["DataManagerConfig", "LoaderKwargs", "DataManager"]
@@ -160,14 +160,14 @@ class DataManager:
         )
         self._target_data_schema = ResponseDataSchema(continuous_covs=config.target_continuous_covs)
 
-        self._groups: dict[str, GroupCondition] = {}
+        self._groups: dict[str, GroupConditionConfig] = {}
         self._obs: dict[str, dict[str, Rep]] = {"source": {}, "target": {}}
-        self._columns: dict[str, tuple[str, SourceCondition | TargetCondition]] = {}
+        self._columns: dict[str, tuple[str, SourceConditionConfig | TargetConditionConfig]] = {}
         for name, condition in config.conditions.items():
-            if isinstance(condition, GroupCondition):
+            if isinstance(condition, GroupConditionConfig):
                 self._groups[name] = condition
                 continue
-            side = "source" if isinstance(condition, SourceCondition) else "target"
+            side = "source" if isinstance(condition, SourceConditionConfig) else "target"
             if is_obs_column(condition.ref):
                 self._columns[name] = (side, condition)
                 self._obs[side][name] = _encoded(name)
@@ -360,7 +360,7 @@ class DataManager:
             is_target = ~is_source
         if self._obs["source"] and not is_source.any():
             raise ValueError(
-                "Unpaired prediction or training has no source cells for SourceCondition. Check control and pairs."
+                "Unpaired prediction or training has no source cells for SourceConditionConfig. Check control and pairs."
             )
         roles = []
         needs: dict[str, set] = {}
@@ -441,7 +441,7 @@ class DataManager:
         coupling = self._coupling_data_schema
         refs = dict.fromkeys((state, cfg.source_sample_rep or state))
         refs.update(dict.fromkeys([*coupling.source_terms.values(), *coupling.target_terms.values()]))
-        refs.update(dict.fromkeys(c.ref for c in cfg.conditions.values() if not isinstance(c, GroupCondition)))
+        refs.update(dict.fromkeys(c.ref for c in cfg.conditions.values() if not isinstance(c, GroupConditionConfig)))
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
         cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
         uns = sorted({c.encoding for c in cfg.conditions.values() if isinstance(c.encoding, str)})
@@ -712,9 +712,11 @@ class DataManagerConfig(ComponentConfig):
     ``control`` and ``match_on``, which then only empty the control slots. A group is in at most one pair, so chains
     and two sources for one target are refused. Pairs rather than a mapping, as JSON cannot key on tuples."""
 
-    conditions: dict[str, GroupCondition | SourceCondition | TargetCondition] = Field(default_factory=dict)
-    """Named model inputs. GroupCondition encodes a set of group columns once per batch.
-    SourceCondition and TargetCondition read an array or encode an .obs column per cell."""
+    conditions: dict[str, GroupConditionConfig | SourceConditionConfig | TargetConditionConfig] = Field(
+        default_factory=dict
+    )
+    """Named model inputs. GroupConditionConfig encodes a set of group columns once per batch.
+    SourceConditionConfig and TargetConditionConfig read an array or encode an .obs column per cell."""
 
     split_by: str | None = None
     """The `.obs` column holding the split labels, written before the data reaches a run (e.g. by a
@@ -748,7 +750,7 @@ class DataManagerConfig(ComponentConfig):
 
     @model_validator(mode="after")
     def _consistent(self) -> DataManagerConfig:
-        cols = [col for c in self.conditions.values() if isinstance(c, GroupCondition) for col in c.columns]
+        cols = [col for c in self.conditions.values() if isinstance(c, GroupConditionConfig) for col in c.columns]
         for field, read in (
             ("control", list(self.control or {})),
             ("match_on", list(self.match_on)),

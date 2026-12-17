@@ -15,8 +15,8 @@ of the condition encoder's input layer.
 | Strata | `A.obs[col]` | `group_by` | A batch is one combination of these columns' values. |
 | Controls | values of `group_by` columns | `control` | `{column: value}`: the groups holding them are the sources. |
 | Matching | `group_by` columns | `match_on` | A target draws the controls sharing its values here, e.g. `cell_line`. |
-| Group inputs | `group_by` columns | `conditions` | `GroupCondition` encodes one set per batch. A slot holding its column's control value is omitted. |
-| Per-cell inputs | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `conditions` | `SourceCondition` and `TargetCondition` read arrays directly or encode a categorical column on the selected rows. |
+| Group inputs | `group_by` columns | `conditions` | `GroupConditionConfig` encodes one set per batch. A slot holding its column's control value is omitted. |
+| Per-cell inputs | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `conditions` | `SourceConditionConfig` and `TargetConditionConfig` read arrays directly or encode a categorical column on the selected rows. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
 | Coupling representations | `A.X`, `A.layers[key]` or `A.obsm[key]` | `rep_lin`, `source_rep_quad`, `target_rep_quad` | What an OT-matched method matches on. Nothing is streamed unless named; a matched method with none raises. |
 | Split | `A.obs[split_by]` | `split_by` | Written before the data reaches a run, e.g. by [flowrun](https://github.com/selmanozleyen/flowrun)'s split step: the split is the experiment's choice, not the model's. A `"split"` column the schema does not declare is an error. |
@@ -40,9 +40,9 @@ config = DataManagerConfig(
     control={"drug1": "control", "drug2": "control"},
     match_on=("cell_line",),
     conditions={
-        "drug": conditions.GroupCondition(columns=("drug1", "drug2"), encoding="drug_embedding"),
-        "dose": conditions.TargetCondition(A.obsm["dose"]),
-        "voltage": conditions.SourceCondition(
+        "drug": conditions.GroupConditionConfig(columns=("drug1", "drug2"), encoding="drug_embedding"),
+        "dose": conditions.TargetConditionConfig(A.obsm["dose"]),
+        "voltage": conditions.SourceConditionConfig(
             A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
         ),
     },

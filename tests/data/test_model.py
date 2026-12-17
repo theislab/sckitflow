@@ -14,7 +14,7 @@ from sckitflow import Model, ModelConfig
 from sckitflow.core.methods.inference._ode import ODEInferenceConfig
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
-from sckitflow.data import GroupCondition
+from sckitflow.data import GroupConditionConfig
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManagerConfig
@@ -27,8 +27,10 @@ SCHEMA = DataManagerConfig(
     group_by=("cell_line", "drug"),
     match_on=("cell_line",),
     conditions={
-        "cell_line": GroupCondition(columns=("cell_line",), encoding=OneHotEncoderConfig(categories=tuple(CELL_LINES))),
-        "drug": GroupCondition(columns=("drug",), encoding="drug"),
+        "cell_line": GroupConditionConfig(
+            columns=("cell_line",), encoding=OneHotEncoderConfig(categories=tuple(CELL_LINES))
+        ),
+        "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
     },
     split_by="split",
 )

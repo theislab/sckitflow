@@ -37,9 +37,9 @@
 .. autosummary::
     :toctree: generated
 
-    data.conditions.GroupCondition
-    data.conditions.SourceCondition
-    data.conditions.TargetCondition
+    data.conditions.GroupConditionConfig
+    data.conditions.SourceConditionConfig
+    data.conditions.TargetConditionConfig
 ```
 
 ### Group encoders

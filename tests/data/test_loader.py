@@ -53,7 +53,7 @@ def _dm(**overrides) -> DataManager:
         "target_sample_rep": A.X,
         "categorical_conditions": {"drug": ("drugA",)},
         "categorical_reps": {"drug": "drug"},
-        "continuous_conditions": [A.obsm["Xcond"]],
+        "target_cell_conditions": [A.obsm["Xcond"]],
         "groups": ("source_split",),
         "groups_reps": {"source_split": "source_split"},
         "control_values_dict": {"drug": "control"},
@@ -128,7 +128,7 @@ class TestLoaderStepDataMapping:
         """A continuous covariate in a layer streams per cell, keyed by its layer name."""
         ad = loader_adata
         ad.layers["dose"] = ad.X * 2.0
-        sd = next(iter(_loader(ad, _dm(continuous_conditions=[A.layers["dose"]]))))
+        sd = next(iter(_loader(ad, _dm(target_cell_conditions=[A.layers["dose"]]))))
         dose = sd["target_condition_data"]["dose"]
         assert dose.shape == (sd["target_state"].shape[0], ad.n_vars)
         assert all(np.any(np.all(np.isclose(ad.layers["dose"], r), axis=1)) for r in dose.numpy())

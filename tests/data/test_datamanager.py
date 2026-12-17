@@ -27,7 +27,7 @@ def _make_manager(**overrides) -> DataManager:
 
 def _make_manager_with_continuous(**overrides) -> DataManager:
     """As :func:`_make_manager`, plus a continuous condition covariate (``X_repr``) from obsm."""
-    return _make_manager(continuous_conditions=[A.obsm["X_repr"]], **overrides)
+    return _make_manager(target_cell_conditions=[A.obsm["X_repr"]], **overrides)
 
 
 def _with_split(adata: AnnData) -> AnnData:
@@ -555,7 +555,7 @@ class TestGetRequiredFields:
             rep_lin=A.obsm["lin"],
             source_rep_quad=A.obsm["sq"],
             target_rep_quad=A.layers["tq"],
-            continuous_conditions=(A.obsm["dose"],),
+            target_cell_conditions=(A.obsm["dose"],),
             target_continuous_covs=(A.layers["resp"],),
         ).build()
         assert dm.get_required_fields() == [

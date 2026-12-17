@@ -149,7 +149,7 @@ class DataManager:
         self._condition_data_schema = ConditionDataSchema(
             categorical_conditions=config.categorical_conditions,
             categorical_reps=config.categorical_reps,
-            continuous_conditions=config.continuous_conditions,
+            continuous_conditions=config.target_cell_conditions,
         )
         self._coupling_data_schema = CouplingDataSchema(
             rep_lin=config.rep_lin,
@@ -178,7 +178,7 @@ class DataManager:
             "target_sample_rep": self._state_data_schema.sample_rep,
             "source_sample_rep": self.config.source_sample_rep,
             "response_covs": self._target_data_schema.continuous_covs,
-            "source_continuous_conditions": tuple(self.config.source_continuous_conditions or ()),
+            "source_cell_conditions": tuple(self.config.source_cell_conditions or ()),
         }
 
     @property
@@ -296,12 +296,12 @@ class DataManager:
             condition_reps_dims=reps["conditions"],
             condition_continuous_dims={
                 **{
-                    rep_key(c): width(c, "targets", "continuous_conditions")
+                    rep_key(c): width(c, "targets", "target_cell_conditions")
                     for c in self._condition_data_schema.continuous_conditions
                 },
                 **{
-                    rep_key(c): width(c, "sources", "source_continuous_conditions")
-                    for c in (cfg.source_continuous_conditions or ())
+                    rep_key(c): width(c, "sources", "source_cell_conditions")
+                    for c in (cfg.source_cell_conditions or ())
                 },
             },
             response_reps_dims={},
@@ -416,7 +416,7 @@ class DataManager:
         refs = dict.fromkeys((state, self.config.source_sample_rep or state))
         refs.update(dict.fromkeys([*coupling.source_terms.values(), *coupling.target_terms.values()]))
         refs.update(dict.fromkeys(self._condition_data_schema.continuous_conditions))
-        refs.update(dict.fromkeys(self.config.source_continuous_conditions or ()))
+        refs.update(dict.fromkeys(self.config.source_cell_conditions or ()))
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
         cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
         uns = sorted({*(self.config.categorical_reps or {}).values(), *(self.config.groups_reps or {}).values()})
@@ -781,15 +781,14 @@ class DataManagerConfig(ComponentConfig):
     """Mapping from each condition level to the corresponding representation, used to initialize the
     conditioning data schema."""
 
-    continuous_conditions: tuple[RepField, ...] | None = None
-    """Continuous condition covariates, per-observation arrays named by :mod:`anndata.acc` references
-    (``A.obsm[k]`` or ``A.layers[k]``). Each is keyed
-    by its array key ``k`` in a batch's condition dict and in the condition encoder's ``continuous_input_layers``,
-    so two covariates may not share a key."""
+    target_cell_conditions: tuple[RepField, ...] | None = None
+    """Conditions of each target cell: per-cell arrays (a categorical one one-hot) named by :mod:`anndata.acc`
+    references (``A.obsm[k]`` or ``A.layers[k]``). Each is keyed by its array key ``k`` in a batch's condition dict
+    and in the condition encoder's ``continuous_input_layers``, so two may not share a key."""
 
-    source_continuous_conditions: tuple[RepField, ...] | None = None
-    """As ``continuous_conditions``, but read from the source cells (only the files holding them need it). Their
-    keys share the condition dict with the targets' conditions, groups and categorical levels."""
+    source_cell_conditions: tuple[RepField, ...] | None = None
+    """As ``target_cell_conditions``, of each source cell (only the files holding sources need them). Their keys
+    share the condition dict with the targets' conditions, groups and categorical levels."""
 
     control_values_dict: dict[str, str] | None = None
     """Dictionary mapping each condition level to the corresponding value used to indicate control
@@ -809,7 +808,7 @@ class DataManagerConfig(ComponentConfig):
     means there is no split and every non-control group trains."""
 
     target_continuous_covs: tuple[RepField, ...] | None = None
-    """Continuous target (response) covariates, references as ``continuous_conditions``, and
+    """Continuous target (response) covariates, references as ``target_cell_conditions``, and
     keyed the same way by their array key ``k``."""
 
     groups: tuple[str, ...] | None = None
@@ -839,7 +838,7 @@ class DataManagerConfig(ComponentConfig):
     """The quadratic coupling representation of the targets (a reference), holding the features
     only the target space has; used when matching distributions over incomparable spaces."""
 
-    @field_validator("continuous_conditions", "source_continuous_conditions", "target_continuous_covs")
+    @field_validator("target_cell_conditions", "source_cell_conditions", "target_continuous_covs")
     @classmethod
     def _unique_keys(cls, refs: tuple[Rep, ...] | None) -> tuple[Rep, ...] | None:
         keys = [rep_key(r) for r in refs or ()]
@@ -850,12 +849,12 @@ class DataManagerConfig(ComponentConfig):
     @model_validator(mode="after")
     def _source_keys_are_free(self) -> DataManagerConfig:
         taken = {
-            *(rep_key(r) for r in self.continuous_conditions or ()),
+            *(rep_key(r) for r in self.target_cell_conditions or ()),
             *(self.categorical_conditions or {}),
             *(self.groups or ()),
         }
-        if both := sorted(taken & {rep_key(r) for r in self.source_continuous_conditions or ()}):
-            raise ValueError(f"`source_continuous_conditions` {both} are already keys of the condition dict.")
+        if both := sorted(taken & {rep_key(r) for r in self.source_cell_conditions or ()}):
+            raise ValueError(f"`source_cell_conditions` {both} are already keys of the condition dict.")
         return self
 
     def build(self) -> DataManager:

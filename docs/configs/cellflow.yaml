@@ -9,15 +9,15 @@ data:
   version: 1
   target_sample_rep: [obsm, X_pca]   # where the state lives: [layers, null] for X, [obsm, <key>] or [layers, <key>]
   rep_lin: [obsm, X_pca]             # OT cost on the PCA space; required for the matched training below
-  categorical_conditions:
-    drug: [drug1, drug2]          # a combination is a set of drugs
-  categorical_reps:
-    drug: drug                    # adata.uns["drug"][name] -> embedding
-  control_values_dict:
-    drug: control
-  groups: [cell_line]             # controls are drawn from the same cell line
-  groups_reps:
-    cell_line: cell_line          # adata.uns["cell_line"][name] -> embedding
+  group_by: [cell_line, drug1, drug2]   # a batch is one cell line and one drug combination
+  control: {drug1: control, drug2: control}   # the groups holding these values are the sources
+  match_on: [cell_line]               # controls are drawn from the same cell line
+  group_conditions:                   # fed to the model once per batch, by name
+    cell_line: [cell_line]
+    drug: [drug1, drug2]              # a combination is a set of drugs
+  encodings:
+    cell_line: cell_line              # adata.uns["cell_line"][name] -> embedding
+    drug: drug                        # adata.uns["drug"][name] -> embedding
   split_by: split                 # written by the experiment beforehand
 
 module:

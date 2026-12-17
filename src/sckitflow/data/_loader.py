@@ -179,6 +179,7 @@ class _StepDataBridge:
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
+        source_condition_covs: Collection[Rep] = (),
         pair_key: str | None = None,
         control_values: Mapping[str, str] | None = None,
         dtype: torch.dtype | None = None,
@@ -209,6 +210,7 @@ class _StepDataBridge:
         # Continuous covariates ride as aligned reps: {reference -> StepData dict key, the reference's array key}.
         self._cond_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in condition_schema.continuous_conditions}
         self._resp_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in response_covs}
+        self._src_cond_locs: dict[Rep, str] = {r: rep_key(r) for r in source_condition_covs}
 
         # Handle coupling terms and construct coupling locs dictionary
         self._coupling_schema = coupling_schema
@@ -222,6 +224,7 @@ class _StepDataBridge:
             (self._source_state_loc, "source_sample_rep" if source_sample_rep is not None else "target_sample_rep"),
             *((loc, "continuous_conditions") for loc in self._cond_cont_locs),
             *((loc, "response covariates") for loc in self._resp_cont_locs),
+            *((loc, "source_continuous_conditions") for loc in self._src_cond_locs),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._source_terms.items()),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._target_terms.items()),
         ]:
@@ -393,6 +396,12 @@ class _StepDataBridge:
         response = {
             key: _as_tensor(batch[_PRIMARY][loc]) for loc, key in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
         }
+        # the sources' own covariates, row-aligned with their state
+        source_condition = {
+            key: self._align_source(_as_tensor(batch[_CONTROL][loc]), batch_size)
+            for loc, key in self._src_cond_locs.items()
+            if _CONTROL in batch and loc in batch[_CONTROL]
+        }
 
         # Get coupling dictionaries
         src_couplings = self._source_coupling_dict(batch)
@@ -402,6 +411,7 @@ class _StepDataBridge:
         step_data["target_state"] = target_state
         step_data["source_state"] = source_state
         step_data["target_condition_data"] = condition or None
+        step_data["source_condition_data"] = source_condition or None
         step_data["target_group_data"] = group or None
         step_data["target_response_data"] = response or None
         step_data["n_obs"] = batch_size
@@ -427,7 +437,7 @@ class _StepDataBridge:
             return Stream(
                 _CONTROL,  # its own source: only the AnnData holding source cells (see `_sources_by_role`)
                 group_by=group_by,
-                reps=_merge_reps((self._source_state_loc,), self._source_terms.values()),
+                reps=_merge_reps((self._source_state_loc,), self._src_cond_locs, self._source_terms.values()),
                 weights=control_weights,
                 match_on=list(match_cols),
                 in_memory=in_memory,
@@ -523,6 +533,11 @@ class _StepDataBridge:
         return tuple(self._cond_cont_locs.values())
 
     @property
+    def src_cond_keys(self) -> tuple[str, ...]:
+        """Continuous condition covariate keys of the sources, carried per-obs in ``source_condition_data``."""
+        return tuple(self._src_cond_locs.values())
+
+    @property
     def resp_keys(self) -> tuple[str, ...]:
         """Continuous response covariate keys carried per-obs in ``target_response_data``."""
         return tuple(self._resp_cont_locs.values())
@@ -560,6 +575,10 @@ class Loader(_StepDataBridge):
     :param response_covs: Continuous response covariate references, streamed per-obs into
         ``target_response_data`` under their array key.
     :type response_covs: class: `Collection[Rep]`
+
+    :param source_condition_covs: Continuous condition covariate references of the sources, streamed per-obs with
+        them into ``source_condition_data`` under their array key, row-aligned with ``source_state``.
+    :type source_condition_covs: class: `Collection[Rep]`
 
     :param split_by: An ``.obs`` column prepended to the primary's ``group_by``, so a leaf is
         ``(split, *group_cols)`` and ``primary_weights`` select observations rather than whole groups. ``None``
@@ -619,6 +638,7 @@ class Loader(_StepDataBridge):
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
+        source_condition_covs: Collection[Rep] = (),
         split_by: str | None = None,
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
@@ -643,6 +663,7 @@ class Loader(_StepDataBridge):
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
+            source_condition_covs=source_condition_covs,
             pair_key=pair_key,
             control_values=control_values,
             dtype=dtype,
@@ -770,6 +791,9 @@ class EvalLoader(_StepDataBridge):
     :param response_covs: Continuous response covariate references; see :class:`Loader`.
     :type response_covs: class: `Collection[Rep]`
 
+    :param source_condition_covs: The sources' continuous condition covariate references; see :class:`Loader`.
+    :type source_condition_covs: class: `Collection[Rep]`
+
     :param require_target_state: When ``False``, the target state is not read (metadata-only prediction);
         ``StepData["target_state"]`` is ``None`` and batches carry only conditioning.
     :type require_target_state: class: `bool`
@@ -803,6 +827,7 @@ class EvalLoader(_StepDataBridge):
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
+        source_condition_covs: Collection[Rep] = (),
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
@@ -822,6 +847,7 @@ class EvalLoader(_StepDataBridge):
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
+            source_condition_covs=source_condition_covs,
             pair_key=pair_key,
             control_values=control_values,
             dtype=dtype,

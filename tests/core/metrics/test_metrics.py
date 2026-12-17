@@ -56,6 +56,13 @@ def test_energy_distance_vs_sklearn():
 
 
 @pytest.mark.parametrize("metric", [EnergyDistance, MaximumMeanDiscrepancy])
+@pytest.mark.parametrize("max_samples", [0, -1])
+def test_metrics_reject_nonpositive_sample_caps(metric, max_samples):
+    with pytest.raises(ValueError, match="max_samples"):
+        metric(max_samples=max_samples)
+
+
+@pytest.mark.parametrize("metric", [EnergyDistance, MaximumMeanDiscrepancy])
 def test_capped_metrics_approximate_the_full_ones(metric):
     rng = np.random.default_rng(0)
     pred, target = torch.tensor(rng.normal(size=(5000, 3))), torch.tensor(rng.normal(1.0, size=(300, 3)))

@@ -188,7 +188,7 @@ def prediction_record(
     :param leaf: The group's ``group_by`` value tuple.
     :param preds: What the inference method returned.
     """
-    cont_keys = (*loader.cond_cont_keys, *loader.src_cond_keys, *loader.resp_keys)
+    cont_keys = (*loader.target_obs_keys, *loader.source_obs_keys, *loader.resp_keys)
     obs = _pred_obs_from_leaf(loader.group_cols, leaf, preds)
     source_names = loader.source_obs_names.get(leaf)
     if source_names is not None:
@@ -247,8 +247,8 @@ def predict_adata(
     aggregate: Literal["samples", "mean"] = "samples",
     max_per_group: int | None = None,
     require_target_state: bool = True,
-    control_values_dict: dict[str, str] | None = None,
-    matched_keys: Mapping[tuple, tuple] | None = None,
+    control: dict[str, str] | None = None,
+    pairs: Mapping[tuple, tuple] | None = None,
     predict_kwargs: dict[str, Any] | None = None,
     seed: int = 0,
     batch_size: int | None = None,
@@ -275,8 +275,8 @@ def predict_adata(
         from (or are conditioned on) source cells, ``obs["source_obs_name"]`` names each row's source cell.
     :param max_per_group: Per-group cap on observations, forwarded to the eval loader.
     :param require_target_state: Whether ``adata`` must carry a target state representation.
-    :param control_values_dict: Mapping from each condition level to its control value.
-    :param matched_keys: ``{source group key: target group key}`` pairs for fixed matching.
+    :param control: ``{column: control value}``, overriding the schema's; ``{}`` predicts unpaired.
+    :param pairs: ``{source group: target group}`` pairs for fixed matching, overriding the schema's.
     :param predict_kwargs: Forwarded to the inference method's ``predict``.
     :param seed: Each group's noise comes from generators derived from it and the group's position,
         keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
@@ -291,8 +291,8 @@ def predict_adata(
         raise ValueError("Got no inference method; set `inference` in the `ModelConfig` to predict.")
     if batch_size is not None and batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
-    if control_values_dict == {} and manager.config.source_cell_conditions:
-        raise ValueError("Unpaired prediction has no source cells to read `source_cell_conditions` from.")
+    if control == {} and manager.config.source_obs_conditions:
+        raise ValueError("Unpaired prediction has no source cells to read `source_obs_conditions` from.")
 
     param = next(inference_method.module.parameters(), None)
     loader = manager.get_eval_loader(
@@ -301,8 +301,8 @@ def predict_adata(
         dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
-        control_values_dict=control_values_dict,
-        matched_keys=matched_keys,
+        control=control,
+        pairs=pairs,
     )
     predict_kwargs = {} if predict_kwargs is None else predict_kwargs
 

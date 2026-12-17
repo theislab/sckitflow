@@ -12,16 +12,17 @@ from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Mat
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
-from sckitflow.data._group_encoders import LabelEncoderConfig
+from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
 
 VOLTAGE = A.obsm["voltage"]
+PANEL = OneHotEncoderConfig(categories=("v0", "v1"))
 
 
 def _panels() -> tuple[ad.AnnData, ad.AnnData]:
     """Controls and perturbed cells, each in its own AnnData; a control's `voltage` is its first two state features,
-    so every row can be checked against the state it travels with."""
+    so every row can be checked against the state it travels with, and its `panel` alternates v0, v1."""
     adata = get_dummy_adata(
         n_obs_pert=120,
         n_obs_ctrl=40,
@@ -36,6 +37,7 @@ def _panels() -> tuple[ad.AnnData, ad.AnnData]:
     is_ctrl = (adata.obs["drug"] == "control").to_numpy()
     ctrl, pert = adata[is_ctrl].copy(), adata[~is_ctrl].copy()
     ctrl.obsm["voltage"] = np.asarray(ctrl.X[:, :2], dtype="float32")
+    ctrl.obs["panel"] = np.where(np.arange(ctrl.n_obs) % 2, "v1", "v0")
     return ctrl, pert
 
 
@@ -43,12 +45,12 @@ def _data(**kwargs) -> DataManagerConfig:
     defaults = {
         "target_sample_rep": A.X,
         "rep_lin": A.X,
-        "categorical_conditions": {"drug": ("drug",)},
-        "categorical_reps": {"drug": "drug"},
-        "control_values_dict": {"drug": "control"},
-        "groups": ("cell_line",),
-        "groups_encoding": {"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
-        "source_cell_conditions": (VOLTAGE,),
+        "group_by": ("cell_line", "drug"),
+        "control": {"drug": "control"},
+        "match_on": ("cell_line",),
+        "group_conditions": {"drug": ("drug",)},
+        "source_obs_conditions": {"voltage": VOLTAGE, "panel": A.obs["panel"]},
+        "encodings": {"drug": "drug", "panel": PANEL},
     }
     return DataManagerConfig(**(defaults | kwargs))
 
@@ -60,8 +62,8 @@ def _spec() -> ModelConfig:
         module=NeuralVelocityConfig(
             condition_encoder=SetEncoderConfig(
                 output_dim=8,
-                categorical_input_layers={"drug": encoder, "cell_line": encoder},
-                continuous_input_layers={"voltage": encoder},
+                categorical_input_layers={"drug": encoder},
+                continuous_input_layers={"voltage": encoder, "panel": encoder},
             )
         ),
         training=MatchedTrainingConfig(method=CFMTrainingConfig(), coupling=ExactCouplingConfig()),
@@ -69,59 +71,75 @@ def _spec() -> ModelConfig:
     )
 
 
-def test_the_covariate_rides_with_its_source_cell_through_the_matching():
+def test_source_conditions_ride_with_their_cell_through_the_matching():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
     loader = FlowDataModule(model.manager, model.dims, [ctrl, pert], batch_size=16, n_train_steps=4).train_dataloader()
     matcher, generator = Matcher(model.spec.training.coupling.build()), torch.Generator().manual_seed(0)
     for step_data in loader:
+        assert set(step_data["target_group_data"]) == {"drug"}  # cell_line only matches; it is not fed
         matched, _ = matcher.match(step_data, generator=generator)
         for batch in (step_data, matched):
-            torch.testing.assert_close(batch["source_condition_data"]["voltage"], batch["source_state"][:, :2])
+            conditions = batch["source_condition_data"]
+            torch.testing.assert_close(conditions["voltage"], batch["source_state"][:, :2])
+            # the .obs column, one-hot per row: v1 where the row's voltage array came from an odd control
+            assert set(map(tuple, conditions["panel"].tolist())) <= {(1.0, 0.0), (0.0, 1.0)}
 
 
-def test_training_and_prediction_read_it_from_the_sources():
+def test_an_obs_column_is_encoded_per_row():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
-    assert model.dims.condition_continuous_dims == {"voltage": 2}  # measured on the files holding sources
-    # the condition encoder refuses a batch missing a configured covariate: training at all shows it arrives
+    assert model.dims.condition_continuous_dims == {"voltage": 2, "panel": 2}
+    assert model.dims.condition_reps_dims == {"drug": 4}
     datamodule = FlowDataModule(model.manager, model.dims, [ctrl, pert], batch_size=8, n_train_steps=3)
     plan = TrainingPlan(model.training_method, torch.optim.Adam(model.module.parameters(), lr=1e-3))
     pl.Trainer(max_steps=3, accelerator="cpu", logger=False, enable_checkpointing=False, enable_progress_bar=False).fit(
         plan, datamodule=datamodule
     )
     pred = predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], max_per_group=4)
-    # each prediction carries its own source cell's covariate
-    np.testing.assert_allclose(pred.obsm["voltage"], ctrl[pred.obs["source_obs_name"].to_numpy()].obsm["voltage"])
+    source = ctrl[pred.obs["source_obs_name"].to_numpy()]
+    np.testing.assert_allclose(pred.obsm["voltage"], source.obsm["voltage"])
+    np.testing.assert_array_equal(pred.obsm["panel"][:, 1] == 1, source.obs["panel"].to_numpy() == "v1")
 
 
-def test_it_is_a_required_field():
-    assert VOLTAGE in _data().build().get_required_fields()
+def test_two_names_may_read_one_array():
+    ctrl, pert = _panels()
+    data = _data(source_obs_conditions={"voltage": VOLTAGE, "again": VOLTAGE}, encodings={"drug": "drug"})
+    assert data.build().get_data_dimensionalities([ctrl, pert]).condition_continuous_dims == {"voltage": 2, "again": 2}
 
 
-def test_the_files_holding_sources_must_have_it():
+def test_they_are_required_fields():
+    fields = _data().build().get_required_fields()
+    assert VOLTAGE in fields and A.obs["panel"] in fields and A.uns["drug"] in fields
+
+
+def test_the_files_holding_sources_must_have_them():
     ctrl, pert = _panels()
     del ctrl.obsm["voltage"]
     pert.obsm["voltage"] = np.zeros((pert.n_obs, 2), dtype="float32")  # on the targets, it is not read
-    with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obsm\['voltage'\] \(`source_cell_conditions`\)"):
+    with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obsm\['voltage'\] \(`source_obs_conditions\['voltage'\]`\)"):
         _spec().build([ctrl, pert])
 
 
 @pytest.mark.parametrize(
-    "taken",
+    ("change", "message"),
     [
-        {"target_cell_conditions": (A.layers["voltage"],)},
-        {"groups": ("voltage",)},
-        {"categorical_conditions": {"voltage": ("drug",)}},
+        ({"group_conditions": {"drug": ("dose",)}}, r"`group_conditions` reads \['dose'\]"),
+        ({"control": {"dose": "0"}}, r"`control` reads \['dose'\]"),
+        ({"match_on": ("dose",)}, r"`match_on` reads \['dose'\]"),
+        ({"target_obs_conditions": {"drug": A.obsm["x"]}}, r"\['drug'\] name several conditions"),
+        ({"encodings": {"drug": "drug"}}, r"\['panel'\] need an `encodings` entry"),
+        ({"encodings": {"drug": "drug", "panel": PANEL, "voltage": PANEL}}, r"`encodings` \['voltage'\] encode no"),
+        ({"pairs": ((("a",), ("b",)),)}, "tuples of `group_by` values"),
     ],
 )
-def test_a_key_the_condition_dict_has_is_refused(taken):
-    with pytest.raises(ValueError, match=r"\['voltage'\] are already keys"):
-        _data(**taken)
+def test_inconsistent_configs_are_refused(change, message):
+    with pytest.raises(ValueError, match=message):
+        _data(**change)
 
 
-def test_unpaired_prediction_has_no_sources_to_read_it_from():
+def test_unpaired_prediction_has_no_sources_to_read_them_from():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
-    with pytest.raises(ValueError, match="Unpaired prediction.*source_cell_conditions"):
-        predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control_values_dict={})
+    with pytest.raises(ValueError, match="Unpaired prediction.*source_obs_conditions"):
+        predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control={})

@@ -164,7 +164,9 @@ class DataManager:
 
     def _obs_conditions(self, side: str) -> dict[str, Rep]:
         """``{name: array}`` of a side's obs conditions, an ``.obs`` column's being its per-row encoding."""
-        conditions = (self.config.target_obs_conditions if side == "target" else self.config.source_obs_conditions) or {}
+        conditions = (
+            self.config.target_obs_conditions if side == "target" else self.config.source_obs_conditions
+        ) or {}
         return {name: _encoded(name) if is_obs_column(ref) else ref for name, ref in conditions.items()}
 
     @property
@@ -345,8 +347,9 @@ class DataManager:
         return roles
 
     def _parts(self, adata: AnnDataLike, control: dict[str, str] | None = None) -> list[AnnData]:
-        """``adata`` as a list read as one dataset, each part carrying the merged ``.uns`` tables the schema reads and
-        its ``.obs`` column conditions encoded per row.
+        """``adata`` as a list read as one dataset, with the merged ``.uns`` tables and per-row encodings it reads.
+
+        Each part carries the ``.uns`` tables the schema reads and its ``.obs`` column conditions encoded per row.
 
         A table may live in any of the parts: its entries are merged across them, so a part holding only
         controls need not repeat the condition tables. An entry in several parts must be the same in each.
@@ -367,7 +370,9 @@ class DataManager:
         for name, cols in (cfg.group_conditions or {}).items():
             if isinstance(key := encodings[name], str):
                 skip = {control[col] for col in cols if col in control}
-                needs.setdefault(key, set()).update(v for v in uniq[list(cols)].to_numpy().ravel() if str(v) not in skip)
+                needs.setdefault(key, set()).update(
+                    v for v in uniq[list(cols)].to_numpy().ravel() if str(v) not in skip
+                )
                 empty.setdefault(key, set()).update(skip)
         for name, col in obs_cols.items():
             if isinstance(key := encodings[name], str):
@@ -422,7 +427,9 @@ class DataManager:
         coupling = self._coupling_data_schema
         refs = dict.fromkeys((state, cfg.source_sample_rep or state))
         refs.update(dict.fromkeys([*coupling.source_terms.values(), *coupling.target_terms.values()]))
-        refs.update(dict.fromkeys([*(cfg.target_obs_conditions or {}).values(), *(cfg.source_obs_conditions or {}).values()]))
+        refs.update(
+            dict.fromkeys([*(cfg.target_obs_conditions or {}).values(), *(cfg.source_obs_conditions or {}).values()])
+        )
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
         cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
         uns = sorted({key for key in (cfg.encodings or {}).values() if isinstance(key, str)})
@@ -838,12 +845,12 @@ class DataManagerConfig(ComponentConfig):
     def _consistent(self) -> DataManagerConfig:
         by = set(self.group_by)
         group = self.group_conditions or {}
-        for field, cols in (
+        for field, read in (
             ("control", list(self.control or {})),
             ("match_on", list(self.match_on)),
             ("group_conditions", [col for cols in group.values() for col in cols]),
         ):
-            if outside := sorted(set(cols) - by):
+            if outside := sorted(set(read) - by):
                 raise ValueError(f"`{field}` reads {outside}, which are not in `group_by`.")
         cols = [col for cols in group.values() for col in cols]
         if shared := sorted({col for col in cols if cols.count(col) > 1}):

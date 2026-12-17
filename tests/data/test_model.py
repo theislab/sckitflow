@@ -14,7 +14,7 @@ from sckitflow import Model, ModelConfig
 from sckitflow.core.methods.inference._ode import ODEInferenceConfig
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
-from sckitflow.data._conditions import encode
+from sckitflow.data import GroupCondition
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManagerConfig
@@ -26,8 +26,10 @@ SCHEMA = DataManagerConfig(
     target_sample_rep=A.X,
     group_by=("cell_line", "drug"),
     match_on=("cell_line",),
-    group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
-    encodings={"cell_line": OneHotEncoderConfig(categories=tuple(CELL_LINES)), "drug": "drug"},
+    conditions={
+        "cell_line": GroupCondition(columns=("cell_line",), encoding=OneHotEncoderConfig(categories=tuple(CELL_LINES))),
+        "drug": GroupCondition(columns=("drug",), encoding="drug"),
+    },
     split_by="split",
 )
 SPEC = ModelConfig(
@@ -49,7 +51,7 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     model.save_pretrained(tmp_path)
     document = json.loads((tmp_path / "config.json").read_text())
     assert document["type"] == "sckitflow.model" and document["data"]["split_by"] == "split"
-    assert document["data"]["encodings"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
+    assert document["data"]["conditions"]["cell_line"]["encoding"]["type"] == "sckitflow.group_encoder.one_hot"
     assert "library_name: sckitflow" in (tmp_path / "README.md").read_text()
 
     loaded = Model.from_pretrained(tmp_path, adata)
@@ -119,9 +121,9 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
     def encodings(model: Model) -> dict:
         cfg = model.manager.config
         return {
-            line: encode(
-                pd.DataFrame({"cell_line": [line]}), {"cell_line": ("cell_line",)}, cfg.encodings, without_first.uns
-            )["cell_line"].tolist()
+            line: cfg.conditions["cell_line"]
+            .encode("cell_line", pd.DataFrame({"cell_line": [line]}), without_first.uns, {})
+            .tolist()
             for line in rest
         }
 

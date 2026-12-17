@@ -9,6 +9,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
+from sckitflow.data import GroupCondition
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
     GroupEncoderConfig,
@@ -42,8 +43,7 @@ class TestVocabularyIsExplicit:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
             group_by=("drug",),
-            group_conditions={"drug": ("drug",)},
-            encodings={"drug": "one-hot"},
+            conditions={"drug": GroupCondition(columns=("drug",), encoding="one-hot")},
         ).build()
         adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
         with pytest.raises(KeyError, match=r"no AnnData has \.uns\['one-hot'\]"):
@@ -121,12 +121,15 @@ class TestSerialization:
             target_sample_rep=A.X,
             group_by=("cell_line",),
             match_on=("cell_line",),
-            group_conditions={"cell_line": ("cell_line",)},
-            encodings={"cell_line": AffineTransformerConfig(scale=2.0, shift=1.0)},
+            conditions={
+                "cell_line": GroupCondition(
+                    columns=("cell_line",), encoding=AffineTransformerConfig(scale=2.0, shift=1.0)
+                )
+            },
         ).build()
 
         for restored in (pickle.loads(pickle.dumps(dm)), cloudpickle.loads(cloudpickle.dumps(dm))):
-            encoder = restored.config.encodings["cell_line"]
+            encoder = restored.config.conditions["cell_line"].encoding
             assert encoder == AffineTransformerConfig(scale=2.0, shift=1.0)
             # the fitted transformer is rebuilt on demand
             built = encoder.build(GroupEncoderContext(np.arange(3.0)))

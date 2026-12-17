@@ -13,6 +13,7 @@ from anndata import AnnData
 from anndata.acc import A
 from scipy import sparse
 
+from sckitflow.data import GroupCondition, TargetCondition
 from sckitflow.data._group_encoders import LabelEncoderConfig, OneHotEncoderConfig
 from sckitflow.data._loader import Loader
 from sckitflow.data._manager import DataManager, DataManagerConfig
@@ -54,11 +55,13 @@ def _dm(**overrides) -> DataManager:
         "group_by": ("source_split", "drugA"),
         "control": {"drugA": "control"},
         "match_on": ("source_split",),
-        "group_conditions": {"source_split": ("source_split",), "drug": ("drugA",)},
-        "encodings": {"source_split": "source_split", "drug": "drug"},
-        "target_obs_conditions": {"Xcond": A.obsm["Xcond"]},
+        "conditions": {
+            "source_split": GroupCondition(columns=("source_split",), encoding="source_split"),
+            "drug": GroupCondition(columns=("drugA",), encoding="drug"),
+        },
         "target_continuous_covs": [A.obsm["ytgt"]],
     }
+    base["conditions"]["Xcond"] = TargetCondition(A.obsm["Xcond"])
     base.update(overrides)
     return DataManager(DataManagerConfig(**base))
 
@@ -128,7 +131,7 @@ class TestLoaderStepDataMapping:
         """A per-obs condition in a layer streams per cell, keyed by its condition name."""
         ad = loader_adata
         ad.layers["dose"] = ad.X * 2.0
-        sd = next(iter(_loader(ad, _dm(target_obs_conditions={"dose": A.layers["dose"]}))))
+        sd = next(iter(_loader(ad, _dm(conditions={"dose": TargetCondition(A.layers["dose"])}))))
         dose = sd["target_condition_data"]["dose"]
         assert dose.shape == (sd["target_state"].shape[0], ad.n_vars)
         assert all(np.any(np.all(np.isclose(ad.layers["dose"], r), axis=1)) for r in dose.numpy())
@@ -276,38 +279,10 @@ class TestZeroCopyConversion:
 class TestLeafEncoding:
     """A group encoding comes off a single representative cell, so its leading axis must be that one cell."""
 
-    def test_one_dimensional_passes_through(self):
-        from sckitflow.data._loader import _leaf_encoding
-
-        assert _leaf_encoding(np.arange(3)).shape == (3,)
-
-    def test_only_the_leading_cell_axis_is_dropped(self):
-        """`CategoricalData.extract_reps` stacks a realm's columns, so encodings are `(1, n_cols, dim)`."""
-        from sckitflow.data._loader import _leaf_encoding
-
-        assert _leaf_encoding(np.zeros((1, 1, 3))).shape == (1, 3)
-        assert _leaf_encoding(np.zeros((1, 2, 3))).shape == (2, 3)
-
-    def test_a_rank_that_extract_reps_cannot_emit_is_refused(self):
-        """Only rank 3 (or a flat rank-1 rep) is reachable: `np.stack` always adds the set axis."""
-        from sckitflow.data._loader import _leaf_encoding
-
-        for bad in [(1, 3), (1, 2, 3, 4)]:
-            with pytest.raises(ValueError, match=r"rank 1 or 3"):
-                _leaf_encoding(np.zeros(bad))
-
-    def test_group_row_refuses_an_undropped_cell_axis(self):
-        """Rank 3 into `_group_row` means `_leaf_encoding` was skipped; the encoder would pool the wrong axis."""
-        from sckitflow.data._loader import _group_row
-
-        with pytest.raises(ValueError, match=r"rank 1 or 2"):
-            _group_row(torch.zeros(1, 2, 3))
-
-    def test_multiple_rows_raise_instead_of_silently_truncating(self):
-        from sckitflow.data._loader import _leaf_encoding
-
-        with pytest.raises(ValueError, match=r"one representative row.*got 2"):
-            _leaf_encoding(np.zeros((2, 3)))
+    def test_group_requires_a_single_representative_row(self):
+        condition = GroupCondition(columns=("drug",), encoding="drug")
+        with pytest.raises(ValueError, match="one representative row.*got 2"):
+            condition.encode("drug", pd.DataFrame({"drug": ["a", "b"]}), {}, {})
 
     @pytest.mark.parametrize("pooling", ["mean", "sum"])
     def test_a_group_row_feeds_the_set_encoder_for_any_realm_width(self, pooling):
@@ -316,10 +291,10 @@ class TestLeafEncoding:
         A group's encoding is `(1, c, d)`; pooling reduces `c` (`dim=-2`), so the set axis must survive and the
         batch axis stay 1. Losing `c` would make the pooling reduce the wrong axis, silently.
         """
+
         from sckitflow.core.nn.blocks._mlp import MLPConfig, MLPEncoderConfig
         from sckitflow.core.nn.blocks._pooling import MeanPoolingConfig, SumPoolingConfig
         from sckitflow.core.nn.blocks._set_encoder import SetEncoderConfig
-        from sckitflow.data._loader import _group_row, _leaf_encoding
 
         dim, out_dim = 3, 8
         encoder = SetEncoderConfig(
@@ -329,29 +304,11 @@ class TestLeafEncoding:
             pooling_proj_dim=out_dim,
         ).build(categorical_dims={"drug": dim}, continuous_dims={})
         for n_cols in (1, 2, 3):
-            # the shape `CategoricalData.extract_reps` emits for a realm of `n_cols` columns
-            rep = np.zeros((1, n_cols, dim), dtype=np.float32)
-            row = _group_row(torch.as_tensor(_leaf_encoding(rep)))
+            columns = tuple(f"drug{i}" for i in range(n_cols))
+            condition = GroupCondition(columns=columns, encoding=OneHotEncoderConfig(categories=("a", "b", "c")))
+            row = torch.as_tensor(condition.encode("drug", pd.DataFrame([dict.fromkeys(columns, "a")]), {}, {})).float()
             assert tuple(row.shape) == (1, n_cols, dim), f"set axis lost for c={n_cols}"
             assert tuple(encoder({"drug": row}).shape) == (1, out_dim), f"batch axis lost for c={n_cols}"
-
-    def test_a_real_single_column_encoding_is_one_group_row(self):
-        """The shape actually produced by the encoders survives `_leaf_encoding` -> `_group_row` intact."""
-        import pandas as pd
-
-        from sckitflow.data._loader import _group_row, _leaf_encoding
-        from sckitflow.data._utils import get_one_hot_encoder
-        from sckitflow.data.containers._categorical import CategoricalData
-
-        enc = get_one_hot_encoder(np.array(["d0", "d1", "control"]).reshape(-1, 1))
-        cd = CategoricalData.from_pandas(
-            pd.DataFrame({"drug": ["d0"]}),
-            categorical_encoders={"drug": enc},
-            categorical_reps_map={"drug": "drug"},
-        )
-        (rep,) = cd.extract_reps().mapping.values()
-        assert np.asarray(rep).shape == (1, 1, 3), "encoder contract changed"
-        assert tuple(_group_row(torch.as_tensor(_leaf_encoding(rep))).shape) == (1, 1, 3)
 
 
 class TestLoaderDtypeAndDevice:
@@ -491,8 +448,7 @@ class TestLoaderCouplingStreaming:
         assert sd["source_coupling_quad"].shape[1] == 3
 
     def test_source_and_target_quads_are_independent_reps(self, loader_adata):
-        """The `_target_coupling_dict` iterating the source dicts bug would `KeyError` here: with a
-        fused schema the source and target quad locs are disjoint, and the widths differ on purpose."""
+        """The source and target quadratic terms use different locations and widths."""
         schema = CouplingDataSchema(
             rep_lin=A.obsm["X_lin"],
             source_rep_quad=A.obsm["X_src_quad"],
@@ -562,7 +518,12 @@ class TestGroupEncoding:
         "encoder", [LabelEncoderConfig(classes=("s0", "s1")), OneHotEncoderConfig(categories=("s0", "s1"))]
     )
     def test_each_group_gets_its_own_code(self, loader_adata, encoder):
-        dm = _dm(encodings={"source_split": encoder, "drug": "drug"})
+        dm = _dm(
+            conditions={
+                **_dm().config.conditions,
+                "source_split": GroupCondition(columns=("source_split",), encoding=encoder),
+            }
+        )
         codes = {
             split: next(iter(_loader(loader_adata, dm, primary_weights={(split, "d0"): 1.0})))["target_group_data"][
                 "source_split"

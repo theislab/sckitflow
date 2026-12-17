@@ -17,7 +17,7 @@ from anndata.acc import A
 
 from sckitflow.core._types import PredictionData
 from sckitflow.core.surrogate import MeanSamplesReadoutConfig, SquaredErrorPotentialConfig, SurrogatePotential
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupCondition, TargetCondition
 from sckitflow.data._group_encoders import LabelEncoderConfig
 
 # ---------------------------------------------------------------------------
@@ -31,14 +31,15 @@ SOURCE_SPLIT_LABELS = LabelEncoderConfig(classes=tuple(f"source_split{i}" for i 
 TARGET_GROUP = {
     "group_by": ("target",),
     "match_on": ("target",),
-    "group_conditions": {"target": ("target",)},
-    "encodings": {"target": TARGET_LABELS},
+    "conditions": {"target": GroupCondition(columns=("target",), encoding=TARGET_LABELS)},
 }
 SPLIT_AND_DRUG = {
     "group_by": ("source_split", "drugA", "drugB"),
     "match_on": ("source_split",),
-    "group_conditions": {"source_split": ("source_split",), "drug": ("drugA", "drugB")},
-    "encodings": {"source_split": SOURCE_SPLIT_LABELS, "drug": "drug"},
+    "conditions": {
+        "source_split": GroupCondition(columns=("source_split",), encoding=SOURCE_SPLIT_LABELS),
+        "drug": GroupCondition(columns=("drugA", "drugB"), encoding="drug"),
+    },
 }
 
 CONT_COV_1 = "drugA_time"
@@ -131,9 +132,8 @@ def build_datamodule(
     target_sample_rep=A.X,
     group_by=(),
     match_on=(),
-    group_conditions=None,
-    target_obs_conditions=None,
-    encodings=None,
+    conditions=None,
+    cell_conditions=None,
     control=None,
     pairs=None,
     batch_size=64,
@@ -142,9 +142,7 @@ def build_datamodule(
         target_sample_rep=target_sample_rep,
         group_by=group_by,
         match_on=match_on,
-        group_conditions=group_conditions,
-        target_obs_conditions=target_obs_conditions,
-        encodings=encodings,
+        conditions=(conditions or {}) | (cell_conditions or {}),
         control=control,
         pairs=pairs,
     ).build()
@@ -208,7 +206,7 @@ class TestMinimalConfig:
             adata,
             cond_dict_single,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -220,7 +218,7 @@ class TestMinimalConfig:
             adata,
             cond_dict,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict)
         out.sum().backward()
@@ -232,7 +230,10 @@ class TestMinimalConfig:
             adata,
             cond_dict_pair,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1], CONT_COV_2: A.obsm[CONT_COV_2]},
+            cell_conditions={
+                CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1]),
+                CONT_COV_2: TargetCondition(A.obsm[CONT_COV_2]),
+            },
         )
         out = potential(cond_dict_pair)
         assert out.shape == (4,)
@@ -242,7 +243,7 @@ class TestMinimalConfig:
             adata,
             cond_dict_wide,
             ystar,
-            target_obs_conditions={CONT_COV_WIDE: A.obsm[CONT_COV_WIDE]},
+            cell_conditions={CONT_COV_WIDE: TargetCondition(A.obsm[CONT_COV_WIDE])},
         )
         out = potential(cond_dict_wide)
         assert out.shape == (4,)
@@ -261,7 +262,7 @@ class TestGenerateFromNoise:
             cond_dict_single,
             ystar,
             n_samples=n_samples,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -274,7 +275,7 @@ class TestGenerateFromNoise:
             cond_dict,
             ystar,
             n_samples=n_samples,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict)
         out.sum().backward()
@@ -288,7 +289,7 @@ class TestGenerateFromNoise:
             ystar,
             n_samples=1,
             potential_seed=0,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         p4, _ = build_potential(
             adata,
@@ -296,7 +297,7 @@ class TestGenerateFromNoise:
             ystar,
             n_samples=4,
             potential_seed=0,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert p1(cond_dict).shape == p4(cond_dict).shape == (4,)
 
@@ -313,7 +314,7 @@ class TestWithGroups:
             cond_dict_single,
             ystar,
             **TARGET_GROUP,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -324,7 +325,7 @@ class TestWithGroups:
             cond_dict_single,
             ystar,
             **SPLIT_AND_DRUG,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -336,7 +337,7 @@ class TestWithGroups:
             ystar,
             n_samples=4,
             **TARGET_GROUP,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -355,7 +356,7 @@ class TestWithControls:
             ystar,
             **SPLIT_AND_DRUG,
             control={"drugA": "control", "drugB": "control"},
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -368,7 +369,7 @@ class TestWithControls:
             n_samples=4,
             **SPLIT_AND_DRUG,
             control={"drugA": "control", "drugB": "control"},
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -381,7 +382,7 @@ class TestWithControls:
             ystar,
             **SPLIT_AND_DRUG,
             control={"drugA": "control", "drugB": "control"},
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict)
         out.sum().backward()
@@ -400,7 +401,7 @@ class TestWithoutTargetState:
             cond_dict_single,
             ystar,
             require_target_state=False,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -412,7 +413,7 @@ class TestWithoutTargetState:
             cond_dict,
             ystar,
             require_target_state=False,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict)
         out.sum().backward()
@@ -425,7 +426,7 @@ class TestWithoutTargetState:
             ystar,
             n_samples=4,
             require_target_state=False,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
@@ -444,7 +445,7 @@ class TestParameterSweeps:
             adata,
             cond_dict,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert potential(cond_dict).shape == (N,)
 
@@ -455,7 +456,7 @@ class TestParameterSweeps:
             cond_dict_single,
             ystar,
             batch_size=batch_size,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert potential(cond_dict_single).shape == (4,)
 
@@ -473,7 +474,7 @@ class TestDeterminism:
             ystar,
             potential_seed=7,
             n_samples=4,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         p2, _ = build_potential(
             adata,
@@ -481,7 +482,7 @@ class TestDeterminism:
             ystar,
             potential_seed=7,
             n_samples=4,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert torch.allclose(p1(cond_dict_single), p2(cond_dict_single))
 
@@ -492,7 +493,7 @@ class TestDeterminism:
             ystar,
             potential_seed=1,
             n_samples=4,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         p2, _ = build_potential(
             adata,
@@ -500,13 +501,13 @@ class TestDeterminism:
             ystar,
             potential_seed=2,
             n_samples=4,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert not torch.allclose(p1(cond_dict_single), p2(cond_dict_single))
 
     def test_context_read_once(self, adata, cond_dict_single, ystar):
         potential, _ = build_potential(
-            adata, cond_dict_single, ystar, target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]}
+            adata, cond_dict_single, ystar, cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])}
         )
         cpu = torch.device("cpu")
         assert potential.context_leaves(cpu) is potential.context_leaves(cpu)
@@ -523,7 +524,7 @@ class TestErrorPaths:
             adata,
             cond_dict_single,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         with pytest.raises(ValueError, match="empty condition dictionary"):
             potential({})
@@ -533,7 +534,7 @@ class TestErrorPaths:
             adata,
             cond_dict_single,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         bad = {"nope": torch.zeros((4, 1))}
         with pytest.raises(ValueError, match="does not appear in the reference"):
@@ -544,7 +545,7 @@ class TestErrorPaths:
             adata,
             cond_dict_single,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         bad = {CONT_COV_1: torch.zeros((4, 99))}
         with pytest.raises(ValueError, match="Shape mismatch for condition key"):
@@ -555,7 +556,10 @@ class TestErrorPaths:
             adata,
             cond_dict_pair,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1], CONT_COV_2: A.obsm[CONT_COV_2]},
+            cell_conditions={
+                CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1]),
+                CONT_COV_2: TargetCondition(A.obsm[CONT_COV_2]),
+            },
         )
         bad = {
             CONT_COV_1: torch.zeros((4, 1)),
@@ -569,7 +573,7 @@ class TestErrorPaths:
             adata,
             cond_dict_single,
             ystar,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         with pytest.raises(ValueError, match="two-dimensional"):
             potential({CONT_COV_1: torch.zeros(4)})
@@ -580,7 +584,7 @@ class TestYstarAndMask:
         mask = torch.zeros(n_genes, dtype=torch.bool)
         mask[:8] = True
         ystar = torch.zeros(n_genes)
-        dmod = build_datamodule(adata, target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]})
+        dmod = build_datamodule(adata, cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])})
         inferer = FakeInferer(n_genes)
         potential = mean_mse_surrogate(inferer, ystar, dmod, adata, mask=mask)
         out = potential(cond_dict_single)
@@ -591,7 +595,7 @@ class TestYstarAndMask:
             adata,
             cond_dict_single,
             torch.zeros(n_genes),
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
         )
         assert potential.ystar.device == potential.mask.device
         assert potential.mask.dtype == torch.bool
@@ -624,7 +628,7 @@ class TestRealInference:
 
         dmod = build_datamodule(
             adata,
-            target_obs_conditions={CONT_COV_1: A.obsm[CONT_COV_1]},
+            cell_conditions={CONT_COV_1: TargetCondition(A.obsm[CONT_COV_1])},
             **groups,
         )
         dims = dmod.data_dims

@@ -7,6 +7,7 @@ from boundannbatch import open_adata
 from tests.data.conftest import REP_DIM
 from tests.data.shared import with_split
 
+from sckitflow.data import GroupCondition, TargetCondition
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
 
@@ -17,8 +18,10 @@ def _make_manager(**overrides) -> DataManager:
         "target_sample_rep": A.X,
         "group_by": ("cell_line", "drug"),
         "match_on": ("cell_line",),
-        "group_conditions": {"cell_line": ("cell_line",), "drug": ("drug",)},
-        "encodings": {"cell_line": "cell_line", "drug": "drug"},
+        "conditions": {
+            "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
+            "drug": GroupCondition(columns=("drug",), encoding="drug"),
+        },
     }
     defaults.update(overrides)
     if isinstance(pairs := defaults.get("pairs"), dict):
@@ -28,7 +31,9 @@ def _make_manager(**overrides) -> DataManager:
 
 def _make_manager_with_continuous(**overrides) -> DataManager:
     """As :func:`_make_manager`, plus a continuous condition covariate (``X_repr``) from obsm."""
-    return _make_manager(target_obs_conditions={"X_repr": A.obsm["X_repr"]}, **overrides)
+    return _make_manager(
+        conditions={**_make_manager().config.conditions, "X_repr": TargetCondition(A.obsm["X_repr"])}, **overrides
+    )
 
 
 def _with_split(adata: AnnData) -> AnnData:
@@ -556,7 +561,7 @@ class TestGetRequiredFields:
             rep_lin=A.obsm["lin"],
             source_rep_quad=A.obsm["sq"],
             target_rep_quad=A.layers["tq"],
-            target_obs_conditions={"dose": A.obsm["dose"]},
+            conditions={"dose": TargetCondition(A.obsm["dose"])},
             target_continuous_covs=(A.layers["resp"],),
         ).build()
         assert dm.get_required_fields() == [
@@ -589,10 +594,13 @@ class TestControlSlots:
         return ad[np.argsort(~is_control.to_numpy(), kind="stable")].copy()
 
     @staticmethod
-    def _manager(**overrides) -> DataManager:
+    def _manager(drug_encoding="drug", **overrides) -> DataManager:
         return _make_manager(
             group_by=("cell_line", "drug", "drug2"),
-            group_conditions={"cell_line": ("cell_line",), "drug": ("drug", "drug2")},
+            conditions={
+                "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
+                "drug": GroupCondition(columns=("drug", "drug2"), encoding=drug_encoding),
+            },
             control={"drug": "control", "drug2": "control"},
             split_by="split",
             **overrides,
@@ -613,8 +621,9 @@ class TestControlSlots:
     def test_one_hot_skips_control_slots_before_encoding(self, adata_small: AnnData):
         ad = self._two_slots(adata_small)
         drugs = tuple(sorted(set(ad.uns["drug"]) - {"control"}))
-        dm = self._manager(encodings={"cell_line": "cell_line", "drug": OneHotEncoderConfig(categories=drugs)})
-        # The first row is a control with both slots empty.
+        dm = self._manager(drug_encoding=OneHotEncoderConfig(categories=drugs))
+        # A control-only input still needs a width for its empty set.
+        assert dm.get_data_dimensionalities(ad[:1]).condition_reps_dims["drug"] == len(drugs)
         assert dm.get_data_dimensionalities(ad).condition_reps_dims["drug"] == len(drugs)
         for batch, (_, first, second) in dm.get_eval_loader(ad):
             active = [drugs.index(d) for d in (first, second) if d != "control"]
@@ -630,7 +639,7 @@ class TestControlSlots:
         del ad.uns["drug"]["control"]
         dm = self._manager()
         assert set(dm.get_dataloaders(ad, batch_size=8)) == {"train", "val"}
-        dims = dm.get_data_dimensionalities(ad)  # sized on a control row
+        dims = dm.get_data_dimensionalities(ad[:1])  # sized on a control row
         assert dims.condition_reps_dims == {"cell_line": REP_DIM, "drug": REP_DIM}
 
     def test_a_target_value_still_needs_an_entry(self, adata_small: AnnData):
@@ -650,8 +659,11 @@ class TestControlSlots:
         del ad.uns["drug"]["aspirin"]  # only the first level holds it
         dm = _make_manager(
             group_by=("cell_line", "drug", "drug2"),
-            group_conditions={"cell_line": ("cell_line",), "drug": ("drug",), "co_drug": ("drug2",)},
-            encodings={"cell_line": "cell_line", "drug": "drug", "co_drug": "drug"},
+            conditions={
+                "cell_line": GroupCondition(columns=("cell_line",), encoding="cell_line"),
+                "drug": GroupCondition(columns=("drug",), encoding="drug"),
+                "co_drug": GroupCondition(columns=("drug2",), encoding="drug"),
+            },
             control={"drug": "control", "drug2": "control"},
             split_by="split",
         )

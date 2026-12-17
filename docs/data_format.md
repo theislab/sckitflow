@@ -15,15 +15,43 @@ of the condition encoder's input layer.
 | Strata | `A.obs[col]` | `group_by` | A batch is one combination of these columns' values. |
 | Controls | values of `group_by` columns | `control` | `{column: value}`: the groups holding them are the sources. |
 | Matching | `group_by` columns | `match_on` | A target draws the controls sharing its values here, e.g. `cell_line`. |
-| Group conditions | `group_by` columns | `group_conditions` | `{name: columns}`, encoded once per batch; several columns form a set, e.g. `drug: [drug1, drug2]` for combinations. |
-| Per-observation conditions | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `target_obs_conditions`, `source_obs_conditions` | `{name: reference}` of each target or source cell. An array is used as it is; an `.obs` column, a categorical (not floats) without missing values, is encoded per row. A source's are read only where the sources are. |
-| Encodings | `A.uns[key]`, or an encoder | `encodings` | Required for every group condition and `.obs` column condition: the key of a table, a dict from each value to a vector (`(d,)` or `(1, d)`) or a DataFrame with one row per value, all of one width; or an encoder listing its categories, e.g. `OneHotEncoderConfig(categories=[...])`. A group condition's slot holding its column's control value is empty and leaves the set, e.g. `drug2 == "control"` for a single drug, and needs no entry; a control encodes as the empty set. |
+| Group inputs | `group_by` columns | `conditions` | `GroupCondition` encodes one set per batch. A slot holding its column's control value is omitted. |
+| Per-cell inputs | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `conditions` | `SourceCondition` and `TargetCondition` read arrays directly or encode a categorical column on the selected rows. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
 | Coupling representations | `A.X`, `A.layers[key]` or `A.obsm[key]` | `rep_lin`, `source_rep_quad`, `target_rep_quad` | What an OT-matched method matches on. Nothing is streamed unless named; a matched method with none raises. |
 | Split | `A.obs[split_by]` | `split_by` | Written before the data reaches a run, e.g. by [flowrun](https://github.com/selmanozleyen/flowrun)'s split step: the split is the experiment's choice, not the model's. A `"split"` column the schema does not declare is an error. |
 
 A column may be sampled on and not fed (`group_by` alone), fed per observation and not sampled on (an `.obs` column
 condition), or both (in `group_by` and a group condition).
+
+## Named conditions
+
+Each key in `conditions` names an input to the model. Put the encoding next to the columns it applies to.
+Group conditions and categorical `.obs` columns require an encoder with a fixed vocabulary or the key of
+an `.uns` table mapping each value to a vector. Arrays already contain the model inputs and take no encoding.
+
+```python
+from anndata.acc import A
+from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
+
+config = DataManagerConfig(
+    target_sample_rep=A.X,
+    group_by=("cell_line", "drug1", "drug2"),
+    control={"drug1": "control", "drug2": "control"},
+    match_on=("cell_line",),
+    conditions={
+        "drug": conditions.GroupCondition(columns=("drug1", "drug2"), encoding="drug_embedding"),
+        "dose": conditions.TargetCondition(A.obsm["dose"]),
+        "voltage": conditions.SourceCondition(
+            A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
+        ),
+    },
+)
+```
+
+A source condition requires selected source cells. A categorical column must have a value on every
+row of its own side. For continuous values, use an array such as `A.obsm["dose"]`.
+The manager stores encoded columns on shallow copies under `_sckitflow_<name>` and rejects collisions.
 
 ## Naming arrays
 
@@ -49,11 +77,14 @@ data:
   group_by: [cell_line, drug1, drug2]
   control: {drug1: control, drug2: control}
   match_on: [cell_line]
-  group_conditions: {drug: [drug1, drug2], cell_line: [cell_line]}
-  target_obs_conditions: {dose: [obsm, dose]}
-  encodings:
-    drug: drug_embedding
-    cell_line: {type: sckitflow.group_encoder.one_hot, version: 1, categories: [A549, K562]}
+  conditions:
+    drug: {type: sckitflow.condition.group, version: 1, columns: [drug1, drug2], encoding: drug_embedding}
+    dose: {type: sckitflow.condition.target, version: 1, ref: [obsm, dose]}
+    voltage:
+      type: sckitflow.condition.source
+      version: 1
+      ref: [obs, voltage]
+      encoding: {type: sckitflow.group_encoder.one_hot, version: 1, categories: [v0, v1]}
 ```
 
 ## Controls

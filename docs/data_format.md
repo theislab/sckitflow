@@ -171,25 +171,24 @@ reference in Python and, in a YAML or JSON config, its JSON list (`A.to_json`), 
 Strings such as `obsm.X_pca` are rejected. Response covariates are keyed by their array key, `A.X` by `X`;
 conditions by their name.
 
-Include `version` on each typed component, including nested conditions and encoders.
+You can omit `version` in YAML. Each component uses its installed schema, including nested conditions and
+encoders. To pin the versions for reproducibility, save the output of `to_spec()`.
 
 ```yaml
 data:
   type: sckitflow.data_manager
-  version: 1
   target_sample_rep: [layers, lognorm]
   rep_lin: [obsm, X_pca]
   group_by: [cell_line, drug1, drug2]
   control: {drug1: control, drug2: control}
   match_on: [cell_line]
   conditions:
-    drug: {type: sckitflow.condition.group, version: 1, columns: [drug1, drug2], encoding: drug_embedding}
-    dose: {type: sckitflow.condition.target, version: 1, ref: [obsm, dose]}
+    drug: {type: sckitflow.condition.group, columns: [drug1, drug2], encoding: drug_embedding}
+    dose: {type: sckitflow.condition.target, ref: [obsm, dose]}
     voltage:
       type: sckitflow.condition.source
-      version: 1
       ref: [obs, voltage]
-      encoding: {type: sckitflow.group_encoder.one_hot, version: 1, categories: [v0, v1]}
+      encoding: {type: sckitflow.group_encoder.one_hot, categories: [v0, v1]}
 ```
 
 ## Selecting controls

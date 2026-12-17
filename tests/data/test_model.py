@@ -97,7 +97,7 @@ def test_spec_loads_without_importing_sckitflow(tmp_path):
     code = (
         "import sys; from modelbinder.pretrained import PretrainedConfig; from modelbinder.registry import ComponentConfig; "
         "assert 'sckitflow' not in sys.modules; "
-        "readout = {'type': 'sckitflow.surrogate.readout.mean_samples', 'version': 1}; "
+        "readout = {'type': 'sckitflow.surrogate.readout.mean_samples'}; "
         "print(type(ComponentConfig.from_spec(readout)).__qualname__); "
         "print(type(PretrainedConfig.load_folder(sys.argv[1])[0]).__qualname__)"
     )

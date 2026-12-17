@@ -16,10 +16,8 @@ from sckitflow.data.containers import CategoricalData
 
 __all__ = ["GroupConditionConfig", "SourceConditionConfig", "TargetConditionConfig"]
 
-type Encoding = str | GroupEncoderConfig
 
-
-def _encode(frame: pd.DataFrame, name: str, encoding: Encoding, uns: Mapping[str, Any]) -> np.ndarray:
+def _encode(frame: pd.DataFrame, name: str, encoding: str | GroupEncoderConfig, uns: Mapping[str, Any]) -> np.ndarray:
     """Encode the slots of one group or one distinct observation category as (1, slots, width)."""
     data = CategoricalData.from_pandas(
         frame,
@@ -37,7 +35,7 @@ class GroupConditionConfig(ComponentConfig):
     """One set per batch. Each column belongs to group_by. The encoding is an .uns key or an encoder."""
 
     columns: tuple[str, ...] = Field(min_length=1)
-    encoding: Encoding
+    encoding: str | GroupEncoderConfig
 
     def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any], control: Mapping[str, str]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""
@@ -58,9 +56,11 @@ class GroupConditionConfig(ComponentConfig):
 
 class _ObsConditionConfig(ComponentConfig):
     ref: ObsConditionField
-    encoding: Encoding | None = None
+    encoding: str | GroupEncoderConfig | None = None
 
-    def __init__(self, ref: ObsConditionField, *, encoding: Encoding | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self, ref: ObsConditionField, *, encoding: str | GroupEncoderConfig | None = None, **kwargs: Any
+    ) -> None:
         super().__init__(ref=ref, encoding=encoding, **kwargs)
 
     @model_validator(mode="after")

@@ -336,15 +336,13 @@ class DataManager:
             codes = np.zeros(sum(a.n_obs for a in adatas), dtype=np.intp)
             combos, extras = [()], [()]
         if pairs:
-            ids = {}
-            for i, pair in enumerate(pairs.items()):
-                for key in pair:
-                    if key in ids:
-                        raise ValueError(
-                            f"group key {key} appears in more than one entry of pairs; a group carries a single pair id."
-                        )
-                    ids[key] = str(i)
-            targets = set(pairs.values())
+            # A target and all its eligible sources share one match key. The source stream
+            # still groups by its full leaf, so training picks one of those sources per batch.
+            targets = dict.fromkeys(pairs.values())
+            if overlap := pairs.keys() & targets.keys():
+                raise ValueError(f"Groups {sorted(overlap)} occur as both source and target in pairs.")
+            ids = {target: str(i) for i, target in enumerate(targets)}
+            ids.update({source: ids[target] for source, target in pairs.items()})
             self._assert_keys_present(targets, combos, "target")
             self._assert_keys_present(pairs.keys(), combos, "source")
             is_source = np.array([key in pairs for key in combos], dtype=bool)
@@ -604,7 +602,7 @@ class DataManager:
             ``None`` (use the instance's); ``{}`` predicts unpaired.
         :type control: class: `dict[str, str] | None`
 
-        :param pairs: Overrides the instance's fixed ``{source key: target key}`` pairs for this call.
+        :param pairs: Overrides the configured pairs with a source-to-target mapping. Targets may repeat.
             Defaults to ``None`` (use the instance's).
         :type pairs: class: `Mapping[tuple, tuple] | None`
 
@@ -647,7 +645,7 @@ class DataManager:
 
     @property
     def group_cols(self) -> tuple[str, ...]:
-        """The columns a batch groups on: ``group_by``."""
+        """The columns in ``group_by`` that define each batch."""
         return tuple(self.config.group_by)
 
     @property
@@ -701,16 +699,17 @@ class DataManagerConfig(ComponentConfig):
     control: dict[str, str] | None = None
     """``{column: value}`` over ``group_by`` columns: the groups holding these values are the sources, every other group
     a target. A group condition's slot holding its column's control value is empty and leaves the set, so a control
-    encodes as the empty set. Pass ``{}`` at call time (``get_eval_loader``, ``predict_adata``) to predict unpaired."""
+    encodes as the empty set. For unpaired prediction pass ``control={}`` and clear any fixed pairs with ``pairs={}``."""
 
     match_on: tuple[str, ...] = ()
     """The ``group_by`` columns a target shares with the sources it draws, e.g. ``cell_line``. ``()``: every target
     draws from every control group."""
 
     pairs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] | None = None
-    """``[(source group, target group), ...]``, each a tuple of ``group_by`` values: the pairs named outright instead of
-    ``control`` and ``match_on``, which then only empty the control slots. A group is in at most one pair, so chains
-    and two sources for one target are refused. Pairs rather than a mapping, as JSON cannot key on tuples."""
+    """Explicit (source, target) pairs of keys in ``group_by`` order. Several sources may share a target.
+    Training selects one eligible source group per batch. Evaluation pools their rows before capping and
+    alignment. Each source occurs once and cannot also be a target. Explicit pairs determine matching,
+    while ``control`` still marks empty slots in group conditions."""
 
     conditions: dict[str, GroupConditionConfig | SourceConditionConfig | TargetConditionConfig] = Field(
         default_factory=dict

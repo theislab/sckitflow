@@ -2,55 +2,46 @@
 # Load with `ModelConfig.from_spec(yaml.safe_load(...))`, then `model = spec.build(adata)`.
 # The experiment sets the rest; CellFlow's: Adam (lr 1e-4), batch size 1024, 50000 steps.
 type: sckitflow.model
-version: 1
 
 data:
   type: sckitflow.data_manager
-  version: 1
   target_sample_rep: [obsm, X_pca]   # where the state lives: [layers, null] for X, [obsm, <key>] or [layers, <key>]
   rep_lin: [obsm, X_pca]             # OT cost on the PCA space; required for the matched training below
   group_by: [cell_line, drug1, drug2]   # a batch is one cell line and one drug combination
   control: {drug1: control, drug2: control}   # the groups holding these values are the sources
   match_on: [cell_line]               # controls are drawn from the same cell line
   conditions:
-    cell_line: {type: sckitflow.condition.group, version: 1, columns: [cell_line], encoding: cell_line}
-    drug: {type: sckitflow.condition.group, version: 1, columns: [drug1, drug2], encoding: drug}
+    cell_line: {type: sckitflow.condition.group, columns: [cell_line], encoding: cell_line}
+    drug: {type: sckitflow.condition.group, columns: [drug1, drug2], encoding: drug}
   split_by: split                 # written by the experiment beforehand
 
 module:
   type: sckitflow.nn.models.velocity
-  version: 1
-  time_features: {type: sckitflow.nn.time_features.ott_jax, version: 1, n_time_features: 128}
-  time_encoder: {type: sckitflow.nn.mlp_encoder, version: 1, mlp: {type: sckitflow.nn.mlp, version: 1}, output_dim: 256}
-  state_encoder: {type: sckitflow.nn.mlp_encoder, version: 1, mlp: {type: sckitflow.nn.mlp, version: 1, hidden_dims: [1024]}, output_dim: 256}
-  conditioning: {type: sckitflow.nn.conditioning.concat, version: 1}
-  field_decoder: {type: sckitflow.nn.mlp, version: 1, hidden_dims: [1024, 1024]}
+  time_features: {type: sckitflow.nn.time_features.ott_jax, n_time_features: 128}
+  time_encoder: {type: sckitflow.nn.mlp_encoder, mlp: {type: sckitflow.nn.mlp}, output_dim: 256}
+  state_encoder: {type: sckitflow.nn.mlp_encoder, mlp: {type: sckitflow.nn.mlp, hidden_dims: [1024]}, output_dim: 256}
+  conditioning: {type: sckitflow.nn.conditioning.concat}
+  field_decoder: {type: sckitflow.nn.mlp, hidden_dims: [1024, 1024]}
   condition_encoder:
     type: sckitflow.nn.composite.set_encoder
-    version: 1
     output_dim: 256
-    pooling: {type: sckitflow.nn.pooling.token_attention, version: 1, num_heads: 8, qkv_dim: 64}
+    pooling: {type: sckitflow.nn.pooling.token_attention, num_heads: 8, qkv_dim: 64}
     categorical_input_layers:       # input widths come from the embeddings
-      drug: {type: sckitflow.nn.mlp_encoder, version: 1, mlp: {type: sckitflow.nn.mlp, version: 1, hidden_dims: [512]}, output_dim: 256}
-      cell_line: {type: sckitflow.nn.mlp_encoder, version: 1, mlp: {type: sckitflow.nn.mlp, version: 1, hidden_dims: [512]}, output_dim: 256}
+      drug: {type: sckitflow.nn.mlp_encoder, mlp: {type: sckitflow.nn.mlp, hidden_dims: [512]}, output_dim: 256}
+      cell_line: {type: sckitflow.nn.mlp_encoder, mlp: {type: sckitflow.nn.mlp, hidden_dims: [512]}, output_dim: 256}
 
 training:
   type: sckitflow.training_method.matched
-  version: 1
   coupling:
     type: sckitflow.coupling.pot.sinkhorn
-    version: 1
     reg: 0.5
   method:
     type: sckitflow.training_method.cfm
-    version: 1
     probability_path:               # CellFlow's default: no noise
       type: sckitflow.probability_path.linear
-      version: 1
       sigma: 0.0
 
 inference:
   type: sckitflow.inference_method.ode
-  version: 1
   n_steps: 50
   solver_kwargs: {method: euler}

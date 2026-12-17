@@ -10,6 +10,12 @@ __all__ = [
 ]
 
 
+def _validate_max_samples(max_samples: int | None) -> int | None:
+    if max_samples is not None and max_samples <= 0:
+        raise ValueError("max_samples must be positive or None.")
+    return max_samples
+
+
 def _subsample(x: torch.Tensor, max_samples: int | None) -> torch.Tensor:
     """At most ``max_samples`` rows of ``x``, drawn at random with a fixed seed."""
     if max_samples is None or len(x) <= max_samples:
@@ -27,12 +33,12 @@ class EnergyDistance(Metric):
 
     :param max_samples: Score at most this many rows of ``pred`` and of ``target`` per update, drawn
         at random with a fixed seed. The cost is quadratic in the rows, and validation scores every
-        sample of every cell. ``None`` scores all rows.
+        sample of every cell. The cap must be positive. ``None`` scores all rows.
     """
 
     def __init__(self, dist_sync_on_step=False, max_samples: int | None = None):
         super().__init__(dist_sync_on_step=dist_sync_on_step)
-        self.max_samples = max_samples
+        self.max_samples = _validate_max_samples(max_samples)
 
         self.add_state("energy_distance_raw", default=torch.tensor(0.0, dtype=torch.float32), dist_reduce_fx="sum")
         self.add_state("total", default=torch.tensor(0.0, dtype=torch.float32), dist_reduce_fx="sum")
@@ -57,7 +63,7 @@ class MaximumMeanDiscrepancy(Metric):
 
     def __init__(self, gammas: list[float] = None, dist_sync_on_step=False, max_samples: int | None = None):
         super().__init__(dist_sync_on_step=dist_sync_on_step)
-        self.max_samples = max_samples
+        self.max_samples = _validate_max_samples(max_samples)
         if gammas is None:
             self.gammas = [2, 1, 0.5, 0.1, 0.01, 0.005]
         else:

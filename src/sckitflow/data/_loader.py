@@ -324,8 +324,10 @@ class _StepDataBridge:
         return self._encode_cache[gid]
 
     def _encode_group(self, leaf: tuple) -> dict[str, np.ndarray]:
-        """Encode one group's conditions to ``{name: (slots, d)}``; a slot holding its column's control value is
-        empty and leaves the set."""
+        """Encode one group's conditions to ``{name: (slots, d)}``.
+
+        A slot holding its column's control value is empty and leaves the set.
+        """
         values = pd.DataFrame([leaf], columns=list(self._group_cols))
         entry = {}
         for name, encoded in encode(values, self._group_conditions, self._encodings, self._uns).items():
@@ -391,7 +393,9 @@ class _StepDataBridge:
         group = self._encode_group_cached(gid)
         # continuous covariates: per-obs aligned reps (present only when the stream carries them)
         condition = {
-            key: _as_tensor(batch[_PRIMARY][loc]) for key, loc in self._target_obs_locs.items() if loc in batch[_PRIMARY]
+            key: _as_tensor(batch[_PRIMARY][loc])
+            for key, loc in self._target_obs_locs.items()
+            if loc in batch[_PRIMARY]
         }
         response = {
             key: _as_tensor(batch[_PRIMARY][loc]) for key, loc in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
@@ -436,7 +440,9 @@ class _StepDataBridge:
             return Stream(
                 _CONTROL,  # its own source: only the AnnData holding source cells (see `_sources_by_role`)
                 group_by=group_by,
-                reps=_merge_reps((self._source_state_loc,), self._source_obs_locs.values(), self._source_terms.values()),
+                reps=_merge_reps(
+                    (self._source_state_loc,), self._source_obs_locs.values(), self._source_terms.values()
+                ),
                 weights=control_weights,
                 match_on=list(match_cols),
                 in_memory=in_memory,

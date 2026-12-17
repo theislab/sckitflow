@@ -74,7 +74,9 @@ def _spec() -> ModelConfig:
 def test_source_conditions_ride_with_their_cell_through_the_matching():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
-    loader = FlowDataModule(model.manager, model.dims, [ctrl, pert], batch_size=16, n_train_steps=4).train_dataloader()
+    loader = FlowDataModule(
+        model.manager, model.dims, [ctrl, pert], batch_size=16, n_train_steps=4, loader_kwargs={"return_index": True}
+    ).train_dataloader()
     matcher, generator = Matcher(model.spec.training.coupling.build()), torch.Generator().manual_seed(0)
     for step_data in loader:
         assert set(step_data["target_group_data"]) == {"drug"}  # cell_line only matches; it is not fed
@@ -82,8 +84,9 @@ def test_source_conditions_ride_with_their_cell_through_the_matching():
         for batch in (step_data, matched):
             conditions = batch["source_condition_data"]
             torch.testing.assert_close(conditions["voltage"], batch["source_state"][:, :2])
-            # the .obs column, one-hot per row: v1 where the row's voltage array came from an odd control
-            assert set(map(tuple, conditions["panel"].tolist())) <= {(1.0, 0.0), (0.0, 1.0)}
+            # the .obs column: each row's one-hot is its own source cell's panel
+            panel = ctrl.obs["panel"].to_numpy()[batch["source_row"].numpy()]
+            np.testing.assert_array_equal(conditions["panel"][:, 1].numpy() == 1, panel == "v1")
 
 
 def test_an_obs_column_is_encoded_per_row():
@@ -106,6 +109,35 @@ def test_two_names_may_read_one_array():
     ctrl, pert = _panels()
     data = _data(source_obs_conditions={"voltage": VOLTAGE, "again": VOLTAGE}, encodings={"drug": "drug"})
     assert data.build().get_data_dimensionalities([ctrl, pert]).condition_continuous_dims == {"voltage": 2, "again": 2}
+
+
+def test_an_obs_column_may_be_encoded_by_a_table():
+    ctrl, pert = _panels()
+    ctrl.uns["panel"] = {"v0": np.array([1.0, 2.0, 3.0]), "v1": np.array([4.0, 5.0, 6.0])}
+    data = _data(encodings={"drug": "drug", "panel": "panel"})
+    parts = data.build()._parts([ctrl, pert])
+    encoded = parts[0].obsm["_sckitflow_panel"]
+    assert encoded.dtype == np.float32
+    np.testing.assert_array_equal(encoded[:, 0], np.where(ctrl.obs["panel"] == "v1", 4.0, 1.0))
+
+
+def test_a_target_obs_column_is_read_only_where_the_targets_are():
+    ctrl, pert = _panels()
+    pert.obs["plate"] = np.where(np.arange(pert.n_obs) % 3, "p1", "p0")
+    ctrl.obs["plate"] = None  # the controls' plate is not read: only the targets' cells carry this condition
+    plates = OneHotEncoderConfig(categories=("p0", "p1"))
+    data = _data(
+        target_obs_conditions={"plate": A.obs["plate"]}, encodings={"drug": "drug", "panel": PANEL, "plate": plates}
+    )
+    dims = data.build().get_data_dimensionalities([ctrl, pert])
+    assert dims.condition_continuous_dims == {"plate": 2, "voltage": 2, "panel": 2}
+
+
+def test_a_missing_obs_column_is_named():
+    ctrl, pert = _panels()
+    del ctrl.obs["panel"]
+    with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obs\['panel'\] \(`source_obs_conditions\['panel'\]`\)"):
+        _spec().build([ctrl, pert])
 
 
 def test_they_are_required_fields():
@@ -143,6 +175,16 @@ def test_unpaired_prediction_has_no_sources_to_read_them_from():
     model = _spec().build([ctrl, pert])
     with pytest.raises(ValueError, match="Unpaired prediction.*source_obs_conditions"):
         predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control={})
+    with pytest.raises(ValueError, match="Unpaired prediction.*source_obs_conditions"):
+        model.manager.get_eval_loader([ctrl, pert], control={})
+
+
+def test_pairs_still_give_sources_without_control():
+    ctrl, pert = _panels()
+    model = _spec().build([ctrl, pert])
+    pairs = {("cell_line0", "control"): ("cell_line0", "drug1")}
+    step_data, _ = next(iter(model.manager.get_eval_loader([ctrl, pert], control={}, pairs=pairs)))
+    assert set(step_data["source_condition_data"]) == {"voltage", "panel"}
 
 
 @pytest.mark.parametrize(
@@ -150,7 +192,7 @@ def test_unpaired_prediction_has_no_sources_to_read_them_from():
     [
         (np.linspace(600, 650, 40), TypeError, r"A.obs\['panel'\], which holds floats"),
         (np.where(np.arange(40) % 2, "v1", None), ValueError, "has missing values"),
-        (np.where(np.arange(40) % 2, "v1", "v2"), ValueError, r"cannot encode A.obs\['panel'\].*v2"),
+        (np.where(np.arange(40) % 2, "v1", "v2"), ValueError, r"A.obs\['panel'\], which it cannot encode.*v2"),
     ],
 )
 def test_an_obs_column_condition_is_a_complete_categorical(values, error, message):

@@ -13,7 +13,6 @@ class DataDimensions:
     condition_continuous_dims: dict[str, int] | None
     response_reps_dims: dict[str, int] | None
     response_continuous_dims: dict[str, int] | None
-    groups_reps_dims: dict[str, int] | None
     source_lin_dim: int | None
     source_quad_dim: int | None
     target_lin_dim: int | None

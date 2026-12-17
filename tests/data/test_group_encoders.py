@@ -4,7 +4,9 @@ import pickle
 
 import cloudpickle
 import numpy as np
+import pandas as pd
 import pytest
+from anndata import AnnData
 from anndata.acc import A
 
 from sckitflow.data._group_encoders import (
@@ -35,9 +37,17 @@ class TestVocabularyIsExplicit:
         with pytest.raises(ValueError, match="Field required"):
             encoder()
 
-    def test_datamanager_rejects_string_ids(self) -> None:
-        with pytest.raises(ValueError, match="groups_encoding"):
-            DataManagerConfig(target_sample_rep=A.X, groups=("drug",), groups_encoding={"drug": "one-hot"})
+    def test_datamanager_reads_a_string_as_a_table_not_an_encoder(self) -> None:
+        """A string names an ``.uns`` table, so ``"one-hot"`` never fits a vocabulary from the data."""
+        dm = DataManagerConfig(
+            target_sample_rep=A.X,
+            group_by=("drug",),
+            group_conditions={"drug": ("drug",)},
+            encodings={"drug": "one-hot"},
+        ).build()
+        adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
+        with pytest.raises(KeyError, match=r"no AnnData has \.uns\['one-hot'\]"):
+            dm.get_data_dimensionalities(adata)
 
 
 class TestPortableSpec:
@@ -109,12 +119,14 @@ class TestSerialization:
     def test_datamanager_round_trips(self) -> None:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            groups=("cell_line",),
-            groups_encoding={"cell_line": AffineTransformerConfig(scale=2.0, shift=1.0)},
+            group_by=("cell_line",),
+            match_on=("cell_line",),
+            group_conditions={"cell_line": ("cell_line",)},
+            encodings={"cell_line": AffineTransformerConfig(scale=2.0, shift=1.0)},
         ).build()
 
         for restored in (pickle.loads(pickle.dumps(dm)), cloudpickle.loads(cloudpickle.dumps(dm))):
-            encoder = restored.groups_data_schema.groups_encoders["cell_line"]
+            encoder = restored.config.encodings["cell_line"]
             assert encoder == AffineTransformerConfig(scale=2.0, shift=1.0)
             # the fitted transformer is rebuilt on demand
             built = encoder.build(GroupEncoderContext(np.arange(3.0)))

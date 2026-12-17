@@ -310,9 +310,9 @@ class TestMatchedKeys:
 
         assert {leaf for _, leaf in el} == set(other.values())
 
-    def test_a_group_in_two_pairs_is_rejected(self, adata_small: AnnData):
+    def test_a_group_cannot_be_both_source_and_target(self, adata_small: AnnData):
         chain = {("HeLa", "control"): ("HeLa", "aspirin"), ("HeLa", "aspirin"): ("HeLa", "ibuprofen")}
-        with pytest.raises(ValueError, match="more than one entry of pairs"):
+        with pytest.raises(ValueError, match="both source and target"):
             _make_manager(pairs=chain).get_eval_loader(adata_small)
 
     def test_an_unknown_key_is_rejected(self, adata_small: AnnData):

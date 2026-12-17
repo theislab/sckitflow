@@ -295,3 +295,40 @@ def test_generated_condition_never_shadows_source_state():
     with pytest.raises(ValueError, match="_sckitflow_panel.*conditions"):
         dm.get_data_dimensionalities([ctrl, pert])
     np.testing.assert_array_equal(ctrl.obsm["_sckitflow_panel"], 42.0)
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["match_on", "many_to_one_pairs"])
+def test_grouping_by_voltage_selects_sources_without_conditioning(explicit):
+    import pandas as pd
+
+    obs = pd.DataFrame(
+        {
+            "cell_line": "A549",
+            "drug": ["control"] * 128 + ["aspirin"] * 128,
+            "voltage": ["v0"] * 64 + ["v1"] * 64 + ["target_panel"] * 128,
+        },
+        index=np.arange(256).astype(str),
+    )
+    adata = ad.AnnData(np.arange(256, dtype=np.float32)[:, None], obs=obs)
+    target = ("A549", "aspirin", "target_panel")
+    pairs = {("A549", "control", voltage): target for voltage in ("v0", "v1")}
+    sampling = (
+        {"pairs": tuple(pairs.items())} if explicit else {"control": {"drug": "control"}, "match_on": ("cell_line",)}
+    )
+    config = DataManagerConfig(target_sample_rep=A.X, group_by=("cell_line", "drug", "voltage"), **sampling)
+    dm = DataManagerConfig.from_spec(config.to_spec()).build()
+    loader = dm.get_dataloaders(adata, batch_size=16, seed=8)["train"]
+    seen = set()
+    for _, batch in zip(range(32), loader, strict=False):
+        assert batch["target_group_data"] is None
+        assert batch["source_condition_data"] is None
+        assert batch["target_condition_data"] is None
+        voltage = torch.unique(batch["source_state"][:, 0] // 64)
+        assert len(voltage) == 1
+        seen.add(voltage.item())
+    assert seen == {0, 1}
+
+    for override in (None, pairs):
+        [(batch, leaf)] = dm.get_eval_loader(adata, pairs=override)
+        assert leaf == target
+        assert set(batch["source_state"][:, 0].tolist()) == set(range(128))

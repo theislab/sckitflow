@@ -172,9 +172,7 @@ class _StepDataBridge:
         # The sources' state: their own rep when the schema gives them one, else the targets'.
         self._source_state_loc = source_sample_rep if source_sample_rep is not None else target_sample_rep
         self._group_cols: tuple[str, ...] = tuple(group_cols)
-        # Fixed matching (`pairs`) rides as one derived column shared by a target group and the source
-        # group it flows from -- appended to `group_by` so annbatch can `match_on` it, and stripped back off
-        # before a leaf is used as a group identity (see `_strip`).
+        # Append the shared id for a target and its eligible sources, then remove it in _strip.
         self._pair_cols: tuple[str, ...] = (pair_key,) if pair_key is not None else ()
         adatas = as_adatas(adata)
         # Per-obs covariates ride as aligned reps, {StepData dict key: reference}: a condition by its name (two may
@@ -256,9 +254,8 @@ class _StepDataBridge:
     def _strip(self, leaf: Any, n_prefix: int = 0) -> tuple:
         """The plain group leaf: the streamed leaf without its ``split_by`` prefix or pair-id suffix.
 
-        Both are selectors bolted onto ``group_by`` -- a split excludes observations, a pair id names the source
-        group -- and neither is part of the group's identity, so neither may reach ``_leaf_to_gid`` or the
-        caller's output ``obs``.
+        Split labels and pair ids select rows and sources. Only group columns identify the
+        group in the encoding cache and in the output observations.
         """
         leaf = tuple(leaf)
         return leaf[n_prefix : len(leaf) - len(self._pair_cols)]
@@ -337,9 +334,7 @@ class _StepDataBridge:
         *,
         in_memory: bool = False,
     ) -> Stream | None:
-        # Under fixed matching the pair column *is* the match: one id shared by a target group and the source
-        # group it flows from, which is the only thing annbatch's value-equality matching can key on. Otherwise a
-        # target is matched to whatever shares its group columns.
+        # Explicit pairs use the target's id as the shared match key for all its source groups.
         match_cols = self._pair_cols or self._match_on
         # The control stream carries the pair column so `match_on` can reach it; without one it groups on the
         # full group columns (what its weights' keys are).
@@ -495,8 +490,7 @@ class Loader(_StepDataBridge):
         ``None`` => unpaired.
     :type control_weights: class: `dict | None`
 
-    :param pair_key: An ``.obs`` column whose value a target group shares with the source group it flows
-        from -- how fixed matching (:class:`~sckitflow.data.DataManager`'s ``pairs``) is expressed. Appended to both
+    :param pair_key: An ``.obs`` column a target group shares with its eligible source groups. Appended to both
         streams' ``group_by`` and matched on, then stripped back off the leaf. ``None`` matches on the group
         columns instead.
     :type pair_key: class: `str | None`
@@ -700,8 +694,7 @@ class EvalLoader(_StepDataBridge):
         per group / dedup). See :class:`boundannbatch.EvalLoader`.
     :type max_per_group: class: `int | None`
 
-    :param pair_key: An ``.obs`` column tying a target group to its source group -- fixed matching; see
-        :class:`Loader`.
+    :param pair_key: An ``.obs`` column tying a target to its eligible source groups. See :class:`Loader`.
     :type pair_key: class: `str | None`
 
     :param control: The control values, empty slots; see :class:`Loader`.

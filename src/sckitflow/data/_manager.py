@@ -39,11 +39,10 @@ __all__ = ["DataManagerConfig", "LoaderKwargs", "DataManager"]
 # schema never declared (see `DataManager._resolve_split`).
 _DEFAULT_SPLIT_KEY = "split"
 
-# ponytail: the derived `.obs` column carrying the pair id behind `pairs` -- a shim. annbatch matches a
-# linked stream to the primary by value equality on a shared column, so an explicit {source: target} mapping
-# is only expressible once both members of a pair carry one shared value. It is written to a *shallow copy*
-# of the caller's AnnData (`with_derived_obs`), never their object. Delete this and `_pair_*` once annbatch
-# grows explicit leaf->leaf pairing (a code-level remap of the factorization it already owns, no column).
+# The derived `.obs` column carrying the pair id behind `pairs`, a workaround: boundannbatch matches a linked stream
+# to the primary only by value equality on a shared column, so explicit {source: target} pairs need both groups of a
+# pair to carry one shared value. It is written to a *shallow copy* of the caller's AnnData (`with_derived_obs`), never
+# their object. It and `_pair_*` can go once boundannbatch maps a link's groups to the primary's explicitly.
 _PAIR_KEY = "_sckitflow_pair"
 
 
@@ -411,13 +410,26 @@ class DataManager:
             if held:
                 local.obsm = {
                     **part.obsm,
-                    **{
-                        _encoded(name).k: encode(part.obs[[col]], {name: (col,)}, encodings, local.uns)[name][:, 0, :]
-                        for name, col in held.items()
-                    },
+                    **{_encoded(name).k: self._encode_obs(part, name, col, local.uns) for name, col in held.items()},
                 }
             parts.append(local)
         return parts
+
+    def _encode_obs(self, part: AnnData, name: str, col: str, uns: Mapping[str, Any]) -> np.ndarray:
+        """An ``.obs`` column condition encoded per row, ``(n_obs, d)``: a categorical, with no missing values."""
+        field = f"`{'source' if name in self.config.obs_columns('source') else 'target'}_obs_conditions[{name!r}]`"
+        values = part.obs[col]
+        if pd.api.types.is_float_dtype(values):
+            raise TypeError(
+                f"{field} reads A.obs[{col!r}], which holds floats. An .obs column condition is a categorical; a "
+                "continuous value per cell goes in an array, e.g. A.obsm[...]."
+            )
+        if values.isna().any():
+            raise ValueError(f"{field} reads A.obs[{col!r}], which has missing values.")
+        try:
+            return encode(part.obs[[col]], {name: (col,)}, self.config.encodings, uns)[name][:, 0, :]
+        except (KeyError, ValueError) as e:
+            raise ValueError(f"{field} cannot encode A.obs[{col!r}]: {e}") from e
 
     def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
         """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""
@@ -800,8 +812,8 @@ class DataManagerConfig(ComponentConfig):
 
     target_obs_conditions: dict[str, ObsConditionField] | None = None
     """``{name: reference}``: conditions of each target cell. An array (``A.obsm[k]``, ``A.layers[k]``) is used as it
-    is; an ``.obs`` column (``A.obs[col]``) is encoded per row by its ``encodings`` entry. Both reach the condition
-    encoder's ``continuous_input_layers``."""
+    is; an ``.obs`` column (``A.obs[col]``), a categorical without missing values, is encoded per row by its
+    ``encodings`` entry. Both reach the condition encoder's ``continuous_input_layers``."""
 
     source_obs_conditions: dict[str, ObsConditionField] | None = None
     """As ``target_obs_conditions``, of each source cell; only the files holding sources need them."""

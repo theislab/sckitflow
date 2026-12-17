@@ -143,3 +143,18 @@ def test_unpaired_prediction_has_no_sources_to_read_them_from():
     model = _spec().build([ctrl, pert])
     with pytest.raises(ValueError, match="Unpaired prediction.*source_obs_conditions"):
         predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control={})
+
+
+@pytest.mark.parametrize(
+    ("values", "error", "message"),
+    [
+        (np.linspace(600, 650, 40), TypeError, r"A.obs\['panel'\], which holds floats"),
+        (np.where(np.arange(40) % 2, "v1", None), ValueError, "has missing values"),
+        (np.where(np.arange(40) % 2, "v1", "v2"), ValueError, r"cannot encode A.obs\['panel'\].*v2"),
+    ],
+)
+def test_an_obs_column_condition_is_a_complete_categorical(values, error, message):
+    ctrl, pert = _panels()
+    ctrl.obs["panel"] = values
+    with pytest.raises(error, match=rf"`source_obs_conditions\['panel'\]`.*{message}"):
+        _spec().build([ctrl, pert])

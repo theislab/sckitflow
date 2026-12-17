@@ -5,7 +5,7 @@ from typing import Annotated, Any
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata.acc import A, LayerAcc, MultiAcc
+from anndata.acc import A, AdRef, LayerAcc, MultiAcc
 from pydantic_core import core_schema
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
 
@@ -23,6 +23,8 @@ __all__ = [
     "with_derived_obs_stacked",
     "Rep",
     "RepField",
+    "ObsConditionField",
+    "is_obs_column",
     "rep_key",
 ]
 
@@ -58,6 +60,24 @@ class _RepSchema:
 
 RepField = Annotated[Rep, _RepSchema()]
 """A config field holding a rep: an :mod:`anndata.acc` reference, read from and written to a spec as its JSON list."""
+
+
+def is_obs_column(ref: Any) -> bool:
+    """Whether ``ref`` is an ``.obs`` column, ``A.obs[col]``."""
+    return isinstance(ref, AdRef) and ref.acc == A.obs and isinstance(ref.idx, str)
+
+
+class _ObsConditionSchema(_RepSchema):
+    """A rep, or an ``.obs`` column ``A.obs[col]`` (its JSON list ``[obs, col]``)."""
+
+    @staticmethod
+    def _parse(value: Any) -> Rep | AdRef:
+        ref = A.from_json(list(value)) if isinstance(value, list | tuple) else value
+        return ref if is_obs_column(ref) else _RepSchema._parse(value)
+
+
+ObsConditionField = Annotated[Rep | AdRef, _ObsConditionSchema()]
+"""A per-observation condition: an array rep, used as it is, or an ``.obs`` column, encoded per row."""
 
 
 def rep_key(ref: Rep) -> str:

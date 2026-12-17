@@ -19,7 +19,7 @@ without any ``ann_df`` / container round-trip.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -30,6 +30,7 @@ from boundannbatch import EvalLoader as BoundEvalLoader
 from boundannbatch import Loader as BoundLoader
 from boundannbatch import SamplerParams, Stream, obs_columns
 
+from sckitflow.data._conditions import encode
 from sckitflow.data._utils import AnnDataLike, Rep, as_adatas, rep_key
 
 
@@ -46,7 +47,8 @@ if TYPE_CHECKING:
     # StepData lives in ``core`` (which imports ``data``); import it for typing only to avoid a
     # runtime import cycle. At runtime we build the plain dict directly (see ``_STEP_DATA_KEYS``).
     from sckitflow.core._types import StepData
-    from sckitflow.data.schemas import ConditionDataSchema, CouplingDataSchema, GroupsDataSchema
+    from sckitflow.data._conditions import Encoding
+    from sckitflow.data.schemas import CouplingDataSchema
 
 # The kwargs contract for these loaders is :class:`~sckitflow.data._manager.LoaderKwargs` -- declared
 # there, next to its only consumer (``DataManager.get_dataloaders``), so typing a call site does not
@@ -91,7 +93,7 @@ def _tile_index(n_source: int, batch_size: int) -> np.ndarray:
             "a group was matched to zero control observations, so there is no source to flow from. Check that "
             "every group value present in the primary also has controls (matching is on the group "
             "columns, or on the pair id under `matched_keys`), or predict unpaired by passing "
-            "`control_values_dict={}`."
+            "`control={}`."
         )
     return np.arange(batch_size) % n_source
 
@@ -173,24 +175,28 @@ class _StepDataBridge:
         self,
         adata: AnnDataLike,
         *,
-        condition_schema: ConditionDataSchema,
-        groups_schema: GroupsDataSchema,
+        group_cols: Sequence[str] = (),
+        match_on: Sequence[str] = (),
+        group_conditions: Mapping[str, Sequence[str]] | None = None,
+        encodings: Mapping[str, Encoding] | None = None,
         coupling_schema: CouplingDataSchema | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_cell_conditions: Collection[Rep] = (),
+        target_obs_conditions: Mapping[str, Rep] | None = None,
+        source_obs_conditions: Mapping[str, Rep] | None = None,
         pair_key: str | None = None,
-        control_values: Mapping[str, str] | None = None,
+        control: Mapping[str, str] | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
         assert_device: bool = True,
     ) -> None:
-        # The two schemas that answer a *per-group* question (`_encode_group`, so they outlive construction);
-        # everything else the schema declares is read once here, into the locs and columns below.
-        self._cond_schema = condition_schema
-        self._control_values = {level: str(v) for level, v in (control_values or {}).items()}
-        self._groups_schema = groups_schema
+        # What answers the *per-group* question (`_encode_group`, so it outlives construction); everything else
+        # the schema declares is read once here, into the locs and columns below.
+        self._group_conditions = dict(group_conditions or {})
+        self._encodings = dict(encodings or {})
+        self._control = {col: str(v) for col, v in (control or {}).items()}
+        self._match_on = tuple(match_on)
         self._coupling_schema = coupling_schema
         self._dtype = dtype
         # Compared by device *type* ("cuda" vs "cuda:0"), matching the module's own device.
@@ -200,17 +206,17 @@ class _StepDataBridge:
         self._starget_state_loc = target_sample_rep
         # The sources' state: their own rep when the schema gives them one, else the targets'.
         self._source_state_loc = source_sample_rep if source_sample_rep is not None else target_sample_rep
-        # group_by = group columns + categorical condition columns (continuous covs are streamed reps).
-        self._group_cols: tuple[str, ...] = (*groups_schema.groups, *condition_schema.all_condition_cols)
+        self._group_cols: tuple[str, ...] = tuple(group_cols)
         # Fixed matching (`matched_keys`) rides as one derived column shared by a target group and the source
         # group it flows from -- appended to `group_by` so annbatch can `match_on` it, and stripped back off
         # before a leaf is used as a group identity (see `_strip`).
         self._pair_cols: tuple[str, ...] = (pair_key,) if pair_key is not None else ()
         adatas = as_adatas(adata)
-        # Continuous covariates ride as aligned reps: {reference -> StepData dict key, the reference's array key}.
-        self._cond_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in condition_schema.continuous_conditions}
-        self._resp_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in response_covs}
-        self._src_cond_locs: dict[Rep, str] = {r: rep_key(r) for r in source_cell_conditions}
+        # Per-obs covariates ride as aligned reps, {StepData dict key: reference}: a condition by its name (two may
+        # share an array), a response covariate by its array key.
+        self._target_obs_locs: dict[str, Rep] = dict(target_obs_conditions or {})
+        self._resp_cont_locs: dict[str, Rep] = {rep_key(r): r for r in response_covs}
+        self._source_obs_locs: dict[str, Rep] = dict(source_obs_conditions or {})
 
         # Handle coupling terms and construct coupling locs dictionary
         self._coupling_schema = coupling_schema
@@ -222,9 +228,9 @@ class _StepDataBridge:
         for loc, field in [
             (self._starget_state_loc, "target_sample_rep"),
             (self._source_state_loc, "source_sample_rep" if source_sample_rep is not None else "target_sample_rep"),
-            *((loc, "target_cell_conditions") for loc in self._cond_cont_locs),
-            *((loc, "response covariates") for loc in self._resp_cont_locs),
-            *((loc, "source_cell_conditions") for loc in self._src_cond_locs),
+            *((loc, f"target_obs_conditions[{key!r}]") for key, loc in self._target_obs_locs.items()),
+            *((loc, "response covariates") for loc in self._resp_cont_locs.values()),
+            *((loc, f"source_obs_conditions[{key!r}]") for key, loc in self._source_obs_locs.items()),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._source_terms.items()),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._target_terms.items()),
         ]:
@@ -318,20 +324,13 @@ class _StepDataBridge:
         return self._encode_cache[gid]
 
     def _encode_group(self, leaf: tuple) -> dict[str, np.ndarray]:
-        """Encode one group's values -- its group columns and categorical conditions -- to ``{key: vector}``."""
-        entry: dict[str, np.ndarray] = {}
+        """Encode one group's conditions to ``{name: (slots, d)}``; a slot holding its column's control value is
+        empty and leaves the set."""
         values = pd.DataFrame([leaf], columns=list(self._group_cols))
-        condition = self._cond_schema.categorical_data(values, self._uns)
-        if condition is not None:
-            for level, encoded in condition.extract_reps().mapping.items():
-                vectors = _leaf_encoding(encoded)
-                if level in self._control_values:  # a slot holding the control value is empty: it leaves the set
-                    cols = self._cond_schema.categorical_conditions[level]
-                    vectors = vectors[[str(values[col].iat[0]) != self._control_values[level] for col in cols]]
-                entry[level] = vectors
-        groups = self._groups_schema.categorical_data(values, self._uns)
-        if groups is not None:
-            entry.update({k: _leaf_encoding(v) for k, v in groups.extract_reps().mapping.items()})
+        entry = {}
+        for name, encoded in encode(values, self._group_conditions, self._encodings, self._uns).items():
+            cols = self._group_conditions[name]
+            entry[name] = _leaf_encoding(encoded)[[str(values[col].iat[0]) != self._control.get(col) for col in cols]]
         return entry
 
     def _batch_size(self, batch: dict, target_state: Any, n_rows: int) -> int:
@@ -343,7 +342,7 @@ class _StepDataBridge:
         """
         if target_state is not None:
             return int(target_state.shape[0])
-        for loc in (*self._cond_cont_locs, *self._resp_cont_locs):
+        for loc in (*self._target_obs_locs.values(), *self._resp_cont_locs.values()):
             if loc in batch[_PRIMARY]:
                 return int(batch[_PRIMARY][loc].shape[0])
         return n_rows
@@ -392,14 +391,14 @@ class _StepDataBridge:
         group = self._encode_group_cached(gid)
         # continuous covariates: per-obs aligned reps (present only when the stream carries them)
         condition = {
-            key: _as_tensor(batch[_PRIMARY][loc]) for loc, key in self._cond_cont_locs.items() if loc in batch[_PRIMARY]
+            key: _as_tensor(batch[_PRIMARY][loc]) for key, loc in self._target_obs_locs.items() if loc in batch[_PRIMARY]
         }
         response = {
-            key: _as_tensor(batch[_PRIMARY][loc]) for loc, key in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
+            key: _as_tensor(batch[_PRIMARY][loc]) for key, loc in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
         }
         source_condition = {  # aligned as source_state is
             key: self._align_source(_as_tensor(batch[_CONTROL][loc]), batch_size)
-            for loc, key in self._src_cond_locs.items()
+            for key, loc in self._source_obs_locs.items()
             if _CONTROL in batch and loc in batch[_CONTROL]
         }
 
@@ -429,7 +428,7 @@ class _StepDataBridge:
         # Under fixed matching the pair column *is* the match: one id shared by a target group and the source
         # group it flows from, which is the only thing annbatch's value-equality matching can key on. Otherwise a
         # target is matched to whatever shares its group columns.
-        match_cols = self._pair_cols or tuple(self._groups_schema.groups)
+        match_cols = self._pair_cols or self._match_on
         # The control stream carries the pair column so `match_on` can reach it; without one it groups on the
         # full group columns (what its weights' keys are).
         group_by = [*self._group_cols, *self._pair_cols]
@@ -437,7 +436,7 @@ class _StepDataBridge:
             return Stream(
                 _CONTROL,  # its own source: only the AnnData holding source cells (see `_sources_by_role`)
                 group_by=group_by,
-                reps=_merge_reps((self._source_state_loc,), self._src_cond_locs, self._source_terms.values()),
+                reps=_merge_reps((self._source_state_loc,), self._source_obs_locs.values(), self._source_terms.values()),
                 weights=control_weights,
                 match_on=list(match_cols),
                 in_memory=in_memory,
@@ -509,7 +508,7 @@ class _StepDataBridge:
             raise ValueError(
                 f"None of the {len(self._adatas)} AnnData holds a {role} cell the schema selects, so there is "
                 f"nothing to stream for the {role} side. Check that the group and condition values in the "
-                f"schema (e.g. `control_values_dict`) match the data's obs."
+                f"schema (e.g. `control`) match the data's obs."
             )
         for i in held:
             missing = [loc for loc in stream.reps if not loc.isin(self._adatas[i])]
@@ -528,19 +527,19 @@ class _StepDataBridge:
         return self._group_cols
 
     @property
-    def cond_cont_keys(self) -> tuple[str, ...]:
-        """Continuous condition covariate keys carried per-obs in ``target_condition_data``."""
-        return tuple(self._cond_cont_locs.values())
+    def target_obs_keys(self) -> tuple[str, ...]:
+        """The targets' per-obs condition names, the keys of ``target_condition_data``."""
+        return tuple(self._target_obs_locs)
 
     @property
-    def src_cond_keys(self) -> tuple[str, ...]:
-        """Continuous condition covariate keys of the sources, carried per-obs in ``source_condition_data``."""
-        return tuple(self._src_cond_locs.values())
+    def source_obs_keys(self) -> tuple[str, ...]:
+        """The sources' per-obs condition names, the keys of ``source_condition_data``."""
+        return tuple(self._source_obs_locs)
 
     @property
     def resp_keys(self) -> tuple[str, ...]:
         """Continuous response covariate keys carried per-obs in ``target_response_data``."""
-        return tuple(self._resp_cont_locs.values())
+        return tuple(self._resp_cont_locs)
 
 
 class Loader(_StepDataBridge):
@@ -549,13 +548,17 @@ class Loader(_StepDataBridge):
     :param adata: The annotated data object to stream (the whole thing -- selection is by weights).
     :type adata: class: `AnnData | Sequence[AnnData]`
 
-    :param condition_schema: The condition schema: its columns join ``group_by``, its continuous covariates
-        stream as reps, and it encodes each group's categorical conditions.
-    :type condition_schema: class: `ConditionDataSchema`
+    :param group_cols: The ``group_by`` columns: a batch is one combination of their values.
+    :type group_cols: class: `Sequence[str]`
 
-    :param groups_schema: The groups schema: its columns lead ``group_by`` and are what a control is matched
-        on, and it encodes each group's categorical groups.
-    :type groups_schema: class: `GroupsDataSchema`
+    :param match_on: The group columns a control shares with the targets it is drawn for.
+    :type match_on: class: `Sequence[str]`
+
+    :param group_conditions: ``{name: columns}`` encoded once per group into ``target_group_data``.
+    :type group_conditions: class: `Mapping[str, Sequence[str]] | None`
+
+    :param encodings: ``{name: .uns table key or encoder}`` for the group conditions.
+    :type encodings: class: `Mapping[str, Encoding] | None`
 
     :param coupling_schema: The optional coupling schema. When provided, its linear
         (``rep_lin``) and per-side quadratic (``source_rep_quad`` / ``target_rep_quad``)
@@ -576,9 +579,12 @@ class Loader(_StepDataBridge):
         ``target_response_data`` under their array key.
     :type response_covs: class: `Collection[Rep]`
 
-    :param source_cell_conditions: Continuous condition covariate references of the sources, streamed per-obs with
-        them into ``source_condition_data`` under their array key, row-aligned with ``source_state``.
-    :type source_cell_conditions: class: `Collection[Rep]`
+    :param target_obs_conditions: ``{name: array}`` streamed per-obs with the targets into ``target_condition_data``.
+    :type target_obs_conditions: class: `Mapping[str, Rep] | None`
+
+    :param source_obs_conditions: ``{name: array}`` streamed per-obs with the sources into ``source_condition_data``,
+        row-aligned with ``source_state``.
+    :type source_obs_conditions: class: `Mapping[str, Rep] | None`
 
     :param split_by: An ``.obs`` column prepended to the primary's ``group_by``, so a leaf is
         ``(split, *group_cols)`` and ``primary_weights`` select observations rather than whole groups. ``None``
@@ -600,9 +606,8 @@ class Loader(_StepDataBridge):
         columns instead.
     :type pair_key: class: `str | None`
 
-    :param control_values: Per condition level, its control value: a slot holding it is empty and leaves the
-        condition set, so a control encodes as the empty set. ``None`` leaves every slot in.
-    :type control_values: class: `Mapping[str, str] | None`
+    :param control: ``{column: control value}``: a group condition's slot holding it is empty and leaves the set.
+    :type control: class: `Mapping[str, str] | None`
 
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed). Set from the
         method's ``dtype`` so a ``float64`` source does not reach ``float32`` modules.
@@ -632,18 +637,21 @@ class Loader(_StepDataBridge):
         self,
         adata: AnnDataLike,
         *,
-        condition_schema: ConditionDataSchema,
-        groups_schema: GroupsDataSchema,
+        group_cols: Sequence[str] = (),
+        match_on: Sequence[str] = (),
+        group_conditions: Mapping[str, Sequence[str]] | None = None,
+        encodings: Mapping[str, Encoding] | None = None,
         coupling_schema: CouplingDataSchema | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_cell_conditions: Collection[Rep] = (),
+        target_obs_conditions: Mapping[str, Rep] | None = None,
+        source_obs_conditions: Mapping[str, Rep] | None = None,
         split_by: str | None = None,
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
-        control_values: Mapping[str, str] | None = None,
+        control: Mapping[str, str] | None = None,
         to: str | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
@@ -657,15 +665,18 @@ class Loader(_StepDataBridge):
     ) -> None:
         super().__init__(
             adata,
-            condition_schema=condition_schema,
-            groups_schema=groups_schema,
+            group_cols=group_cols,
+            match_on=match_on,
+            group_conditions=group_conditions,
+            encodings=encodings,
             coupling_schema=coupling_schema,
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
-            source_cell_conditions=source_cell_conditions,
+            target_obs_conditions=target_obs_conditions,
+            source_obs_conditions=source_obs_conditions,
             pair_key=pair_key,
-            control_values=control_values,
+            control=control,
             dtype=dtype,
             device=device,
         )
@@ -680,8 +691,8 @@ class Loader(_StepDataBridge):
         # Merge representations to avoid duplicates.
         primary_reps = _merge_reps(
             (self._starget_state_loc,),
-            self._cond_cont_locs,
-            self._resp_cont_locs,
+            self._target_obs_locs.values(),
+            self._resp_cont_locs.values(),
             self._target_terms.values(),
         )
 
@@ -775,11 +786,10 @@ class EvalLoader(_StepDataBridge):
     With a source, ``source_obs_names`` maps each yielded ``leaf`` to the obs names of the source rows
     behind its ``source_state``, one per row.
 
-    :param condition_schema: The condition schema; see :class:`Loader`.
-    :type condition_schema: class: `ConditionDataSchema`
-
-    :param groups_schema: The groups schema; see :class:`Loader`.
-    :type groups_schema: class: `GroupsDataSchema`
+    :param group_cols: The ``group_by`` columns; see :class:`Loader`.
+    :param match_on: The columns controls are matched on; see :class:`Loader`.
+    :param group_conditions: The group conditions; see :class:`Loader`.
+    :param encodings: The group conditions' encodings; see :class:`Loader`.
 
     :param target_sample_rep: The reference to the targets' state representation.
     :type target_sample_rep: class: `Rep`
@@ -791,8 +801,8 @@ class EvalLoader(_StepDataBridge):
     :param response_covs: Continuous response covariate references; see :class:`Loader`.
     :type response_covs: class: `Collection[Rep]`
 
-    :param source_cell_conditions: The sources' continuous condition covariate references; see :class:`Loader`.
-    :type source_cell_conditions: class: `Collection[Rep]`
+    :param target_obs_conditions: The targets' per-obs conditions; see :class:`Loader`.
+    :param source_obs_conditions: The sources' per-obs conditions; see :class:`Loader`.
 
     :param require_target_state: When ``False``, the target state is not read (metadata-only prediction);
         ``StepData["target_state"]`` is ``None`` and batches carry only conditioning.
@@ -806,8 +816,7 @@ class EvalLoader(_StepDataBridge):
         :class:`Loader`.
     :type pair_key: class: `str | None`
 
-    :param control_values: Per condition level, its control value, an empty slot; see :class:`Loader`.
-    :type control_values: class: `Mapping[str, str] | None`
+    :param control: The control values, empty slots; see :class:`Loader`.
 
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed).
     :type dtype: class: `torch.dtype | None`
@@ -822,16 +831,19 @@ class EvalLoader(_StepDataBridge):
         self,
         adata: AnnDataLike,
         *,
-        condition_schema: ConditionDataSchema,
-        groups_schema: GroupsDataSchema,
+        group_cols: Sequence[str] = (),
+        match_on: Sequence[str] = (),
+        group_conditions: Mapping[str, Sequence[str]] | None = None,
+        encodings: Mapping[str, Encoding] | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_cell_conditions: Collection[Rep] = (),
+        target_obs_conditions: Mapping[str, Rep] | None = None,
+        source_obs_conditions: Mapping[str, Rep] | None = None,
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
-        control_values: Mapping[str, str] | None = None,
+        control: Mapping[str, str] | None = None,
         require_target_state: bool = True,
         max_per_group: int | None = None,
         subsample: str = "head",
@@ -842,14 +854,17 @@ class EvalLoader(_StepDataBridge):
     ) -> None:
         super().__init__(
             adata,
-            condition_schema=condition_schema,
-            groups_schema=groups_schema,
+            group_cols=group_cols,
+            match_on=match_on,
+            group_conditions=group_conditions,
+            encodings=encodings,
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
-            source_cell_conditions=source_cell_conditions,
+            target_obs_conditions=target_obs_conditions,
+            source_obs_conditions=source_obs_conditions,
             pair_key=pair_key,
-            control_values=control_values,
+            control=control,
             dtype=dtype,
             device=device,
             assert_device=False,
@@ -860,8 +875,8 @@ class EvalLoader(_StepDataBridge):
         # No coupling reps: this loader never streams coupling (see class docstring).
         primary_reps = _merge_reps(
             state_reps,
-            self._cond_cont_locs,
-            self._resp_cont_locs,
+            self._target_obs_locs.values(),
+            self._resp_cont_locs.values(),
         )
 
         primary = Stream(

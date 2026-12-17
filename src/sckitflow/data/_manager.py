@@ -178,7 +178,7 @@ class DataManager:
             "target_sample_rep": self._state_data_schema.sample_rep,
             "source_sample_rep": self.config.source_sample_rep,
             "response_covs": self._target_data_schema.continuous_covs,
-            "source_condition_covs": tuple(self.config.source_continuous_conditions or ()),
+            "source_continuous_conditions": tuple(self.config.source_continuous_conditions or ()),
         }
 
     @property
@@ -788,11 +788,8 @@ class DataManagerConfig(ComponentConfig):
     so two covariates may not share a key."""
 
     source_continuous_conditions: tuple[RepField, ...] | None = None
-    """Continuous condition covariates of the source cells, e.g. the instrument settings each was measured at:
-    references as ``continuous_conditions``, but read from the source rows. Each follows its source cell through
-    the matching and reaches the condition encoder's ``continuous_input_layers`` by its array key ``k``, beside
-    the targets' ``continuous_conditions``; the two share that dict, so no key may be on both sides. Only the
-    files holding source cells need them."""
+    """As ``continuous_conditions``, but read from the source cells (only the files holding them need it). Their
+    keys share the condition dict with the targets' conditions, groups and categorical levels."""
 
     control_values_dict: dict[str, str] | None = None
     """Dictionary mapping each condition level to the corresponding value used to indicate control
@@ -851,13 +848,14 @@ class DataManagerConfig(ComponentConfig):
         return refs
 
     @model_validator(mode="after")
-    def _one_side_per_condition_key(self) -> DataManagerConfig:
-        target = {rep_key(r) for r in self.continuous_conditions or ()}
-        if both := sorted(target & {rep_key(r) for r in self.source_continuous_conditions or ()}):
-            raise ValueError(
-                f"{both} key both a target condition (`continuous_conditions`) and a source one "
-                "(`source_continuous_conditions`); they share the condition encoder's dict, so name them apart."
-            )
+    def _source_keys_are_free(self) -> DataManagerConfig:
+        taken = {
+            *(rep_key(r) for r in self.continuous_conditions or ()),
+            *(self.categorical_conditions or {}),
+            *(self.groups or ()),
+        }
+        if both := sorted(taken & {rep_key(r) for r in self.source_continuous_conditions or ()}):
+            raise ValueError(f"`source_continuous_conditions` {both} are already keys of the condition dict.")
         return self
 
     def build(self) -> DataManager:

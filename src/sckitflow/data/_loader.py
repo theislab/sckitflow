@@ -179,7 +179,7 @@ class _StepDataBridge:
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_condition_covs: Collection[Rep] = (),
+        source_continuous_conditions: Collection[Rep] = (),
         pair_key: str | None = None,
         control_values: Mapping[str, str] | None = None,
         dtype: torch.dtype | None = None,
@@ -210,7 +210,7 @@ class _StepDataBridge:
         # Continuous covariates ride as aligned reps: {reference -> StepData dict key, the reference's array key}.
         self._cond_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in condition_schema.continuous_conditions}
         self._resp_cont_locs: dict[Rep, str] = {r: rep_key(r) for r in response_covs}
-        self._src_cond_locs: dict[Rep, str] = {r: rep_key(r) for r in source_condition_covs}
+        self._src_cond_locs: dict[Rep, str] = {r: rep_key(r) for r in source_continuous_conditions}
 
         # Handle coupling terms and construct coupling locs dictionary
         self._coupling_schema = coupling_schema
@@ -380,7 +380,8 @@ class _StepDataBridge:
 
         The categorical encodings (groups and categorical conditions) are cached per group, one row
         ``(1, c, d)``, in ``target_group_data``; continuous covariates are the per-obs aligned reps already in the
-        batch, in ``target_condition_data``, and the source is row-aligned to the same count, ``n_obs``. ``has_state=False`` omits the target state (metadata-only prediction), and
+        batch, in ``target_condition_data`` (the sources' in ``source_condition_data``), and the source is row-aligned
+        to the same count, ``n_obs``. ``has_state=False`` omits the target state (metadata-only prediction), and
         ``n_rows`` is the caller's row count for that case -- see :meth:`_batch_size`.
         """
         target_state = _as_tensor(batch[_PRIMARY][self._starget_state_loc]) if has_state else None
@@ -396,8 +397,7 @@ class _StepDataBridge:
         response = {
             key: _as_tensor(batch[_PRIMARY][loc]) for loc, key in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
         }
-        # the sources' own covariates, row-aligned with their state
-        source_condition = {
+        source_condition = {  # aligned as source_state is
             key: self._align_source(_as_tensor(batch[_CONTROL][loc]), batch_size)
             for loc, key in self._src_cond_locs.items()
             if _CONTROL in batch and loc in batch[_CONTROL]
@@ -576,9 +576,9 @@ class Loader(_StepDataBridge):
         ``target_response_data`` under their array key.
     :type response_covs: class: `Collection[Rep]`
 
-    :param source_condition_covs: Continuous condition covariate references of the sources, streamed per-obs with
+    :param source_continuous_conditions: Continuous condition covariate references of the sources, streamed per-obs with
         them into ``source_condition_data`` under their array key, row-aligned with ``source_state``.
-    :type source_condition_covs: class: `Collection[Rep]`
+    :type source_continuous_conditions: class: `Collection[Rep]`
 
     :param split_by: An ``.obs`` column prepended to the primary's ``group_by``, so a leaf is
         ``(split, *group_cols)`` and ``primary_weights`` select observations rather than whole groups. ``None``
@@ -638,7 +638,7 @@ class Loader(_StepDataBridge):
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_condition_covs: Collection[Rep] = (),
+        source_continuous_conditions: Collection[Rep] = (),
         split_by: str | None = None,
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
@@ -663,7 +663,7 @@ class Loader(_StepDataBridge):
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
-            source_condition_covs=source_condition_covs,
+            source_continuous_conditions=source_continuous_conditions,
             pair_key=pair_key,
             control_values=control_values,
             dtype=dtype,
@@ -791,8 +791,8 @@ class EvalLoader(_StepDataBridge):
     :param response_covs: Continuous response covariate references; see :class:`Loader`.
     :type response_covs: class: `Collection[Rep]`
 
-    :param source_condition_covs: The sources' continuous condition covariate references; see :class:`Loader`.
-    :type source_condition_covs: class: `Collection[Rep]`
+    :param source_continuous_conditions: The sources' continuous condition covariate references; see :class:`Loader`.
+    :type source_continuous_conditions: class: `Collection[Rep]`
 
     :param require_target_state: When ``False``, the target state is not read (metadata-only prediction);
         ``StepData["target_state"]`` is ``None`` and batches carry only conditioning.
@@ -827,7 +827,7 @@ class EvalLoader(_StepDataBridge):
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),
-        source_condition_covs: Collection[Rep] = (),
+        source_continuous_conditions: Collection[Rep] = (),
         primary_weights: dict[tuple, float] | None = None,
         control_weights: dict[tuple, float] | None = None,
         pair_key: str | None = None,
@@ -847,7 +847,7 @@ class EvalLoader(_StepDataBridge):
             target_sample_rep=target_sample_rep,
             source_sample_rep=source_sample_rep,
             response_covs=response_covs,
-            source_condition_covs=source_condition_covs,
+            source_continuous_conditions=source_continuous_conditions,
             pair_key=pair_key,
             control_values=control_values,
             dtype=dtype,

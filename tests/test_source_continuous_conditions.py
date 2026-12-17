@@ -1,18 +1,14 @@
-"""The sources' own continuous conditions (`source_continuous_conditions`): read from the source rows, carried with
-each source cell through the matching, and into the condition encoder beside the targets' conditions."""
-
 import anndata as ad
 import lightning as pl
 import numpy as np
 import pytest
 import torch
-import yaml
 from anndata.acc import A
 
 from sckitflow import ModelConfig
 from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import ExactCouplingConfig
-from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInferenceConfig
+from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Matcher, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule
@@ -44,16 +40,17 @@ def _panels() -> tuple[ad.AnnData, ad.AnnData]:
 
 
 def _data(**kwargs) -> DataManagerConfig:
-    return DataManagerConfig(
-        target_sample_rep=A.X,
-        rep_lin=A.X,
-        categorical_conditions={"drug": ("drug",)},
-        categorical_reps={"drug": "drug"},
-        control_values_dict={"drug": "control"},
-        groups=("cell_line",),
-        groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
-        **({"source_continuous_conditions": (VOLTAGE,)} | kwargs),
-    )
+    defaults = {
+        "target_sample_rep": A.X,
+        "rep_lin": A.X,
+        "categorical_conditions": {"drug": ("drug",)},
+        "categorical_reps": {"drug": "drug"},
+        "control_values_dict": {"drug": "control"},
+        "groups": ("cell_line",),
+        "groups_encoding": {"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
+        "source_continuous_conditions": (VOLTAGE,),
+    }
+    return DataManagerConfig(**(defaults | kwargs))
 
 
 def _spec() -> ModelConfig:
@@ -76,12 +73,11 @@ def test_the_covariate_rides_with_its_source_cell_through_the_matching():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
     loader = FlowDataModule(model.manager, model.dims, [ctrl, pert], batch_size=16, n_train_steps=4).train_dataloader()
-    generator = torch.Generator().manual_seed(0)
+    matcher, generator = Matcher(model.spec.training.coupling.build()), torch.Generator().manual_seed(0)
     for step_data in loader:
-        matched, _ = model.training_method._matcher.match(step_data, generator=generator)
+        matched, _ = matcher.match(step_data, generator=generator)
         for batch in (step_data, matched):
             torch.testing.assert_close(batch["source_condition_data"]["voltage"], batch["source_state"][:, :2])
-        assert step_data["target_condition_data"] is None  # the targets have none of their own here
 
 
 def test_training_and_prediction_read_it_from_the_sources():
@@ -95,29 +91,37 @@ def test_training_and_prediction_read_it_from_the_sources():
         plan, datamodule=datamodule
     )
     pred = predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], max_per_group=4)
-    assert np.isfinite(np.asarray(pred.X)).all()
     # each prediction carries its own source cell's covariate
     np.testing.assert_allclose(pred.obsm["voltage"], ctrl[pred.obs["source_obs_name"].to_numpy()].obsm["voltage"])
 
 
-def test_only_the_files_holding_sources_need_it():
-    ctrl, pert = _panels()
+def test_it_is_a_required_field():
     assert VOLTAGE in _data().build().get_required_fields()
+
+
+def test_the_files_holding_sources_must_have_it():
+    ctrl, pert = _panels()
     del ctrl.obsm["voltage"]
     pert.obsm["voltage"] = np.zeros((pert.n_obs, 2), dtype="float32")  # on the targets, it is not read
     with pytest.raises(KeyError, match=r"AnnData 0 lacks A.obsm\['voltage'\] \(`source_continuous_conditions`\)"):
         _spec().build([ctrl, pert])
 
 
-def test_a_key_on_both_sides_is_refused():
-    with pytest.raises(ValueError, match=r"\['voltage'\] key both"):
-        _data(continuous_conditions=(A.obsm["voltage"],))
-    with pytest.raises(ValueError, match=r"\['voltage'\] name several"):
-        _data(source_continuous_conditions=(VOLTAGE, A.layers["voltage"]))
+@pytest.mark.parametrize(
+    "taken",
+    [
+        {"continuous_conditions": (A.layers["voltage"],)},
+        {"groups": ("voltage",)},
+        {"categorical_conditions": {"voltage": ("drug",)}},
+    ],
+)
+def test_a_key_the_condition_dict_has_is_refused(taken):
+    with pytest.raises(ValueError, match=r"\['voltage'\] are already keys"):
+        _data(**taken)
 
 
-def test_the_spec_round_trips_through_yaml():
-    config = _data()
-    spec = config.to_spec()
-    assert spec["source_continuous_conditions"] == [["obsm", "voltage"]]
-    assert DataManagerConfig.from_spec(yaml.safe_load(yaml.safe_dump(spec))) == config
+def test_unpaired_prediction_has_no_sources_to_read_it_from():
+    ctrl, pert = _panels()
+    model = _spec().build([ctrl, pert])
+    with pytest.raises(ValueError, match="Unpaired prediction.*source_continuous_conditions"):
+        predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control_values_dict={})

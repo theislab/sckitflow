@@ -200,3 +200,41 @@ def test_an_obs_column_condition_is_a_complete_categorical(values, error, messag
     ctrl.obs["panel"] = values
     with pytest.raises(error, match=rf"`source_obs_conditions\['panel'\]`.*{message}"):
         _spec().build([ctrl, pert])
+
+
+def test_repeated_pair_source_is_rejected():
+    source = ("cell_line0", "control")
+    with pytest.raises(ValueError, match="source.*more than one"):
+        _data(pairs=((source, ("cell_line0", "drug1")), (source, ("cell_line0", "drug2"))))
+
+
+@pytest.mark.parametrize("table", [False, True])
+def test_obs_conditions_only_read_their_own_rows(table):
+    ctrl, pert = _panels()
+    pert.obs["panel"] = "target-only"
+    pert.obs["plate"] = "v1"
+    ctrl.obs["plate"] = None
+    data = _data(
+        source_obs_conditions={"panel": A.obs["panel"]},
+        target_obs_conditions={"plate": A.obs["plate"]},
+        encodings={"drug": "drug", "panel": "panels" if table else PANEL, "plate": PANEL},
+    ).build()
+    ctrl.uns["panels"] = {"v0": np.array([1, 0]), "v1": np.array([0, 1])}
+    data.get_data_dimensionalities([ctrl, pert])
+    mixed = ad.concat([ctrl, pert], uns_merge="first")
+    mixed = mixed[np.random.default_rng(0).permutation(mixed.n_obs)].copy()
+    part = data._parts(mixed)[0]
+    source = mixed.obs["drug"].to_numpy() == "control"
+    np.testing.assert_array_equal(
+        part.obsm["_sckitflow_panel"][source, 1], mixed.obs["panel"].to_numpy()[source] == "v1"
+    )
+    np.testing.assert_array_equal(part.obsm["_sckitflow_plate"][~source, 1], 1)
+
+
+def test_pair_override_only_encodes_selected_source_rows():
+    ctrl, pert = _panels()
+    ctrl.obs.loc[ctrl.obs["cell_line"] != "cell_line0", "panel"] = "unused"
+    pairs = {("cell_line0", "control"): ("cell_line0", "drug1")}
+    loader = _data().build().get_eval_loader([ctrl, pert], control={}, pairs=pairs)
+    batch, _ = next(iter(loader))
+    assert batch["source_condition_data"]["panel"].shape[1] == 2

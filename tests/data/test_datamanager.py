@@ -7,6 +7,7 @@ from boundannbatch import open_adata
 from tests.data.conftest import REP_DIM
 from tests.data.shared import with_split
 
+from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
 
 
@@ -608,6 +609,16 @@ class TestControlSlots:
             np.testing.assert_array_equal(step_data["target_group_data"]["drug"][0].numpy(), expected)
             sets.add(tuple(drugs))
         assert {("aspirin", "ibuprofen"), ("ibuprofen",), ("paclitaxel",)} <= sets
+
+    def test_one_hot_skips_control_slots_before_encoding(self, adata_small: AnnData):
+        ad = self._two_slots(adata_small)
+        drugs = tuple(sorted(set(ad.uns["drug"]) - {"control"}))
+        dm = self._manager(encodings={"cell_line": "cell_line", "drug": OneHotEncoderConfig(categories=drugs)})
+        # The first row is a control with both slots empty.
+        assert dm.get_data_dimensionalities(ad).condition_reps_dims["drug"] == len(drugs)
+        for batch, (_, first, second) in dm.get_eval_loader(ad):
+            active = [drugs.index(d) for d in (first, second) if d != "control"]
+            np.testing.assert_array_equal(batch["target_group_data"]["drug"][0].numpy(), np.eye(len(drugs))[active])
 
     def test_training_drops_the_control_slot_too(self, adata_small: AnnData):
         loader = self._manager().get_dataloaders(self._two_slots(adata_small), batch_size=8, seed=0)["train"]

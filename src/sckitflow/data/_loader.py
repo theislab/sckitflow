@@ -30,7 +30,7 @@ from boundannbatch import EvalLoader as BoundEvalLoader
 from boundannbatch import Loader as BoundLoader
 from boundannbatch import SamplerParams, Stream, obs_columns
 
-from sckitflow.data._conditions import encode
+from sckitflow.data._conditions import encode_group
 from sckitflow.data._utils import AnnDataLike, Rep, as_adatas, rep_key
 
 
@@ -329,11 +329,8 @@ class _StepDataBridge:
         A slot holding its column's control value is empty and leaves the set.
         """
         values = pd.DataFrame([leaf], columns=list(self._group_cols))
-        entry = {}
-        for name, encoded in encode(values, self._group_conditions, self._encodings, self._uns).items():
-            cols = self._group_conditions[name]
-            entry[name] = _leaf_encoding(encoded)[[str(values[col].iat[0]) != self._control.get(col) for col in cols]]
-        return entry
+        encoded = encode_group(values, self._group_conditions, self._encodings, self._uns, self._control)
+        return {name: _leaf_encoding(array) for name, array in encoded.items()}
 
     def _batch_size(self, batch: dict, target_state: Any, n_rows: int) -> int:
         """Rows the batch has, which the source is aligned to: what the primary delivered, else ``n_rows``.

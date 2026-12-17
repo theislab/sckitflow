@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from sckitflow.data._loader import EvalLoader, Loader
 
-from sckitflow.data._conditions import encode
+from sckitflow.data._conditions import encode, encode_group
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import GroupEncoderConfig
 from sckitflow.data._utils import (
@@ -327,23 +327,29 @@ class DataManager:
             return {}
         obs = obs_columns([p for p, r in zip(parts, roles, strict=True) if r[1]] or parts, list(self.group_cols))
         leaf = obs.iloc[[0]].reset_index(drop=True)
-        encoded = encode(leaf, self.config.group_conditions, self.config.encodings or {}, parts[0].uns)
+        encoded = encode_group(
+            leaf, self.config.group_conditions, self.config.encodings or {}, parts[0].uns, self._control or {}
+        )
         return {name: int(v.shape[-1]) for name, v in encoded.items()}
 
-    def _roles(
+    def _roles(self, parts: list[AnnData]) -> list[tuple[bool, bool]]:
+        """Per AnnData, whether it holds sources and whether it holds targets."""
+        return [(bool(src.any()), bool(tgt.any())) for src, tgt in self._row_roles(parts)]
+
+    def _row_roles(
         self, parts: list[AnnData], control: dict[str, str] | None = None, pairs: Mapping[tuple, tuple] | None = None
-    ) -> list[tuple[bool, bool]]:
-        """Per AnnData, whether it holds sources and whether it holds targets, as the loaders route them."""
-        if not self.group_cols:
-            return [(False, True)] * len(parts)  # unconditional: every cell is a target, flowing from noise
-        sel = self._selection(parts, control=control, pairs=pairs)
-        n = len(self.group_cols)
-        sources = {key[:n] for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-        targets = {key[:n] for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
+    ) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Source and target masks in each part's original row order. Unpaired groups may belong to neither."""
+        pairs = self._pairs if pairs is None else pairs
+        if not pairs:
+            sources = [self._is_control(part.obs, control) for part in parts]
+            return [(src, ~src) for src in sources]
+        # Validate the explicit pairs just as the loaders do.
+        self._selection(parts, control=control, pairs=pairs)
         roles = []
         for part in parts:
-            leaves = set(map(tuple, obs_columns(part, list(self.group_cols)).drop_duplicates().to_numpy()))
-            roles.append((not leaves.isdisjoint(sources), not leaves.isdisjoint(targets)))
+            leaves = pd.MultiIndex.from_frame(obs_columns(part, list(self.group_cols)))
+            roles.append((leaves.isin(list(pairs)), leaves.isin(list(pairs.values()))))
         return roles
 
     def _parts(
@@ -361,27 +367,32 @@ class DataManager:
         """
         adatas = as_adatas(adata)
         cfg = self.config
-        roles = (
-            self._roles(adatas, control, pairs)
-            if cfg.obs_column_conditions("target") or cfg.obs_column_conditions("source")
-            else []
-        )
+        source_cols = cfg.obs_column_conditions("source")
+        target_cols = cfg.obs_column_conditions("target")
+        roles = self._row_roles(adatas, control, pairs) if source_cols or target_cols else []
         control = {col: str(v) for col, v in (control if control is not None else self._control or {}).items()}
         encodings = cfg.encodings or {}
-        obs_cols = {**cfg.obs_column_conditions("target"), **cfg.obs_column_conditions("source")}
         uniq = obs_columns(adatas, list(self.group_cols)).drop_duplicates() if self.group_cols else None
         needs: dict[str, set] = {}
-        empty: dict[str, set] = {}  # per table, the control values that stand for an empty slot
         for name, cols in (cfg.group_conditions or {}).items():
             if isinstance(key := encodings[name], str):
-                skip = {control[col] for col in cols if col in control}
-                needs.setdefault(key, set()).update(
-                    v for v in uniq[list(cols)].to_numpy().ravel() if str(v) not in skip
-                )
-                empty.setdefault(key, set()).update(skip)
-        for name, col in obs_cols.items():
-            if isinstance(key := encodings[name], str):
-                needs.setdefault(key, set()).update(*(set(p.obs[col]) for p in adatas if col in p.obs))
+                for col in cols:
+                    needs.setdefault(key, set()).update(v for v in uniq[col] if str(v) != control.get(col))
+        # Use the same rows for table validation and encoding, even when a part holds both sides.
+        reads: list[list[tuple[str, str, str, np.ndarray]]] = [[] for _ in adatas]
+        for i, (source, target) in enumerate(roles):
+            obs = adatas[i].obs
+            for side, cols, mask in (("source", source_cols, source), ("target", target_cols, target)):
+                if not cols or not mask.any():
+                    continue
+                for name, col in cols.items():
+                    if col not in obs:
+                        raise KeyError(
+                            f"AnnData {i} lacks A.obs[{col!r}] (`{side}_obs_conditions[{name!r}]`), which its cells read."
+                        )
+                    reads[i].append((side, name, col, mask))
+                    if isinstance(key := encodings[name], str):
+                        needs.setdefault(key, set()).update(obs[col][mask].dropna())
         tables: dict[str, dict] = {}
         for key, used in needs.items():
             table, owner = {}, {}
@@ -404,10 +415,8 @@ class DataManager:
                 raise KeyError(f"no AnnData has .uns[{key!r}], which the schema reads.")
             if missing := sorted(str(v) for v in used if v not in table):
                 raise KeyError(f".uns[{key!r}] has no entry for {missing}.")
-            for value in empty.get(key, set()) - set(map(str, table)):  # looked up, then left out of the set
-                table[value] = np.zeros_like(next(iter(table.values())))
             tables[key] = table
-        if not tables and not obs_cols:
+        if not tables and not roles:
             return adatas
         # an .obs column condition is encoded only where its side's cells are, and must be there
         parts = []
@@ -415,18 +424,13 @@ class DataManager:
             local = copy.copy(part)
             local.uns = {**part.uns, **tables}
             encoded = {}
-            for side, reads in (
-                ("target", roles[i][1] if roles else False),
-                ("source", roles[i][0] if roles else False),
-            ):
-                for name, col in cfg.obs_column_conditions(side).items() if reads else ():
-                    if col not in part.obs:
-                        raise KeyError(
-                            f"AnnData {i} lacks A.obs[{col!r}] (`{side}_obs_conditions[{name!r}]`), which its cells read."
-                        )
-                    encoded[_encoded(name).k] = self._encode_obs(
-                        part.obs[col], f"{side}_obs_conditions", name, local.uns
-                    )
+            for side, name, col, mask in reads[i]:
+                values = self._encode_obs(part.obs[col][mask], f"{side}_obs_conditions", name, local.uns)
+                if not mask.all():
+                    aligned = np.zeros((part.n_obs, values.shape[1]), dtype=values.dtype)
+                    aligned[mask] = values
+                    values = aligned
+                encoded[_encoded(name).k] = values
             if encoded:
                 local.obsm = {**part.obsm, **encoded}
             parts.append(local)
@@ -889,7 +893,11 @@ class DataManagerConfig(ComponentConfig):
                 raise ValueError(f"`{field}` reads {outside}, which are not in `group_by`.")
         if shared := sorted({col for col in cols if cols.count(col) > 1}):
             raise ValueError(f"{shared} are in several `group_conditions`; a column is in one.")
+        sources = set()
         for source, target in self.pairs or ():
+            if source in sources:
+                raise ValueError(f"source group {source} appears in more than one entry of pairs.")
+            sources.add(source)
             if len(source) != len(self.group_by) or len(target) != len(self.group_by):
                 raise ValueError(f"a pair's groups are tuples of `group_by` values, got {(source, target)}.")
         names = [*group, *(self.target_obs_conditions or {}), *(self.source_obs_conditions or {})]

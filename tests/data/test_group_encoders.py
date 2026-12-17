@@ -9,7 +9,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import GroupCondition
+from sckitflow.data import GroupConditionConfig
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
     GroupEncoderConfig,
@@ -43,7 +43,7 @@ class TestVocabularyIsExplicit:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
             group_by=("drug",),
-            conditions={"drug": GroupCondition(columns=("drug",), encoding="one-hot")},
+            conditions={"drug": GroupConditionConfig(columns=("drug",), encoding="one-hot")},
         ).build()
         adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
         with pytest.raises(KeyError, match=r"no AnnData has \.uns\['one-hot'\]"):
@@ -122,7 +122,7 @@ class TestSerialization:
             group_by=("cell_line",),
             match_on=("cell_line",),
             conditions={
-                "cell_line": GroupCondition(
+                "cell_line": GroupConditionConfig(
                     columns=("cell_line",), encoding=AffineTransformerConfig(scale=2.0, shift=1.0)
                 )
             },

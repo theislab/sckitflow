@@ -12,7 +12,7 @@ from tests.data.shared import with_split
 
 from sckitflow import ModelConfig
 from sckitflow.core.coupling import IndependentCouplingConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule, SourceCondition, TargetCondition
+from sckitflow.data import DataManagerConfig, FlowDataModule, SourceConditionConfig, TargetConditionConfig
 from sckitflow.dataset.sim import get_dummy_adata
 
 CELLFLOW = Path(__file__).parents[1] / "docs" / "configs" / "cellflow.yaml"
@@ -50,7 +50,7 @@ def test_no_arrays_of_an_anndata_in_uns(bad):
 
 def test_covariates_are_references_too():
     refs = {"dose": A.obsm["dose"], "time": A.layers["time"], "X": A.X}
-    config = DataManagerConfig(target_sample_rep=A.X, conditions={k: TargetCondition(v) for k, v in refs.items()})
+    config = DataManagerConfig(target_sample_rep=A.X, conditions={k: TargetConditionConfig(v) for k, v in refs.items()})
     assert {k: c.ref for k, c in config.conditions.items()} == refs
 
 
@@ -64,7 +64,7 @@ def test_the_spec_round_trips_through_yaml():
         target_sample_rep=A.layers["counts"],
         rep_lin=A.X,
         source_rep_quad=A.obsm["X_src"],
-        conditions={"dose": TargetCondition(A.obsm["dose"]), "voltage": SourceCondition(A.obsm["voltage"])},
+        conditions={"dose": TargetConditionConfig(A.obsm["dose"]), "voltage": SourceConditionConfig(A.obsm["voltage"])},
     )
     spec = config.to_spec()
     assert spec["target_sample_rep"] == ["layers", "counts"]

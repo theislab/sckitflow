@@ -13,7 +13,7 @@ from anndata import AnnData
 from anndata.acc import A
 from scipy import sparse
 
-from sckitflow.data import GroupCondition, TargetCondition
+from sckitflow.data import GroupConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig, OneHotEncoderConfig
 from sckitflow.data._loader import Loader
 from sckitflow.data._manager import DataManager, DataManagerConfig
@@ -56,12 +56,12 @@ def _dm(**overrides) -> DataManager:
         "control": {"drugA": "control"},
         "match_on": ("source_split",),
         "conditions": {
-            "source_split": GroupCondition(columns=("source_split",), encoding="source_split"),
-            "drug": GroupCondition(columns=("drugA",), encoding="drug"),
+            "source_split": GroupConditionConfig(columns=("source_split",), encoding="source_split"),
+            "drug": GroupConditionConfig(columns=("drugA",), encoding="drug"),
         },
         "target_continuous_covs": [A.obsm["ytgt"]],
     }
-    base["conditions"]["Xcond"] = TargetCondition(A.obsm["Xcond"])
+    base["conditions"]["Xcond"] = TargetConditionConfig(A.obsm["Xcond"])
     base.update(overrides)
     return DataManager(DataManagerConfig(**base))
 
@@ -131,7 +131,7 @@ class TestLoaderStepDataMapping:
         """A per-obs condition in a layer streams per cell, keyed by its condition name."""
         ad = loader_adata
         ad.layers["dose"] = ad.X * 2.0
-        sd = next(iter(_loader(ad, _dm(conditions={"dose": TargetCondition(A.layers["dose"])}))))
+        sd = next(iter(_loader(ad, _dm(conditions={"dose": TargetConditionConfig(A.layers["dose"])}))))
         dose = sd["target_condition_data"]["dose"]
         assert dose.shape == (sd["target_state"].shape[0], ad.n_vars)
         assert all(np.any(np.all(np.isclose(ad.layers["dose"], r), axis=1)) for r in dose.numpy())
@@ -280,7 +280,7 @@ class TestLeafEncoding:
     """A group encoding comes off a single representative cell, so its leading axis must be that one cell."""
 
     def test_group_requires_a_single_representative_row(self):
-        condition = GroupCondition(columns=("drug",), encoding="drug")
+        condition = GroupConditionConfig(columns=("drug",), encoding="drug")
         with pytest.raises(ValueError, match="one representative row.*got 2"):
             condition.encode("drug", pd.DataFrame({"drug": ["a", "b"]}), {}, {})
 
@@ -305,7 +305,7 @@ class TestLeafEncoding:
         ).build(categorical_dims={"drug": dim}, continuous_dims={})
         for n_cols in (1, 2, 3):
             columns = tuple(f"drug{i}" for i in range(n_cols))
-            condition = GroupCondition(columns=columns, encoding=OneHotEncoderConfig(categories=("a", "b", "c")))
+            condition = GroupConditionConfig(columns=columns, encoding=OneHotEncoderConfig(categories=("a", "b", "c")))
             row = torch.as_tensor(condition.encode("drug", pd.DataFrame([dict.fromkeys(columns, "a")]), {}, {})).float()
             assert tuple(row.shape) == (1, n_cols, dim), f"set axis lost for c={n_cols}"
             assert tuple(encoder({"drug": row}).shape) == (1, out_dim), f"batch axis lost for c={n_cols}"
@@ -521,7 +521,7 @@ class TestGroupEncoding:
         dm = _dm(
             conditions={
                 **_dm().config.conditions,
-                "source_split": GroupCondition(columns=("source_split",), encoding=encoder),
+                "source_split": GroupConditionConfig(columns=("source_split",), encoding=encoder),
             }
         )
         codes = {

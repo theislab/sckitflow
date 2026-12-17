@@ -14,7 +14,7 @@ from sckitflow.data._group_encoders import GroupEncoderConfig, GroupEncoderConte
 from sckitflow.data._utils import ObsConditionField, is_obs_column
 from sckitflow.data.containers import CategoricalData
 
-__all__ = ["GroupCondition", "SourceCondition", "TargetCondition"]
+__all__ = ["GroupConditionConfig", "SourceConditionConfig", "TargetConditionConfig"]
 
 type Encoding = str | GroupEncoderConfig
 
@@ -33,7 +33,7 @@ def _encode(frame: pd.DataFrame, name: str, encoding: Encoding, uns: Mapping[str
 
 
 @component("sckitflow.condition.group")
-class GroupCondition(ComponentConfig):
+class GroupConditionConfig(ComponentConfig):
     """One set per batch. Each column belongs to group_by. The encoding is an .uns key or an encoder."""
 
     columns: tuple[str, ...] = Field(min_length=1)
@@ -56,7 +56,7 @@ class GroupCondition(ComponentConfig):
         return np.empty((1, 0, width), dtype=np.float32)
 
 
-class _ObsCondition(ComponentConfig):
+class _ObsConditionConfig(ComponentConfig):
     ref: ObsConditionField
     encoding: Encoding | None = None
 
@@ -89,10 +89,10 @@ class _ObsCondition(ComponentConfig):
 
 
 @component("sckitflow.condition.source")
-class SourceCondition(_ObsCondition):
+class SourceConditionConfig(_ObsConditionConfig):
     """A source cell's array or categorical .obs column, carried with the cell through matching."""
 
 
 @component("sckitflow.condition.target")
-class TargetCondition(_ObsCondition):
+class TargetConditionConfig(_ObsConditionConfig):
     """A target cell's array or categorical .obs column."""

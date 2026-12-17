@@ -11,7 +11,13 @@ from sckitflow.core.coupling import ExactCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Matcher, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule, GroupCondition, SourceCondition, TargetCondition
+from sckitflow.data import (
+    DataManagerConfig,
+    FlowDataModule,
+    GroupConditionConfig,
+    SourceConditionConfig,
+    TargetConditionConfig,
+)
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
@@ -49,9 +55,9 @@ def _data(**kwargs) -> DataManagerConfig:
         "control": {"drug": "control"},
         "match_on": ("cell_line",),
         "conditions": {
-            "drug": GroupCondition(columns=("drug",), encoding="drug"),
-            "voltage": SourceCondition(VOLTAGE),
-            "panel": SourceCondition(A.obs["panel"], encoding=PANEL),
+            "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
+            "voltage": SourceConditionConfig(VOLTAGE),
+            "panel": SourceConditionConfig(A.obs["panel"], encoding=PANEL),
         },
     }
     return DataManagerConfig(**(defaults | kwargs))
@@ -109,14 +115,14 @@ def test_an_obs_column_is_encoded_per_row():
 
 def test_two_names_may_read_one_array():
     ctrl, pert = _panels()
-    data = _data(conditions={"voltage": SourceCondition(VOLTAGE), "again": SourceCondition(VOLTAGE)})
+    data = _data(conditions={"voltage": SourceConditionConfig(VOLTAGE), "again": SourceConditionConfig(VOLTAGE)})
     assert data.build().get_data_dimensionalities([ctrl, pert]).condition_continuous_dims == {"voltage": 2, "again": 2}
 
 
 def test_an_obs_column_may_be_encoded_by_a_table():
     ctrl, pert = _panels()
     ctrl.uns["panel"] = {"v0": np.array([1.0, 2.0, 3.0]), "v1": np.array([4.0, 5.0, 6.0])}
-    data = _data(conditions={**_data().conditions, "panel": SourceCondition(A.obs["panel"], encoding="panel")})
+    data = _data(conditions={**_data().conditions, "panel": SourceConditionConfig(A.obs["panel"], encoding="panel")})
     parts = data.build()._selection([ctrl, pert]).adatas
     encoded = parts[0].obsm["_sckitflow_panel"]
     assert encoded.dtype == np.float32
@@ -128,7 +134,7 @@ def test_a_target_obs_column_is_read_only_where_the_targets_are():
     pert.obs["plate"] = np.where(np.arange(pert.n_obs) % 3, "p1", "p0")
     ctrl.obs["plate"] = None  # the controls' plate is not read: only the targets' cells carry this condition
     plates = OneHotEncoderConfig(categories=("p0", "p1"))
-    data = _data(conditions={**_data().conditions, "plate": TargetCondition(A.obs["plate"], encoding=plates)})
+    data = _data(conditions={**_data().conditions, "plate": TargetConditionConfig(A.obs["plate"], encoding=plates)})
     dims = data.build().get_data_dimensionalities([ctrl, pert])
     assert dims.condition_continuous_dims == {"plate": 2, "voltage": 2, "panel": 2}
 
@@ -157,7 +163,7 @@ def test_the_files_holding_sources_must_have_them():
     ("change", "message"),
     [
         (
-            {"conditions": {"drug": GroupCondition(columns=("dose",), encoding="drug")}},
+            {"conditions": {"drug": GroupConditionConfig(columns=("dose",), encoding="drug")}},
             r"`conditions` reads \['dose'\]",
         ),
         ({"control": {"dose": "0"}}, r"`control` reads \['dose'\]"),
@@ -165,8 +171,8 @@ def test_the_files_holding_sources_must_have_them():
         (
             {
                 "conditions": {
-                    "a": GroupCondition(columns=("drug",), encoding="drug"),
-                    "b": GroupCondition(columns=("drug",), encoding="drug"),
+                    "a": GroupConditionConfig(columns=("drug",), encoding="drug"),
+                    "b": GroupConditionConfig(columns=("drug",), encoding="drug"),
                 }
             },
             "several group conditions",
@@ -182,9 +188,9 @@ def test_inconsistent_configs_are_refused(change, message):
 def test_unpaired_prediction_has_no_sources_to_read_them_from():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
-    with pytest.raises(ValueError, match="Unpaired prediction.*SourceCondition"):
+    with pytest.raises(ValueError, match="Unpaired prediction.*SourceConditionConfig"):
         predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control={})
-    with pytest.raises(ValueError, match="Unpaired prediction.*SourceCondition"):
+    with pytest.raises(ValueError, match="Unpaired prediction.*SourceConditionConfig"):
         model.manager.get_eval_loader([ctrl, pert], control={})
 
 
@@ -225,8 +231,8 @@ def test_obs_conditions_only_read_their_own_rows(table):
     ctrl.obs["plate"] = None
     data = _data(
         conditions={
-            "panel": SourceCondition(A.obs["panel"], encoding="panels" if table else PANEL),
-            "plate": TargetCondition(A.obs["plate"], encoding=PANEL),
+            "panel": SourceConditionConfig(A.obs["panel"], encoding="panels" if table else PANEL),
+            "plate": TargetConditionConfig(A.obs["plate"], encoding=PANEL),
         },
     ).build()
     ctrl.uns["panels"] = {"v0": np.array([1, 0]), "v1": np.array([0, 1])}
@@ -250,7 +256,7 @@ def test_pair_override_only_encodes_selected_source_rows():
     assert batch["source_condition_data"]["panel"].shape[1] == 2
 
 
-@pytest.mark.parametrize("cls", [SourceCondition, TargetCondition])
+@pytest.mark.parametrize("cls", [SourceConditionConfig, TargetConditionConfig])
 def test_obs_encoding_is_required_only_for_columns(cls):
     with pytest.raises(ValueError, match="requires an encoding"):
         cls(A.obs["panel"])
@@ -261,17 +267,24 @@ def test_obs_encoding_is_required_only_for_columns(cls):
 def test_conditions_namespace_and_spec_round_trip():
     from sckitflow.data import conditions
 
-    assert conditions.SourceCondition is SourceCondition
-    assert conditions.TargetCondition is TargetCondition
-    assert conditions.GroupCondition is GroupCondition
-    config = _data(conditions={**_data().conditions, "dose": conditions.TargetCondition(A.obsm["dose"])})
-    assert DataManagerConfig.from_spec(config.to_spec()) == config
+    assert conditions.SourceConditionConfig is SourceConditionConfig
+    assert conditions.TargetConditionConfig is TargetConditionConfig
+    assert conditions.GroupConditionConfig is GroupConditionConfig
+    config = _data(conditions={**_data().conditions, "dose": conditions.TargetConditionConfig(A.obsm["dose"])})
+    spec = config.to_spec()
+    assert {name: c["type"] for name, c in spec["conditions"].items()} == {
+        "drug": "sckitflow.condition.group",
+        "voltage": "sckitflow.condition.source",
+        "panel": "sckitflow.condition.source",
+        "dose": "sckitflow.condition.target",
+    }
+    assert DataManagerConfig.from_spec(spec) == config
 
 
 @pytest.mark.parametrize("operation", ["get_data_dimensionalities", "get_eval_loader", "get_dataloaders"])
 def test_missing_source_cells_fail_before_reading_conditions(operation):
     _, pert = _panels()
-    with pytest.raises(ValueError, match="no source cells.*SourceCondition"):
+    with pytest.raises(ValueError, match="no source cells.*SourceConditionConfig"):
         getattr(_data().build(), operation)(pert)
 
 

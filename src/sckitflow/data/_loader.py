@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     # StepData lives in ``core`` (which imports ``data``); import it for typing only to avoid a
     # runtime import cycle. At runtime we build the plain dict directly (see ``_STEP_DATA_KEYS``).
     from sckitflow.core._types import StepData
-    from sckitflow.data.conditions import GroupCondition
+    from sckitflow.data.conditions import GroupConditionConfig
     from sckitflow.data.schemas import CouplingDataSchema
 
 # The kwargs contract for these loaders is :class:`~sckitflow.data._manager.LoaderKwargs` -- declared
@@ -145,7 +145,7 @@ class _StepDataBridge:
         *,
         group_cols: Sequence[str] = (),
         match_on: Sequence[str] = (),
-        group_conditions: Mapping[str, GroupCondition] | None = None,
+        group_conditions: Mapping[str, GroupConditionConfig] | None = None,
         coupling_schema: CouplingDataSchema | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
@@ -451,8 +451,8 @@ class Loader(_StepDataBridge):
     :param match_on: The group columns a control shares with the targets it is drawn for.
     :type match_on: class: `Sequence[str]`
 
-    :param group_conditions: ``{name: GroupCondition}`` encoded once per group into ``target_group_data``.
-    :type group_conditions: class: `Mapping[str, GroupCondition] | None`
+    :param group_conditions: ``{name: GroupConditionConfig}`` encoded once per group into ``target_group_data``.
+    :type group_conditions: class: `Mapping[str, GroupConditionConfig] | None`
 
 
     :param coupling_schema: The optional coupling schema. When provided, its linear
@@ -534,7 +534,7 @@ class Loader(_StepDataBridge):
         *,
         group_cols: Sequence[str] = (),
         match_on: Sequence[str] = (),
-        group_conditions: Mapping[str, GroupCondition] | None = None,
+        group_conditions: Mapping[str, GroupConditionConfig] | None = None,
         coupling_schema: CouplingDataSchema | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
@@ -721,7 +721,7 @@ class EvalLoader(_StepDataBridge):
         *,
         group_cols: Sequence[str] = (),
         match_on: Sequence[str] = (),
-        group_conditions: Mapping[str, GroupCondition] | None = None,
+        group_conditions: Mapping[str, GroupConditionConfig] | None = None,
         target_sample_rep: Rep,
         source_sample_rep: Rep | None = None,
         response_covs: Collection[Rep] = (),

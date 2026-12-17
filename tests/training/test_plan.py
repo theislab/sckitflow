@@ -56,7 +56,6 @@ def _dims() -> DataDimensions:
         condition_continuous_dims=None,
         response_reps_dims=None,
         response_continuous_dims=None,
-        groups_reps_dims={},
         source_lin_dim=None,
         source_quad_dim=None,
         target_lin_dim=None,

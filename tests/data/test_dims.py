@@ -35,12 +35,12 @@ def test_the_dimensions_read_shapes_not_data():
     dims = (
         DataManagerConfig(
             target_sample_rep=A.obsm["X_pca"],
-            categorical_conditions={"drug": ("drug",)},
-            categorical_reps={"drug": "drug"},
-            target_cell_conditions=(A.obsm["dose"],),
-            control_values_dict={"drug": "control"},
-            groups=("cell_line",),
-            groups_encoding={"cell_line": OneHotEncoderConfig(categories=("x", "y"))},
+            group_by=("cell_line", "drug"),
+            control={"drug": "control"},
+            match_on=("cell_line",),
+            group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
+            encodings={"cell_line": OneHotEncoderConfig(categories=("x", "y")), "drug": "drug"},
+            target_obs_conditions={"dose": A.obsm["dose"]},
             rep_lin=A.obsm["X_pca"],
             source_rep_quad=A.obsm["X_quad"],
             target_rep_quad=A.obsm["X_quad"],
@@ -51,8 +51,7 @@ def test_the_dimensions_read_shapes_not_data():
 
     assert dims.state_dim == 8 and dims.source_lin_dim == dims.target_lin_dim == 8
     assert dims.source_quad_dim == dims.target_quad_dim == 3
-    assert dims.condition_reps_dims == {"drug": 5} and dims.condition_continuous_dims == {"dose": 1}
-    assert dims.groups_reps_dims == {"cell_line": 2}
+    assert dims.condition_reps_dims == {"cell_line": 2, "drug": 5} and dims.condition_continuous_dims == {"dose": 1}
 
 
 def test_a_missing_rep_names_the_file_and_the_field():

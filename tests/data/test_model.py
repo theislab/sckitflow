@@ -14,6 +14,7 @@ from sckitflow import Model, ModelConfig
 from sckitflow.core.methods.inference._ode import ODEInferenceConfig
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
+from sckitflow.data._conditions import encode
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.data._manager import DataManagerConfig
@@ -23,10 +24,10 @@ from .conftest import CELL_LINES
 
 SCHEMA = DataManagerConfig(
     target_sample_rep=A.X,
-    categorical_conditions={"drug": ("drug",)},
-    categorical_reps={"drug": "drug"},
-    groups=("cell_line",),
-    groups_encoding={"cell_line": OneHotEncoderConfig(categories=tuple(CELL_LINES))},
+    group_by=("cell_line", "drug"),
+    match_on=("cell_line",),
+    group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
+    encodings={"cell_line": OneHotEncoderConfig(categories=tuple(CELL_LINES)), "drug": "drug"},
     split_by="split",
 )
 SPEC = ModelConfig(
@@ -48,7 +49,7 @@ def test_model_round_trips(tmp_path, adata_small: AnnData):
     model.save_pretrained(tmp_path)
     document = json.loads((tmp_path / "config.json").read_text())
     assert document["type"] == "sckitflow.model" and document["data"]["split_by"] == "split"
-    assert document["data"]["groups_encoding"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
+    assert document["data"]["encodings"]["cell_line"]["type"] == "sckitflow.group_encoder.one_hot"
     assert "library_name: sckitflow" in (tmp_path / "README.md").read_text()
 
     loaded = Model.from_pretrained(tmp_path, adata)
@@ -116,12 +117,11 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
     without_first = adata_small[adata_small.obs["cell_line"] != first].copy()
 
     def encodings(model: Model) -> dict:
-        schema = model.manager.groups_data_schema
+        cfg = model.manager.config
         return {
-            line: schema.categorical_data(pd.DataFrame({"cell_line": [line]}), without_first.uns)
-            .extract_reps()
-            .mapping["cell_line"]
-            .tolist()
+            line: encode(
+                pd.DataFrame({"cell_line": [line]}), {"cell_line": ("cell_line",)}, cfg.encodings, without_first.uns
+            )["cell_line"].tolist()
             for line in rest
         }
 
@@ -129,7 +129,7 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
     trained.save_pretrained(tmp_path)
     reloaded = Model.from_pretrained(tmp_path, _split(without_first))
     assert encodings(reloaded) == encodings(trained)
-    assert reloaded.dims.groups_reps_dims == trained.dims.groups_reps_dims
+    assert reloaded.dims.condition_reps_dims == trained.dims.condition_reps_dims
 
 
 def test_predict_needs_an_inference_method(adata_small: AnnData):

@@ -33,11 +33,11 @@ def _split_files() -> tuple[AnnData, AnnData]:
 def _manager():
     return DataManagerConfig(
         target_sample_rep=A.obsm["X_pca"],
-        categorical_conditions={"drug": ("drug",)},
-        categorical_reps={"drug": "drug"},
-        control_values_dict={"drug": "control"},
-        groups=("cell_line",),
-        groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
+        group_by=("cell_line", "drug"),
+        control={"drug": "control"},
+        match_on=("cell_line",),
+        group_conditions={"cell_line": ("cell_line",), "drug": ("drug",)},
+        encodings={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1")), "drug": "drug"},
         source_rep_quad=A.obsm["X_src"],
         target_rep_quad=A.obsm["X_tgt"],
     ).build()

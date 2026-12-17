@@ -26,7 +26,7 @@ DRUG_DIM, LINE_DIM, COND_DIM, TGT_DIM, REP_DIM = 4, 3, 6, 2, 9
 
 @pytest.fixture
 def loader_adata() -> AnnData:
-    """Small deterministic AnnData: groups=source_split, condition=drugA, + continuous covs and an obsm rep."""
+    """Small deterministic AnnData: group_by=(source_split, drugA), + per-obs covs and an obsm rep."""
     rng = np.random.default_rng(0)
     rows = [(line, drug) for line in LINES for drug in DRUGS for _ in range(CELLS_PER_COMBO)]
     obs = pd.DataFrame(rows, columns=["source_split", "drugA"]).astype("category")
@@ -51,12 +51,12 @@ def loader_adata() -> AnnData:
 def _dm(**overrides) -> DataManager:
     base = {
         "target_sample_rep": A.X,
-        "categorical_conditions": {"drug": ("drugA",)},
-        "categorical_reps": {"drug": "drug"},
-        "target_cell_conditions": [A.obsm["Xcond"]],
-        "groups": ("source_split",),
-        "groups_reps": {"source_split": "source_split"},
-        "control_values_dict": {"drug": "control"},
+        "group_by": ("source_split", "drugA"),
+        "control": {"drugA": "control"},
+        "match_on": ("source_split",),
+        "group_conditions": {"source_split": ("source_split",), "drug": ("drugA",)},
+        "encodings": {"source_split": "source_split", "drug": "drug"},
+        "target_obs_conditions": {"Xcond": A.obsm["Xcond"]},
         "target_continuous_covs": [A.obsm["ytgt"]],
     }
     base.update(overrides)
@@ -82,7 +82,7 @@ class TestLoaderStepDataMapping:
         assert batches, "loader must yield at least one batch"
         for sd in batches:
             grp = sd["target_group_data"]["source_split"]
-            drug = sd["target_group_data"]["drug"]  # categorical conditions describe the group too
+            drug = sd["target_group_data"]["drug"]  # every group condition describes the group
             # (1, c, d): one row, broadcast to every observation of the batch. `c` is the columns mapped to the
             # realm -- 1 here -- and is the axis the `SetEncoder` pools over.
             assert grp.shape == (1, 1, LINE_DIM)
@@ -125,10 +125,10 @@ class TestLoaderStepDataMapping:
             assert all(np.any(np.all(np.isclose(ad.layers["counts"], r), axis=1)) for r in rows)
 
     def test_continuous_covariates_from_layers(self, loader_adata):
-        """A continuous covariate in a layer streams per cell, keyed by its layer name."""
+        """A per-obs condition in a layer streams per cell, keyed by its condition name."""
         ad = loader_adata
         ad.layers["dose"] = ad.X * 2.0
-        sd = next(iter(_loader(ad, _dm(target_cell_conditions=[A.layers["dose"]]))))
+        sd = next(iter(_loader(ad, _dm(target_obs_conditions={"dose": A.layers["dose"]}))))
         dose = sd["target_condition_data"]["dose"]
         assert dose.shape == (sd["target_state"].shape[0], ad.n_vars)
         assert all(np.any(np.all(np.isclose(ad.layers["dose"], r), axis=1)) for r in dose.numpy())
@@ -562,7 +562,7 @@ class TestGroupEncoding:
         "encoder", [LabelEncoderConfig(classes=("s0", "s1")), OneHotEncoderConfig(categories=("s0", "s1"))]
     )
     def test_each_group_gets_its_own_code(self, loader_adata, encoder):
-        dm = _dm(groups_reps=None, groups_encoding={"source_split": encoder})
+        dm = _dm(encodings={"source_split": encoder, "drug": "drug"})
         codes = {
             split: next(iter(_loader(loader_adata, dm, primary_weights={(split, "d0"): 1.0})))["target_group_data"][
                 "source_split"
@@ -571,4 +571,4 @@ class TestGroupEncoding:
         }
         assert not torch.equal(codes["s0"], codes["s1"])
         dims = dm.get_data_dimensionalities(loader_adata)
-        assert codes["s0"].shape[-1] == dims.groups_reps_dims["source_split"]
+        assert codes["s0"].shape[-1] == dims.condition_reps_dims["source_split"]

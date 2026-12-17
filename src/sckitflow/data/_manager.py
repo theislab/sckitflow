@@ -311,7 +311,6 @@ class DataManager:
             response_continuous_dims={
                 rep_key(c): width(c, "targets", "target_continuous_covs") for c in (cfg.target_continuous_covs or ())
             },
-            groups_reps_dims={},
             source_lin_dim=lin,
             source_quad_dim=width(cfg.source_rep_quad, "sources", "source_rep_quad")
             if cfg.source_rep_quad is not None

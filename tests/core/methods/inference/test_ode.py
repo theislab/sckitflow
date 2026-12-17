@@ -37,11 +37,10 @@ def dims() -> DataDimensions:
     return DataDimensions(
         state_dim=4,
         feature_names=pd.Index([f"f{i}" for i in range(4)]),
-        condition_reps_dims={"cond": 3},
+        condition_reps_dims={"cond": 3, "group": 2},
         condition_continuous_dims=None,
         response_reps_dims=None,
         response_continuous_dims=None,
-        groups_reps_dims={"group": 2},
         source_lin_dim=None,
         source_quad_dim=None,
         target_lin_dim=None,

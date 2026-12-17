@@ -101,9 +101,8 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         # We build the optional condition encoder; condition modeling is only allowed when the configurations
         # for the set encoder are provided. An unconditional field will be instead modeled otherwise.
         if cfg.condition_encoder is not None:
-            # Groups reach the condition dict as categorical encodings, next to the categorical conditions.
             field_dict[CONDITION_ENCODER_KEY] = cfg.condition_encoder.build(
-                categorical_dims={**(dims.groups_reps_dims or {}), **(dims.condition_reps_dims or {})},
+                categorical_dims=dims.condition_reps_dims or {},
                 continuous_dims=dims.condition_continuous_dims or {},
             )
             # We update the list of conditioning signals' dimensionality with the condition encoder's output dimension.

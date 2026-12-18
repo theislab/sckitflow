@@ -134,13 +134,11 @@ def _select_indices(
 
 
 def _row_cdf(plan: torch.Tensor) -> torch.Tensor:
-    """Cumulative row masses, which need not be uniform for unbalanced plans."""
     dtype = torch.float32 if plan.device.type == "mps" else torch.float64
     return plan.sum(1, dtype=dtype).cumsum(0)
 
 
 def _column_cdf(plan: torch.Tensor, src: torch.Tensor) -> torch.Tensor:
-    """Cumulative column masses within each selected row."""
     # Advanced indexing copies the rows, so reuse that buffer for the CDF.
     return plan[src].cumsum_(1)
 

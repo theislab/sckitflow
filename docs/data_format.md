@@ -23,7 +23,9 @@ to match populations across sides. Only inputs in `conditions` reach the model.
 
 Each key in `conditions` names an input to the model. Put the encoding next to the columns it applies to.
 Group conditions and categorical `.obs` columns require an encoder with a fixed vocabulary or the key of
-an `.uns` table mapping each value to a vector. Arrays already contain the model inputs and take no encoding.
+an `.uns` table mapping each value to a vector.
+Use `A.uns["drug_embedding"]` or the string `"drug_embedding"`. Both save the same key in the spec.
+Arrays already contain the model inputs and take no encoding.
 
 ```python
 from anndata.acc import A
@@ -37,7 +39,7 @@ config = DataManagerConfig(
     conditions={
         "drug": conditions.GroupConditionConfig(
             columns=A.obs[["drug1", "drug2"]],
-            encoding="drug_embedding",
+            encoding=A.uns["drug_embedding"],
             empty_value="control",
         ),
         "dose": conditions.TargetConditionConfig(A.obsm["dose"]),

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
 import numpy as np
 import pandas as pd
+from anndata.acc import ItemAcc
 from modelbinder.registry import ComponentConfig, component
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from sckitflow.data._group_encoders import GroupEncoderConfig, GroupEncoderContext, OneHotEncoderConfig
 from sckitflow.data._utils import ObsColumn, ObsConditionField, is_obs_column
@@ -30,12 +31,23 @@ def _encode(frame: pd.DataFrame, name: str, encoding: str | GroupEncoderConfig, 
     return data.extract_reps().mapping[name]
 
 
+def _encoding_key(value: Any) -> Any:
+    if isinstance(value, ItemAcc):
+        if value.scope is not None or len(value.path) != 1:
+            raise ValueError(f"Expected a top-level A.uns[key] for encoding, got {value!r}.")
+        return value.path[0]
+    return value
+
+
+_Encoding = Annotated[str, BeforeValidator(_encoding_key)] | GroupEncoderConfig
+
+
 @component("sckitflow.condition.group")
 class GroupConditionConfig(ComponentConfig):
-    """One set per batch. Each column belongs to a target group. The encoding is an .uns key or an encoder."""
+    """One set per batch. Each column belongs to a target group. The encoding is A.uns[key], a string key or an encoder."""
 
     columns: tuple[ObsColumn, ...] = Field(min_length=1)
-    encoding: str | GroupEncoderConfig
+    encoding: _Encoding
 
     empty_value: str | int | float | bool | None = None
 
@@ -58,11 +70,9 @@ class GroupConditionConfig(ComponentConfig):
 
 class _ObsConditionConfig(ComponentConfig):
     ref: ObsConditionField
-    encoding: str | GroupEncoderConfig | None = None
+    encoding: _Encoding | None = None
 
-    def __init__(
-        self, ref: ObsConditionField, *, encoding: str | GroupEncoderConfig | None = None, **kwargs: Any
-    ) -> None:
+    def __init__(self, ref: ObsConditionField, *, encoding: _Encoding | ItemAcc | None = None, **kwargs: Any) -> None:
         super().__init__(ref=ref, encoding=encoding, **kwargs)
 
     @model_validator(mode="after")

@@ -9,7 +9,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import GroupConditionConfig
+from sckitflow.data import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
     GroupEncoderConfig,
@@ -28,6 +28,21 @@ ALL_ENCODERS = [
     Log1pTransformerConfig(),
     AffineTransformerConfig(scale=2.0, shift=1.0),
 ]
+
+
+@pytest.mark.parametrize("condition", [GroupConditionConfig, SourceConditionConfig, TargetConditionConfig])
+def test_uns_encoding_round_trip(condition):
+    args = {"columns": A.obs[["drug"]]} if condition is GroupConditionConfig else {"ref": A.obs["drug"]}
+    config = condition(**args, encoding=A.uns["embeddings"])
+    assert config.encoding == "embeddings"
+    assert config.to_spec() == condition(**args, encoding="embeddings").to_spec()
+    assert condition.from_spec(config.to_spec()) == config
+
+
+@pytest.mark.parametrize("ref", [A.uns["nested"]["table"], A.uns["other"].AD.uns["table"]])
+def test_nested_encoding_is_rejected(ref):
+    with pytest.raises(ValueError, match="top-level"):
+        GroupConditionConfig(columns=A.obs[["drug"]], encoding=ref)
 
 
 class TestVocabularyIsExplicit:

@@ -27,7 +27,7 @@ DRUG_DIM, LINE_DIM, COND_DIM, TGT_DIM, REP_DIM = 4, 3, 6, 2, 9
 
 @pytest.fixture
 def loader_adata() -> AnnData:
-    """Small deterministic AnnData: group_by=(source_split, drugA), + per-obs covs and an obsm rep."""
+    """Small deterministic AnnData: target_group_by=(source_split, drugA), + per-obs covs and an obsm rep."""
     rng = np.random.default_rng(0)
     rows = [(line, drug) for line in LINES for drug in DRUGS for _ in range(CELLS_PER_COMBO)]
     obs = pd.DataFrame(rows, columns=["source_split", "drugA"]).astype("category")
@@ -52,8 +52,8 @@ def loader_adata() -> AnnData:
 def _dm(**overrides) -> DataManager:
     base = {
         "target_sample_rep": A.X,
-        "group_by": ("source_split", "drugA"),
-        "control": {"drugA": "control"},
+        "target_group_by": ("source_split", "drugA"),
+        "source": {"drugA": "control"},
         "match_on": ("source_split",),
         "conditions": {
             "source_split": GroupConditionConfig(columns=("source_split",), encoding="source_split"),
@@ -68,8 +68,8 @@ def _dm(**overrides) -> DataManager:
 
 def _loader(ad, dm, **overrides) -> Loader:
     kwargs = {
-        "primary_weights": {("s0", "d0"): 1.0},
-        "control_weights": {("s0", "control"): 1.0, ("s1", "control"): 1.0},
+        "target_weights": {("s0", "d0"): 1.0},
+        "source_weights": {("s0", "control"): 1.0, ("s1", "control"): 1.0},
         "batch_size": 8,
     }
     kwargs.update(overrides)
@@ -78,7 +78,7 @@ def _loader(ad, dm, **overrides) -> Loader:
 
 class TestLoaderStepDataMapping:
     def test_weights_select_group_and_label_gid_encoding(self, loader_adata):
-        """primary_weights pick the group; its categorical encoding is looked up by gid, one row for the batch."""
+        """target_weights pick the group; its categorical encoding is looked up by gid, one row for the batch."""
         ad = loader_adata
         loader = _loader(ad, _dm())
         batches = list(loader)
@@ -206,7 +206,7 @@ class TestLoaderIterationContract:
         assert sd["target_state"].shape == (8, ad.n_vars)
         assert sd["source_state"] is None  # nothing to pair against
         assert sd["target_condition_data"] is None and sd["target_group_data"] is None
-        assert loader.group_cols == () and loader._leaves == [()]  # one group covering every cell
+        assert loader.group_cols == ()  # one group covering every cell
         assert list(ad.obs.columns) == before  # the caller's obs gains no column
 
 
@@ -225,10 +225,10 @@ class TestSourceAlignment:
         """Unpaired (generate-from-noise) batches have no source to align."""
         assert _loader(loader_adata, _dm())._align_source(None, 4) is None
 
-    def test_zero_matched_controls_raise(self, loader_adata):
-        """A group with no matched control has nothing to flow from -- that is a data problem, not a 0-row batch."""
+    def test_zero_matched_sources_raise(self, loader_adata):
+        """A group with no matched source has nothing to flow from -- that is a data problem, not a 0-row batch."""
         loader = _loader(loader_adata, _dm())
-        with pytest.raises(ValueError, match="zero control observations"):
+        with pytest.raises(ValueError, match="zero source observations"):
             loader._align_source(torch.empty(0, 7), 4)
 
 
@@ -282,7 +282,7 @@ class TestLeafEncoding:
     def test_group_requires_a_single_representative_row(self):
         condition = GroupConditionConfig(columns=("drug",), encoding="drug")
         with pytest.raises(ValueError, match="one representative row.*got 2"):
-            condition.encode("drug", pd.DataFrame({"drug": ["a", "b"]}), {}, {})
+            condition.encode("drug", pd.DataFrame({"drug": ["a", "b"]}), {})
 
     @pytest.mark.parametrize("pooling", ["mean", "sum"])
     def test_a_group_row_feeds_the_set_encoder_for_any_realm_width(self, pooling):
@@ -306,7 +306,7 @@ class TestLeafEncoding:
         for n_cols in (1, 2, 3):
             columns = tuple(f"drug{i}" for i in range(n_cols))
             condition = GroupConditionConfig(columns=columns, encoding=OneHotEncoderConfig(categories=("a", "b", "c")))
-            row = torch.as_tensor(condition.encode("drug", pd.DataFrame([dict.fromkeys(columns, "a")]), {}, {})).float()
+            row = torch.as_tensor(condition.encode("drug", pd.DataFrame([dict.fromkeys(columns, "a")]), {})).float()
             assert tuple(row.shape) == (1, n_cols, dim), f"set axis lost for c={n_cols}"
             assert tuple(encoder({"drug": row}).shape) == (1, out_dim), f"batch axis lost for c={n_cols}"
 
@@ -379,8 +379,8 @@ class TestLoaderCouplingStreaming:
             ad,
             _dm(),
             coupling_schema=schema,
-            primary_weights={("s0", "d0"): 1.0},
-            control_weights={("s0", "control"): 1.0},
+            target_weights={("s0", "d0"): 1.0},
+            source_weights={("s0", "control"): 1.0},
             **overrides,
         )
 
@@ -467,8 +467,8 @@ class TestLoaderCouplingStreaming:
                     loader_adata,
                     _dm(),
                     coupling_schema=schema,
-                    primary_weights={("s0", "d0"): 1.0},
-                    control_weights=None,
+                    target_weights={("s0", "d0"): 1.0},
+                    source_weights=None,
                 )
             )
         )
@@ -501,8 +501,8 @@ class TestEvalLoaderNeverStreamsCoupling:
         el = EvalLoader(
             loader_adata,
             **_dm()._loader_schema,  # note: shared schema, not `_training_loader_schema`
-            primary_weights={("s0", "d0"): 1.0},
-            control_weights={("s0", "control"): 1.0},
+            target_weights={("s0", "d0"): 1.0},
+            source_weights={("s0", "control"): 1.0},
         )
         for sd, _leaf in el:
             assert sd["target_coupling_lin"] is None
@@ -525,7 +525,7 @@ class TestGroupEncoding:
             }
         )
         codes = {
-            split: next(iter(_loader(loader_adata, dm, primary_weights={(split, "d0"): 1.0})))["target_group_data"][
+            split: next(iter(_loader(loader_adata, dm, target_weights={(split, "d0"): 1.0})))["target_group_data"][
                 "source_split"
             ][0]
             for split in ("s0", "s1")

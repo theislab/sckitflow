@@ -33,8 +33,8 @@ def _split_files() -> tuple[AnnData, AnnData]:
 def _manager():
     return DataManagerConfig(
         target_sample_rep=A.obsm["X_pca"],
-        group_by=("cell_line", "drug"),
-        control={"drug": "control"},
+        target_group_by=("cell_line", "drug"),
+        source={"drug": "control"},
         match_on=("cell_line",),
         conditions={
             "cell_line": GroupConditionConfig(

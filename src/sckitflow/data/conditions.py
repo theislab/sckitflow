@@ -11,7 +11,7 @@ from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, model_validator
 
 from sckitflow.data._group_encoders import GroupEncoderConfig, GroupEncoderContext, OneHotEncoderConfig
-from sckitflow.data._utils import ObsConditionField, is_obs_column
+from sckitflow.data._utils import ObsColumn, ObsConditionField, is_obs_column
 from sckitflow.data.containers import CategoricalData
 
 __all__ = ["GroupConditionConfig", "SourceConditionConfig", "TargetConditionConfig"]
@@ -34,7 +34,7 @@ def _encode(frame: pd.DataFrame, name: str, encoding: str | GroupEncoderConfig, 
 class GroupConditionConfig(ComponentConfig):
     """One set per batch. Each column belongs to a target group. The encoding is an .uns key or an encoder."""
 
-    columns: tuple[str, ...] = Field(min_length=1)
+    columns: tuple[ObsColumn, ...] = Field(min_length=1)
     encoding: str | GroupEncoderConfig
 
     empty_value: str | int | float | bool | None = None

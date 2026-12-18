@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from anndata.acc import AdRef
+
+from sckitflow.data._utils import obs_name
 
 if TYPE_CHECKING:
     from anndata import AnnData
 
-type Source = str | dict[str, str | bool | int | float]
+type SourceValue = str | bool | int | float
+type Source = str | AdRef | Mapping[str | AdRef, SourceValue]
+
+
+def normalize_source(source: Source | None) -> str | dict[str, SourceValue] | None:
+    """Accept the same source forms in a schema and in a prediction override."""
+    if source is None:
+        return None
+    if not isinstance(source, Mapping):
+        return obs_name(source)
+    values = {obs_name(key): value for key, value in source.items()}
+    if len(values) != len(source):
+        raise ValueError("A source selector cannot name the same column twice.")
+    return values
 
 
 @dataclass(frozen=True)
@@ -74,5 +91,5 @@ class Population:
         return dict.fromkeys(eligible.values(), 1.0)
 
 
-def selector_values(source: Source | None) -> dict:
+def selector_values(source: str | dict[str, SourceValue] | None) -> dict:
     return {source: True} if isinstance(source, str) else ({} if source is None else source)

@@ -31,11 +31,15 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 config = DataManagerConfig(
     target_sample_rep=A.X,
-    target_group_by=("drug1", "drug2"),
-    source={"drug1": "control", "drug2": "control"},
-    match_on=("cell_line",),
+    target_group_by=(A.obs["drug1"], A.obs["drug2"]),
+    source={A.obs["drug1"]: "control", A.obs["drug2"]: "control"},
+    match_on=(A.obs["cell_line"],),
     conditions={
-        "drug": conditions.GroupConditionConfig(columns=("drug1", "drug2"), encoding="drug_embedding", empty_value="control"),
+        "drug": conditions.GroupConditionConfig(
+            columns=(A.obs["drug1"], A.obs["drug2"]),
+            encoding="drug_embedding",
+            empty_value="control",
+        ),
         "dose": conditions.TargetConditionConfig(A.obsm["dose"]),
         "voltage": conditions.SourceConditionConfig(
             A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
@@ -74,9 +78,9 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 pooled = DataManagerConfig(
     target_sample_rep=A.X,
-    target_group_by=("drug",),
-    source={"drug": "control"},
-    match_on=("cell_line",),
+    target_group_by=(A.obs["drug"],),
+    source={A.obs["drug"]: "control"},
+    match_on=(A.obs["cell_line"],),
     conditions={
         "voltage": conditions.SourceConditionConfig(
             A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
@@ -94,10 +98,10 @@ Omit the `conditions` entry to pool the cells without providing voltage to the m
 ```python
 separate = DataManagerConfig(
     target_sample_rep=A.X,
-    source_group_by=("voltage",),
-    target_group_by=("drug",),
-    source={"drug": "control"},
-    match_on=("cell_line",),
+    source_group_by=(A.obs["voltage"],),
+    target_group_by=(A.obs["drug"],),
+    source={A.obs["drug"]: "control"},
+    match_on=(A.obs["cell_line"],),
 )
 ```
 
@@ -157,7 +161,11 @@ data:
 
 ## Selecting sources
 
-A boolean `source` column marks source cells directly. A mapping selects rows satisfying
+Use `source=A.obs["is_control"]` to select rows where the boolean column is true.
+You can also use `A.obs[...]` for grouping, matching, split labels and group condition columns.
+These arguments accept plain names too. Saved specs and YAML use the column names.
+
+A mapping selects rows satisfying
 all listed equalities. Other rows are targets. Omit `source` to generate from noise.
 For explicit comparisons, prepare a common comparison column and include it in `match_on`.
 

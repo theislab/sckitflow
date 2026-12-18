@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from anndata import AnnData
+from anndata.acc import A
 
-from sckitflow.data import DataManager, DataManagerConfig
+from sckitflow.data import DataManager, DataManagerConfig, GroupConditionConfig
 
 
 def cells(**columns):
@@ -136,8 +137,6 @@ def test_split_selects_original_files_and_eval_group_size():
 
 
 def test_condition_encoding_is_independent_of_role():
-    from sckitflow.data import GroupConditionConfig
-
     adata = cells(src=[True, False, False], drug=["vehicle", "vehicle", "treated"])
     adata.uns["drug"] = {"treated": np.ones(2)}
     dm = DataManager(
@@ -147,3 +146,52 @@ def test_condition_encoding_is_independent_of_role():
     )
     sizes = {key: batch["target_group_data"]["drug"].shape[1] for batch, key in dm.get_eval_loader(adata)}
     assert sizes == {("treated",): 1, ("vehicle",): 0}
+
+
+def test_obs_accessors_round_trip_as_column_names():
+    adata = cells(
+        is_control=[True] * 4 + [False] * 4,
+        donor="a",
+        run="r",
+        drug=["ctrl"] * 4 + ["D"] * 4,
+        split=["all"] * 4 + ["train"] * 4,
+    )
+    adata.uns["drug"] = {"D": np.ones(2)}
+    dm = DataManager(
+        source=A.obs["is_control"],
+        source_group_by=[A.obs["run"]],
+        target_group_by=[A.obs["drug"]],
+        match_on=[A.obs["donor"]],
+        split_by=A.obs["split"],
+        conditions={"drug": GroupConditionConfig(columns=[A.obs["drug"]], encoding="drug")},
+    )
+    spec = dm.config.to_spec()
+    assert spec["source"] == "is_control"
+    assert spec["conditions"]["drug"]["columns"] == ["drug"]
+    restored = DataManagerConfig.from_spec(spec).build()
+    assert restored.source_partition_cols == ("is_control", "split", "donor", "run")
+    assert restored.target_partition_cols == ("is_control", "split", "donor", "drug")
+    batch = next(iter(restored.get_dataloaders(adata, batch_size=4)["train"]))
+    assert (batch["source_state"] < 4).all() and (batch["target_state"] >= 4).all()
+    for selector in (A.obs["is_control"], {A.obs["drug"]: "ctrl"}):
+        [(batch, key)] = restored.get_eval_loader(adata, source=selector, split="train")
+        assert key == ("a", "D")
+        assert batch["n_obs"] == 4
+    assert DataManager(source={A.obs["drug"]: "ctrl"}).config.to_spec()["source"] == {"drug": "ctrl"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"source": A.var["x"]}, {"source": {A.var["x"]: True}}, {"target_group_by": [A.obsm["x"]]}, {"split_by": A.X}],
+)
+def test_sampling_columns_require_obs(kwargs):
+    with pytest.raises(ValueError, match=r"A\.obs"):
+        DataManager(**kwargs)
+
+
+def test_accessor_must_be_boolean_and_unambiguous():
+    adata = cells(flag=["yes", "no"])
+    with pytest.raises(TypeError, match="boolean"):
+        DataManager(source=A.obs["flag"]).get_eval_loader(adata)
+    with pytest.raises(ValueError, match="same column twice"):
+        DataManager(source={A.obs["flag"]: "yes", "flag": "no"})

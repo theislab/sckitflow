@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 from anndata.acc import A, AdRef, LayerAcc, MultiAcc
+from pydantic import BeforeValidator
 from pydantic_core import core_schema
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
 
@@ -24,6 +25,8 @@ __all__ = [
     "Rep",
     "RepField",
     "ObsConditionField",
+    "ObsColumn",
+    "obs_name",
     "is_obs_column",
     "rep_key",
 ]
@@ -65,6 +68,18 @@ RepField = Annotated[Rep, _RepSchema()]
 def is_obs_column(ref: Any) -> bool:
     """Whether ``ref`` is an ``.obs`` column, ``A.obs[col]``."""
     return isinstance(ref, AdRef) and ref.acc == A.obs and isinstance(ref.idx, str)
+
+
+def obs_name(value: str | AdRef) -> str:
+    """Resolve a sampling column to its name, keeping saved specs independent of accessors."""
+    if isinstance(value, str):
+        return value
+    if is_obs_column(value):
+        return value.idx
+    raise ValueError(f"Expected a column name or A.obs[column], got {value!r}.")
+
+
+ObsColumn = Annotated[str, BeforeValidator(obs_name)]
 
 
 class _ObsConditionSchema(_RepSchema):

@@ -9,7 +9,7 @@ Store rows from the same population together. Each read needs `chunk_size` conse
 eligible rows from one group. Even the shortest eligible run must fit a full chunk.
 
 Group columns define populations. Partition columns also include the fields that
-select rows, such as role and split. Adding `split_by="split"` to the
+select rows, such as role and split. Adding `split_by=A.obs["split"]` to the
 [dose-response example](example_experiments.md#dose-response-by-cell-line) gives
 these columns.
 

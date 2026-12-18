@@ -11,7 +11,7 @@ from anndata.acc import A, AdRef, ItemAcc, MultiAcc
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, field_validator, model_validator
 
-from sckitflow.data._sampling import Population, Source, selector_values
+from sckitflow.data._sampling import Population, Source, SourceValue, normalize_source, selector_values
 
 if TYPE_CHECKING:
     import torch
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._utils import (
     AnnDataLike,
+    ObsColumn,
     Rep,
     RepField,
     as_adatas,
@@ -174,10 +175,10 @@ class DataManager:
         config: DataManagerConfig | None = None,
         *,
         source: Source | None = None,
-        source_group_by: Sequence[str] = (),
-        target_group_by: Sequence[str] = (),
-        match_on: Sequence[str] = (),
-        split_by: str | None = None,
+        source_group_by: Sequence[str | AdRef] = (),
+        target_group_by: Sequence[str | AdRef] = (),
+        match_on: Sequence[str | AdRef] = (),
+        split_by: str | AdRef | None = None,
         **kwargs: Unpack[_RepresentationOptions],
     ) -> None:
         if config is not None and (
@@ -361,7 +362,7 @@ class DataManager:
         use_split: bool = False,
     ) -> _Selection:
         """Determine roles per file before reading any side-specific columns."""
-        selector = self.config.source if source is None else source
+        selector = self.config.source if source is None else normalize_source(source)
         values = selector_values(selector)
         split_by = self._split_by if use_split else None
         sources = Population(self.source_group_cols, values, split_by, True)
@@ -640,16 +641,21 @@ class DataManagerConfig(ComponentConfig):
     ``target_sample_rep``; any width. A flow cannot start from it, so it needs ``generate_from_noise=True`` and a
     source encoder (as GENOT). ``None``: the sources' state is ``target_sample_rep`` too."""
 
-    source: Source | None = None
-    """Boolean obs column or equality selector. Remaining cells are targets."""
+    source: str | dict[str, SourceValue] | None = None
+    """Boolean column (e.g. ``A.obs["is_control"]``) or equality selector. Remaining cells are targets."""
 
-    source_group_by: tuple[str, ...] = ()
+    @field_validator("source", mode="before")
+    @classmethod
+    def _normalize_source(cls, value: Source | None) -> str | dict[str, SourceValue] | None:
+        return normalize_source(value)
+
+    source_group_by: tuple[ObsColumn, ...] = ()
     """Additional columns separating source groups."""
 
-    target_group_by: tuple[str, ...] = ()
+    target_group_by: tuple[ObsColumn, ...] = ()
     """Additional columns separating target groups."""
 
-    match_on: tuple[str, ...] = ()
+    match_on: tuple[ObsColumn, ...] = ()
     """Group both sides by these columns and match equal values."""
 
     conditions: dict[str, GroupConditionConfig | SourceConditionConfig | TargetConditionConfig] = Field(
@@ -658,7 +664,7 @@ class DataManagerConfig(ComponentConfig):
     """Named model inputs. GroupConditionConfig encodes a set of group columns once per batch.
     SourceConditionConfig and TargetConditionConfig read an array or encode an .obs column per cell."""
 
-    split_by: str | None = None
+    split_by: ObsColumn | None = None
     """The `.obs` column holding the split labels, written before the data reaches a run (e.g. by a
     pipeline step). Its presence is checked when loaders are built. ``None``
     means there is no split and every non-control group trains."""

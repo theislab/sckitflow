@@ -1,8 +1,8 @@
 """Portable configs for the couplings a `Matcher` pairs a batch with.
 
-Each config only binds its fields to a coupling function, which delegates the solve to POT. Which
-solvers exist, what they accept and the couplings they return therefore depend on the installed
-POT version as well.
+Each config only binds its fields to a coupling function. Sinkhorn and unbalanced Sinkhorn are solved by
+sckitflow's fused log-domain loop in torch; the other solvers delegate to POT, so what they accept and the
+couplings they return depend on the installed POT version.
 
 There is one config per solver, holding only the fields that solver reads, so a setting it would
 ignore fails validation as an unknown field.
@@ -65,19 +65,26 @@ class _LinearCouplingConfig(CouplingConfig):
 
 @component("sckitflow.coupling.pot.exact")
 class ExactCouplingConfig(_LinearCouplingConfig):
-    """Exact linear optimal transport, POT's ``emd``."""
+    """Exact linear optimal transport, POT's ``emd``.
+
+    ``num_iter_max`` ``None`` is POT's ``numItermax=100000``, which a batch of 8192 cells per side hits every time:
+    POT then returns the permutation it has, which on real data (16 markers, cost scaled by its mean) cost 13% more
+    than the optimum, more than Sinkhorn's plan at ``reg=0.01``. With a cap it does not hit, it reaches the optimum
+    in about 26 s per batch on one CPU thread, against 4.7 s capped.
+    """
 
     method = "exact"
 
 
 class _EntropicCouplingConfig(_LinearCouplingConfig):
     reg: float = 0.5
+    # see `ot_linear_coupling`: for sinkhorn and unbalanced the mean relative marginal error, `None` is 1e-3
     stop_thr: float | None = None
 
 
 @component("sckitflow.coupling.pot.sinkhorn")
 class SinkhornCouplingConfig(_EntropicCouplingConfig):
-    """Entropic linear optimal transport, POT's ``sinkhorn``."""
+    """Entropic linear optimal transport, POT's ``sinkhorn_log`` algorithm in sckitflow's fused torch loop."""
 
     method = "sinkhorn"
 
@@ -93,7 +100,10 @@ class PartialCouplingConfig(_EntropicCouplingConfig):
 
 @component("sckitflow.coupling.pot.unbalanced")
 class UnbalancedCouplingConfig(_EntropicCouplingConfig):
-    """Entropic unbalanced linear optimal transport, POT's ``sinkhorn_knopp_unbalanced`` in the log domain."""
+    """Entropic unbalanced linear optimal transport, POT's ``sinkhorn_knopp_unbalanced`` in the log domain.
+
+    Solved by sckitflow's fused loop, as POT has no log-domain unbalanced solver.
+    """
 
     method = "unbalanced"
 

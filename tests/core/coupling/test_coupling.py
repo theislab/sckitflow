@@ -24,7 +24,7 @@ from sckitflow.core.coupling._coupling import (
     _sanitize_coupling_matrix,
     _scale_distance_matrix,
     _select_indices,
-    _sinkhorn_unbalanced_log,
+    _sinkhorn_log,
 )
 
 # The coupling functions take their settings without defaults; the configs hold those.
@@ -120,8 +120,54 @@ def test_unbalanced_coupling_matches_pots_float64_plan_on_float32_at_small_reg()
     a = torch.full((256,), 1 / 256, dtype=torch.float64)
     # POT's Sinkhorn-Knopp still solves reg 0.01 in float64, and gives an all-zero plan in float32
     expected = pot.unbalanced.sinkhorn_knopp_unbalanced(a, a, cost, 0.01, 1.0)
-    plan = _sinkhorn_unbalanced_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0)
+    # tight threshold: at the default 1e-3 the plan is off by 5e-4 of its mass, a few entries by 5%
+    plan = _sinkhorn_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0, stopThr=1e-6)
     torch.testing.assert_close(plan.double() * 256**2, expected * 256**2, atol=2e-3, rtol=0)
+
+
+def _median_cost(n_src, n_tgt, dtype=torch.float64):
+    gen = torch.Generator().manual_seed(0)
+    source, target = torch.randn(n_src, 10, generator=gen), torch.randn(n_tgt, 10, generator=gen) + 0.5
+    cost = (torch.cdist(source, target) ** 2).to(dtype)
+    return cost / cost.median()
+
+
+@pytest.mark.parametrize("reg", [0.05, 0.01])
+def test_fused_sinkhorn_is_pots_sinkhorn_log(reg):
+    cost = _median_cost(64, 80)  # not square, so the column update reads the transposed copy
+    a, b = torch.full((64,), 1 / 64, dtype=cost.dtype), torch.full((80,), 1 / 80, dtype=cost.dtype)
+    expected = pot.sinkhorn(a, b, cost, reg, method="sinkhorn_log", numItermax=100_000, stopThr=1e-13)
+    plan = _sinkhorn_log(a, b, cost, reg=reg, numItermax=100_000, stopThr=1e-12)
+    torch.testing.assert_close(plan, expected, atol=1e-12, rtol=1e-8)
+    torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-10)
+    torch.testing.assert_close(plan.sum(0), b, atol=0, rtol=1e-10)
+    torch.testing.assert_close((plan * cost).sum(), (expected * cost).sum(), atol=0, rtol=1e-10)
+
+
+def test_fused_sinkhorn_stops_at_its_threshold_on_float32(monkeypatch):
+    import sckitflow.core.coupling._coupling as coupling
+
+    steps = []
+    half_step = coupling._half_step
+    monkeypatch.setattr(coupling, "_half_step", lambda *args: steps.append(1) or half_step(*args))
+    cost = _median_cost(256, 256, torch.float32)
+    a = torch.full((256,), 1 / 256)
+    *_, plan = ot_linear_coupling(
+        source_lin=cost,  # any reps: the cost below is what the solver sees
+        target_lin=cost,
+        cost_fn=lambda *_: cost,
+        method="sinkhorn",
+        scale_cost=1.0,
+        num_iter_max=None,
+        reg=0.05,
+        generator=torch.Generator().manual_seed(0),
+        return_matrix=True,
+    )
+    # POT's float32 `stopThr=1e-9` would run all 1000 iterations; the default 1e-3 stops in a few dozen
+    assert len(steps) < 200
+    # stopped after a row update, so the rows are exact and the columns are within the threshold on average
+    torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-5)
+    assert (plan.sum(0) / a - 1).abs().mean() < 1e-3
 
 
 def _gw_costs():

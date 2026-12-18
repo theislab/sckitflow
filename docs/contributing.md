@@ -71,34 +71,11 @@ Consider enabling this option for [ruff][ruff-editors] and [biome][biome-editors
 
 ### PyTorch and Lightning checklist
 
-Before opening a PR that changes tensor code, check the following for training, validation and prediction where applicable.
-
-- **Device placement.** Let Lightning move the model and batches. Keep NumPy extraction in `to_torch_tensor`
-  free of casts and transfers. In a Lightning hook, use `self.device` for new state. Inside an operation,
-  derive temporary tensors from its inputs with `x.new_zeros(...)`, `torch.zeros_like(x)` or `device=x.device`.
-  Register persistent non-trainable tensors with `register_buffer` so they move with the module.
-- **Precision.** Set the data dtype in preprocessing and let the Trainer manage mixed precision.
-  Keep indices integral and masks boolean. For a sensitive operation, choose working precision from the
-  inputs and the accuracy it needs. Preserve float64 inputs. Document any change to the output dtype.
-- **Randomness.** Use `sckitflow._random.generators` at the step boundary and pass the generator through.
-  Allocate draws on the generator's device with the dtype of the distribution being sampled.
-- **Synchronization.** Keep reductions and indexing on device. Inspect `.item()`, `.cpu()`, `.numpy()`
-  and Python conditions on tensors in inner loops. If a stopping test needs a host decision, make its
-  frequency explicit.
-- **Tests.** Check output device and dtype as well as values. Exercise CPU and available accelerators,
-  seeded replay for sampling, and the affected precision modes. Report any untested backends in the PR.
-
-For example, the OT sampler needs at least float32 for cumulative sums. Promote once before computing
-probabilities, then allocate draws from the resulting tensor's device and dtype.
-
-```python
-plan = plan.to(dtype=torch.promote_types(plan.dtype, torch.float32))
-row_cdf = plan.sum(1).cumsum(0)
-u = torch.rand(size, device=plan.device, dtype=row_cdf.dtype, generator=generator) * row_cdf[-1]
-```
-
-See [PyTorch type promotion](https://docs.pytorch.org/docs/stable/generated/torch.promote_types.html)
-and [Lightning device placement](https://lightning.ai/docs/pytorch/stable/accelerators/accelerator_prepare.html).
+- Let Lightning place the model and batches. Register non-trainable tensor state with `register_buffer`.
+- Derive new tensors' device and dtype from inputs, e.g. `x.new_zeros(shape)`. Keep indices integral and masks boolean.
+- Let the Trainer manage mixed precision. Promote sensitive calculations only as needed and preserve float64 inputs.
+- Pass a seeded generator on the sampling device. Avoid unnecessary CPU transfers and synchronization in loops.
+- Test values, device, dtype and reproducibility on CPU and available accelerators.
 
 ### Configs that wrap a function
 

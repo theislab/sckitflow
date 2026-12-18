@@ -202,14 +202,34 @@ def test_split_only_sources_carry_builds_no_loader():
     assert set(DataManager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)) == {"train"}
 
 
-@pytest.mark.parametrize("empty_value", [0, "0"])
-def test_empty_value_matches_by_string(empty_value):
-    adata = cells(src=[True] * 4 + [False] * 8, dose=[0] * 8 + [1] * 4)
+def test_eval_validates_only_requested_split():
+    adata = cells(drug=["a", "a", "b"], split=["all", "train", "test"])
+    dm = DataManager(target_group_by=["drug"], split_by="split")
+    assert {key for _, key in dm.get_eval_loader(adata, split="test")} == {("a",), ("b",)}
+    with pytest.raises(ValueError, match="Multiple eligible partitions for target"):
+        dm.get_eval_loader(adata, split="train")
+
+
+def test_source_only_dataset_requires_targets():
+    adata = cells(src=[True] * 8, split=["train", "test"] * 4)
+    with pytest.raises(ValueError, match="No eligible target observations"):
+        DataManager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)
+
+
+@pytest.mark.parametrize(("zero", "empty_value"), [(0, 0), (0, "0"), (0.0, 0)])
+def test_empty_value_matches_numeric_or_string(zero, empty_value):
+    adata = cells(src=[True] * 4 + [False] * 8, dose=[zero] * 8 + [1] * 4)
     adata.uns["dose"] = {1: np.ones(2)}
     condition = GroupConditionConfig(columns=["dose"], encoding="dose", empty_value=empty_value)
     dm = DataManager(source="src", target_group_by=["dose"], conditions={"dose": condition})
     sizes = {key: batch["target_group_data"]["dose"].shape[1] for batch, key in dm.get_eval_loader(adata)}
     assert sizes == {(0,): 0, (1,): 1}
+
+
+def test_unpaired_loader_ignores_source_chunk_size():
+    adata = cells(drug=["a"] * 8)
+    loader = DataManager().get_dataloaders(adata, batch_size=2, source_chunk_size=4)["train"]
+    assert next(iter(loader))["target_state"].shape == (2, 1)
 
 
 def test_source_chunk_larger_than_batch():

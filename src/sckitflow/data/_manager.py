@@ -68,10 +68,13 @@ class _Selection(NamedTuple):
     @property
     def splits(self) -> list[str]:
         """Split labels with eligible targets; a label only sources carry builds no loader."""
-        names = dict.fromkeys(self.targets.labels(self.target_keys) + self.sources.labels(self.source_keys))
-        if len(names) == 0:
-            return ["train"]
-        return [name for name in names if len(self.targets.weights(self.target_keys, name)) > 0]
+        keys = self.target_keys
+        if not keys:
+            raise ValueError("No eligible target observations.")
+        names = self.targets.labels(keys)
+        if "all" in names:
+            names.extend(self.sources.labels(self.source_keys))
+        return list(dict.fromkeys(name for name in names if name != "all")) or ["train"]
 
     def loader_args(self, split: str | None, match_on: tuple[str, ...]) -> dict:
         target_weights = self.targets.weights(self.target_keys, split)

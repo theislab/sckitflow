@@ -539,11 +539,6 @@ class Loader(_StepDataBridge):
         )
         if chunk_size < 1 or source_chunk_size < 1:
             raise ValueError("Both chunk sizes must be positive.")
-        if source_preload_nchunks is None and source_chunk_size > batch_size:
-            raise ValueError(
-                f"source_chunk_size={source_chunk_size} exceeds batch_size={batch_size}; lower it or set "
-                "source_preload_nchunks."
-            )
         self._rows_per_batch = batch_size
         self._return_index = return_index
         sampler = SamplerParams(
@@ -569,6 +564,11 @@ class Loader(_StepDataBridge):
         source_stream = self._source_link(source_weights, in_memory=source_in_memory)
         stream_samplers = {}
         if source_stream is not None:
+            if source_preload_nchunks is None and source_chunk_size > batch_size:
+                raise ValueError(
+                    f"source_chunk_size={source_chunk_size} exceeds batch_size={batch_size}; lower it or set "
+                    "source_preload_nchunks."
+                )
             stream_samplers[_SOURCE] = SamplerParams(
                 batch_size=batch_size,
                 chunk_size=source_chunk_size,

@@ -76,7 +76,7 @@ class Population:
         if self.split_by is None:
             return []
         pos = self.columns.index(self.split_by)
-        return [str(k[pos]) for k in keys if k[pos] != "all"]
+        return [str(k[pos]) for k in keys]
 
     def weights(self, keys: list[tuple], split: str | None) -> dict[tuple, float]:
         """One eligible physical key per population. Repeated runs share that key."""

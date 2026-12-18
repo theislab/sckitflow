@@ -52,8 +52,8 @@ class GroupConditionConfig(ComponentConfig):
     empty_value: str | int | float | bool | None = None
 
     def is_empty(self, value: Any) -> bool:
-        """Compare as strings, so ``"0"`` from a YAML spec matches an integer column."""
-        return self.empty_value is not None and str(value) == str(self.empty_value)
+        """Preserve numeric equality and also let ``"0"`` from a YAML spec match an integer column."""
+        return self.empty_value is not None and (value == self.empty_value or str(value) == str(self.empty_value))
 
     def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""

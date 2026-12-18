@@ -15,6 +15,10 @@ from sckitflow.core._types import (
 from sckitflow.core._utils import to_torch_tensor
 
 
+def _at_least_float32(x: torch.Tensor) -> torch.Tensor:
+    return x.to(dtype=torch.promote_types(x.dtype, torch.float32))
+
+
 def _sanitize_coupling_matrix(
     coupling_matrix: torch.Tensor,
     eps: float = 1e-8,
@@ -122,7 +126,8 @@ def _select_indices(
 
         The two arrays have identical length equal to ``size``.
     """
-    plan = _sanitize_coupling_matrix(coupling_matrix)
+    # Promote before the uniform fallback, whose entries can underflow in float16.
+    plan = _sanitize_coupling_matrix(_at_least_float32(coupling_matrix))
     row_cdf = _row_cdf(plan)
     u = torch.rand(size, generator=generator, device=plan.device, dtype=row_cdf.dtype) * row_cdf[-1]
     src = torch.searchsorted(row_cdf, u, right=True).clamp_(max=plan.shape[0] - 1)
@@ -134,8 +139,7 @@ def _select_indices(
 
 
 def _row_cdf(plan: torch.Tensor) -> torch.Tensor:
-    dtype = torch.float32 if plan.device.type == "mps" else torch.float64
-    return plan.sum(1, dtype=dtype).cumsum(0)
+    return plan.sum(1).cumsum(0)
 
 
 def _column_cdf(plan: torch.Tensor, src: torch.Tensor) -> torch.Tensor:
@@ -331,6 +335,7 @@ def ot_linear_coupling(
 
     ``"sinkhorn"`` and ``"unbalanced"`` run sckitflow's fused log-domain Sinkhorn in torch; ``"exact"`` and
     ``"partial"`` delegate the solve to POT, so they follow the installed POT version.
+    The fused solvers use at least float32 for cost normalization, potentials and the returned plan.
 
     :param source: A tensor of values containing the data coming from the source distribution.
     :type source: class:`TensorLike`
@@ -385,7 +390,6 @@ def ot_linear_coupling(
     """  # noqa
     if source_lin is None or target_lin is None:
         raise ValueError("Linear coupling requires linear source and target representations, None found.")
-    cost_fn = cost_fn or (lambda source, target: torch.cdist(source, target) ** 2)
 
     # moving arrays to torch tensors
     source_lin = to_torch_tensor(source_lin)
@@ -394,8 +398,16 @@ def ot_linear_coupling(
     # flattening tensors
     source_lin = torch.flatten(source_lin, start_dim=1)
     target_lin = torch.flatten(target_lin, start_dim=1)
-    # computing cost matrix
-    distance_matrix = cost_fn(source_lin, target_lin)
+    fused = method in ("sinkhorn", "unbalanced")
+    if cost_fn is None:
+        if fused:
+            source_lin, target_lin = _at_least_float32(source_lin), _at_least_float32(target_lin)
+        distance_matrix = torch.cdist(source_lin, target_lin) ** 2
+    else:
+        distance_matrix = cost_fn(source_lin, target_lin)
+    if fused:
+        # Normalize and construct the marginals in the solver's working precision.
+        distance_matrix = _at_least_float32(distance_matrix)
     # normalization of cost
     distance_matrix = _scale_distance_matrix(distance_matrix, scale_method=scale_cost).detach()
     # uniform weights on the cost's device and dtype, so POT's torch backend solves there

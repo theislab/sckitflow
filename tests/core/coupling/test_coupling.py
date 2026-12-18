@@ -173,6 +173,25 @@ def test_fused_sinkhorn_stops_at_its_threshold_on_float32(monkeypatch):
     assert (plan.sum(0) / a - 1).abs().mean() < 1e-4
 
 
+@pytest.mark.parametrize("method", ["sinkhorn", "unbalanced"])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_fused_solver_promotes_low_precision_inputs(method, dtype, small_tensors):
+    source, target = (x.to(dtype) for x in small_tensors)
+
+    def solve(x, y):
+        return ot_linear_coupling(
+            source_lin=x,
+            target_lin=y,
+            method=method,
+            scale_cost="mean",
+            generator=torch.Generator().manual_seed(0),
+            return_matrix=True,
+            **LIN,
+        )[2]
+
+    torch.testing.assert_close(solve(source, target), solve(source.float(), target.float()))
+
+
 def _large_sinkhorn_plan(reg):
     n = 8192
     gen = torch.Generator().manual_seed(0)
@@ -446,7 +465,7 @@ def test_sampled_pairs_follow_the_plan(plan):
 @pytest.mark.slow
 def test_large_plan_sampling_preserves_pair_probabilities():
     plan = _large_sinkhorn_plan(reg=0.05)
-    row_cdf = _row_cdf(plan)
+    row_cdf = _row_cdf(plan).double()
     rows = row_cdf.diff(prepend=row_cdf.new_zeros(1)) / row_cdf[-1]
     total = plan.sum(dtype=torch.float64)
     # Difference the actual float32 CDFs in double precision, a few rows at a time to bound memory.
@@ -456,6 +475,24 @@ def test_large_plan_sampling_preserves_pair_probabilities():
         conditional = cdf.diff(dim=1, prepend=cdf.new_zeros(len(src), 1)) / cdf[:, -1:]
         l1 += (rows[src, None] * conditional - plan[src].double() / total).abs().sum()
     assert l1 / 2 < 1e-3
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("mps", marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs MPS")),
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")),
+    ],
+)
+def test_low_precision_sampling_matches_float32(dtype, device):
+    plan = torch.rand(64, 64, generator=torch.Generator().manual_seed(0)).to(device=device, dtype=dtype)
+
+    def sample(p):
+        return _select_indices(p, 4096, generator=torch.Generator(device=device).manual_seed(1))
+
+    torch.testing.assert_close(sample(plan), sample(plan.float()))
 
 
 def test_sampled_pair_counts_fit_nonuniform_plan():

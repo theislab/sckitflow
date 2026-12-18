@@ -10,7 +10,6 @@ from sckitflow.core.coupling import (
     CouplingConfig,
     FusedGromovWassersteinCouplingConfig,
     GromovWassersteinCouplingConfig,
-    SinkhornCouplingConfig,
 )
 
 pytest.importorskip("ot")
@@ -169,27 +168,6 @@ def test_fused_sinkhorn_stops_at_its_threshold_on_float32(monkeypatch):
     # stopped after a row update, so the rows are exact and the columns are within the threshold on average
     torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-5)
     assert (plan.sum(0) / a - 1).abs().mean() < 1e-3
-
-
-def test_pot_backend_gets_the_same_threshold_as_pots_stop_thr(monkeypatch):
-    seen = {}
-    sinkhorn = pot.sinkhorn
-
-    def spy(a, b, M, reg, **kwargs):
-        seen.update(kwargs)
-        return sinkhorn(a, b, M, reg, **kwargs)
-
-    monkeypatch.setattr(pot, "sinkhorn", spy)
-    gen = torch.Generator().manual_seed(0)
-    source, target = torch.randn(64, 10, generator=gen), torch.randn(100, 10, generator=gen) + 0.5
-    plans = {
-        backend: SinkhornCouplingConfig(reg=0.05, backend=backend).build()(
-            source_lin=source, target_lin=target, generator=torch.Generator().manual_seed(0), return_matrix=True
-        )[-1]
-        for backend in ("pot", "torch")
-    }
-    assert seen == {"method": "sinkhorn_log", "stopThr": pytest.approx(1e-3 / 10)}
-    torch.testing.assert_close(plans["torch"] * 64 * 100, plans["pot"] * 64 * 100, atol=1e-3, rtol=1e-2)
 
 
 def _gw_costs():

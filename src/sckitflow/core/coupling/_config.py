@@ -1,8 +1,8 @@
 """Portable configs for the couplings a `Matcher` pairs a batch with.
 
 Each config only binds its fields to a coupling function. Sinkhorn and unbalanced Sinkhorn are solved by
-sckitflow's fused log-domain loop in torch; the other linear solvers, and Sinkhorn with ``backend="pot"``,
-delegate to POT, so what they accept and the couplings they return depend on the installed POT version.
+sckitflow's fused log-domain loop in torch; the other solvers delegate to POT, so what they accept and the
+couplings they return depend on the installed POT version.
 
 There is one config per solver, holding only the fields that solver reads, so a setting it would
 ignore fails validation as an unknown field.
@@ -16,7 +16,7 @@ from typing import ClassVar
 
 from modelbinder.registry import ComponentConfig, component
 
-from sckitflow.core._types import EntropicBackend, MatchFn, MatchFnOut, ScaleMethod
+from sckitflow.core._types import MatchFn, MatchFnOut, ScaleMethod
 from sckitflow.core.coupling._coupling import independent_coupling, ot_linear_coupling, ot_quadratic_coupling
 
 __all__ = [
@@ -84,15 +84,9 @@ class _EntropicCouplingConfig(_LinearCouplingConfig):
 
 @component("sckitflow.coupling.pot.sinkhorn")
 class SinkhornCouplingConfig(_EntropicCouplingConfig):
-    """Entropic linear optimal transport in the log domain.
-
-    ``backend="torch"`` is sckitflow's fused loop, ``"pot"`` POT's ``sinkhorn_log``; same plan, see
-    `ot_linear_coupling`.
-    """
+    """Entropic linear optimal transport, POT's ``sinkhorn_log`` algorithm in sckitflow's fused torch loop."""
 
     method = "sinkhorn"
-
-    backend: EntropicBackend = "torch"
 
 
 @component("sckitflow.coupling.pot.partial")

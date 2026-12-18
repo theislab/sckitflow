@@ -7,7 +7,6 @@ from ot.gromov import gwggrad, init_matrix
 
 from sckitflow.core._types import (
     CostFN,
-    EntropicBackend,
     LinCouplingMethod,
     QuadCouplingMethod,
     ScaleMethod,
@@ -130,7 +129,7 @@ def _select_indices(
     return choices // coupling_matrix.shape[1], choices % coupling_matrix.shape[1]
 
 
-# TODO(POT): contribute upstream to `ot.bregman.sinkhorn_log`, then make "pot" the default again: (1) a dtype-aware
+# TODO(POT): contribute upstream to `ot.bregman.sinkhorn_log`, then call it again instead of this loop: (1) a dtype-aware
 #  default `stopThr`, as 1e-9 is never reached in float32 and every solve runs to `numItermax`; (2) a convergence
 #  check from the change of the potentials, without building the n x m plan every 10th iteration; (3) an optional
 #  fused logsumexp in the backend (here `torch.compile` of `_half_step`).
@@ -273,7 +272,6 @@ def ot_linear_coupling(
     generator: torch.Generator,
     m: float | None = None,
     stop_thr: float | None = None,
-    backend: EntropicBackend = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor]: ...
 
 
@@ -294,7 +292,6 @@ def ot_linear_coupling(
     generator: torch.Generator,
     m: float | None = None,
     stop_thr: float | None = None,
-    backend: EntropicBackend = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]: ...
 
 
@@ -314,13 +311,12 @@ def ot_linear_coupling(
     generator: torch.Generator,
     m: float | None = None,
     stop_thr: float | None = None,
-    backend: EntropicBackend = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Matches the ``source`` and ``target`` groups and returns the respective indices
     using an optimal transport-based linear coupling.
 
-    ``"sinkhorn"`` and ``"unbalanced"`` run sckitflow's fused log-domain Sinkhorn in torch; ``"exact"``,
-    ``"partial"`` and ``backend="pot"`` delegate the solve to POT, so they follow the installed POT version.
+    ``"sinkhorn"`` and ``"unbalanced"`` run sckitflow's fused log-domain Sinkhorn in torch; ``"exact"`` and
+    ``"partial"`` delegate the solve to POT, so they follow the installed POT version.
 
     :param source: A tensor of values containing the data coming from the source distribution.
     :type source: class:`TensorLike`
@@ -360,15 +356,9 @@ def ot_linear_coupling(
 
     :param stop_thr: For ``"sinkhorn"`` and ``"unbalanced"``: the mean relative error of the row marginals at which
         the solve stops (for ``"unbalanced"``, the relative change of the row scaling), checked every 10th
-        iteration. ``None`` is 1e-3, which float32 reaches. With ``backend="pot"`` it is passed to POT as the
-        equivalent ``stopThr``, ``stop_thr / sqrt(n_target)``, as POT's ``1e-9`` default is never reached in
-        float32 and every solve would run to ``numItermax``. For ``"partial"``: POT's ``stopThr``, ``None`` its
-        default. Not taken by ``"exact"``.
+        iteration. ``None`` is 1e-3, which float32 reaches, unlike POT's ``1e-9``. For ``"partial"``: POT's
+        ``stopThr``, ``None`` its default. Not taken by ``"exact"``.
     :type stop_thr: float, optional
-
-    :param backend: Solver of ``"sinkhorn"``: ``"torch"``, the fused log-domain loop, or ``"pot"``, POT's
-        ``sinkhorn_log``. Same plan; the torch loop is about 10x faster than POT at the same threshold on the GPU.
-    :type backend: ``"torch"`` or ``"pot"``
 
     Returns
     -------
@@ -404,14 +394,9 @@ def ot_linear_coupling(
         raise ValueError(msg)
     if method in ("sinkhorn", "unbalanced") and stop_thr is None:
         stop_thr = 1e-3
-    if method == "sinkhorn" and backend == "pot":
-        stop_thr = stop_thr / n_tgt**0.5  # POT's error: the L2 norm of the column marginals' absolute error
     opts = {k: v for k, v in {"numItermax": num_iter_max, "stopThr": stop_thr}.items() if v is not None}
     if method == "exact":
         ot_fn = partial(pot.emd, **opts)
-    elif method == "sinkhorn" and backend == "pot":
-        # log domain, as plain Sinkhorn-Knopp underflows at small `reg` on float32
-        ot_fn = partial(pot.sinkhorn, reg=reg, method="sinkhorn_log", **opts)
     elif method == "sinkhorn":
         ot_fn = partial(_sinkhorn_log, reg=reg, **opts)
     elif method == "partial":

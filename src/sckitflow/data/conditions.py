@@ -32,16 +32,18 @@ def _encode(frame: pd.DataFrame, name: str, encoding: str | GroupEncoderConfig, 
 
 @component("sckitflow.condition.group")
 class GroupConditionConfig(ComponentConfig):
-    """One set per batch. Each column belongs to group_by. The encoding is an .uns key or an encoder."""
+    """One set per batch. Each column belongs to a target group. The encoding is an .uns key or an encoder."""
 
     columns: tuple[str, ...] = Field(min_length=1)
     encoding: str | GroupEncoderConfig
 
-    def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any], control: Mapping[str, str]) -> np.ndarray:
+    empty_value: str | int | float | bool | None = None
+
+    def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""
         if len(leaf) != 1:
             raise ValueError(f"Expected one representative row for {name!r}, got {len(leaf)}.")
-        active = [col for col in self.columns if str(leaf[col].iat[0]) != control.get(col)]
+        active = [col for col in self.columns if leaf[col].iat[0] != self.empty_value]
         if active:
             return _encode(leaf.loc[:, active], name, self.encoding, uns)
         # Even a group with no active slots needs the feature width for dimension inference.

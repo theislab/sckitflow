@@ -31,7 +31,7 @@ def with_split(
     labels: Sequence[str] = ("train", "val"),
     control_col: str | None = None,
     control_value: str = "control",
-    control_label: str = "control",
+    control_label: str = "all",
     split_key: str = "split",
 ) -> AnnData:
     """Attach a deterministic ``split`` column, each ``cols`` combination wholly inside one split.

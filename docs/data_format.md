@@ -2,19 +2,18 @@
 
 A `DataManagerConfig` describes how to read one or more AnnData objects.
 
-**Grouping by a column does not automatically pass it to the model.** Use `group_by` to decide
-which cells form a batch, `control` and `match_on` (or `pairs`) to select source cells, and
-`conditions` to choose the model's named conditioning inputs.
+Use `source` to identify source cells. Group each side independently and use `match_on`
+to match populations across sides. Only inputs in `conditions` reach the model.
 
 ## Layout
 
 | What | Where | Schema field | Requirement |
 | --- | --- | --- | --- |
 | State | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_sample_rep` | One float matrix, the same width for every cell. |
-| Strata | `A.obs[col]` | `group_by` | A batch is one combination of these columns' values. |
-| Controls | values of `group_by` columns | `control` | `{column: value}`: the groups holding them are the sources. |
-| Matching | `group_by` columns | `match_on` | A target draws the controls sharing its values here, e.g. `cell_line`. |
-| Group inputs | `group_by` columns | `conditions` | `GroupConditionConfig` encodes one set per batch. A slot holding its column's control value is omitted. |
+| Populations | `A.obs[col]` | `source_group_by`, `target_group_by` | One group per combination on each side. |
+| Sources | `A.obs[col]` | `source` | A boolean column or a mapping of columns to required values. |
+| Matching | `A.obs[col]` | `match_on` | Include these columns in both groups and require equal values. |
+| Group inputs | Target group columns | `conditions` | `GroupConditionConfig` encodes one set per batch. Slots equal to `empty_value` are omitted. |
 | Per-cell inputs | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `conditions` | `SourceConditionConfig` and `TargetConditionConfig` read arrays directly or encode a categorical column on the selected rows. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
 | Coupling representations | `A.X`, `A.layers[key]` or `A.obsm[key]` | `rep_lin`, `source_rep_quad`, `target_rep_quad` | What an OT-matched method matches on. Nothing is streamed unless named; a matched method with none raises. |
@@ -32,11 +31,11 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 config = DataManagerConfig(
     target_sample_rep=A.X,
-    group_by=("cell_line", "drug1", "drug2"),
-    control={"drug1": "control", "drug2": "control"},
+    target_group_by=("drug1", "drug2"),
+    source={"drug1": "control", "drug2": "control"},
     match_on=("cell_line",),
     conditions={
-        "drug": conditions.GroupConditionConfig(columns=("drug1", "drug2"), encoding="drug_embedding"),
+        "drug": conditions.GroupConditionConfig(columns=("drug1", "drug2"), encoding="drug_embedding", empty_value="control"),
         "dose": conditions.TargetConditionConfig(A.obsm["dose"]),
         "voltage": conditions.SourceConditionConfig(
             A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
@@ -75,8 +74,8 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 pooled = DataManagerConfig(
     target_sample_rep=A.X,
-    group_by=("cell_line", "drug"),
-    control={"drug": "control"},
+    target_group_by=("drug",),
+    source={"drug": "control"},
     match_on=("cell_line",),
     conditions={
         "voltage": conditions.SourceConditionConfig(
@@ -86,7 +85,7 @@ pooled = DataManagerConfig(
 )
 ```
 
-Both voltages belong to one source group, `("A549", "control")`. A batch can include cells
+Both voltages belong to one source group, `("A549",)`. A batch can include cells
 from either voltage in any proportion. Each cell keeps its own voltage through matching.
 Omit the `conditions` entry to pool the cells without providing voltage to the model.
 
@@ -95,8 +94,9 @@ Omit the `conditions` entry to pool the cells without providing voltage to the m
 ```python
 separate = DataManagerConfig(
     target_sample_rep=A.X,
-    group_by=("cell_line", "drug", "voltage"),
-    control={"drug": "control"},
+    source_group_by=("voltage",),
+    target_group_by=("drug",),
+    source={"drug": "control"},
     match_on=("cell_line",),
 )
 ```
@@ -110,7 +110,7 @@ This configuration gives the model no voltage condition. Add `conditions=pooled.
 to keep the groups separate and also supply voltage to the model. Adding `voltage` to
 `match_on` here would leave the target without a matching source.
 
-| Goal | Include voltage in `group_by`? | Add a voltage `SourceConditionConfig`? |
+| Goal | Include voltage in `source_group_by`? | Add a voltage `SourceConditionConfig`? |
 | --- | --- | --- |
 | Pool cells and ignore voltage | No | No |
 | Pool cells and encode voltage per cell | No | Yes |
@@ -119,42 +119,6 @@ to keep the groups separate and also supply voltage to the model. Adding `voltag
 
 None of these choices guarantees a 50/50 mix in every batch. That requires a sampler that
 draws a quota from each source group and combines the rows before matching.
-
-### List the eligible sources explicitly
-
-Use `pairs` when you want to name exactly which groups can supply a target. Each entry is
-`(source, target)`, with both keys in `group_by` order. **Repeat the target** to give it two
-eligible source groups.
-
-```python
-target = ("A549", "aspirin", "target_panel")
-fixed = DataManagerConfig(
-    target_sample_rep=A.X,
-    group_by=("cell_line", "drug", "voltage"),
-    pairs=(
-        (("A549", "control", "v0"), target),
-        (("A549", "control", "v1"), target),
-    ),
-    conditions=pooled.conditions,
-)
-```
-
-For the 128 target cells above, an uncapped evaluation uses all 64 v0 and 64 v1 cells.
-A training batch of 64 uses either 64 v0 or 64 v1 cells. Remove the second pair to use
-only v0. Remove `conditions=pooled.conditions` to keep the same sampling without encoding voltage.
-
-- Only listed groups participate. Each source can have one target. A group cannot be both
-  a source and a target, so chains such as A → B → C are invalid.
-- Explicit pairs determine matching. `control` can still mark empty group-condition slots.
-- In YAML, write `pairs` as a list of pairs. For a runtime override, pass a source-to-target
-  mapping such as `pairs=dict(fixed.pairs)` to `get_eval_loader` or `predict_adata`.
-
-```yaml
-group_by: [cell_line, drug, voltage]
-pairs:
-  - [[A549, control, v0], [A549, aspirin, target_panel]]
-  - [[A549, control, v1], [A549, aspirin, target_panel]]
-```
 
 ## Naming arrays
 
@@ -179,11 +143,11 @@ data:
   type: sckitflow.data_manager
   target_sample_rep: [layers, lognorm]
   rep_lin: [obsm, X_pca]
-  group_by: [cell_line, drug1, drug2]
-  control: {drug1: control, drug2: control}
+  target_group_by: [drug1, drug2]
+  source: {drug1: control, drug2: control}
   match_on: [cell_line]
   conditions:
-    drug: {type: sckitflow.condition.group, columns: [drug1, drug2], encoding: drug_embedding}
+    drug: {type: sckitflow.condition.group, columns: [drug1, drug2], encoding: drug_embedding, empty_value: control}
     dose: {type: sckitflow.condition.target, ref: [obsm, dose]}
     voltage:
       type: sckitflow.condition.source
@@ -191,17 +155,20 @@ data:
       encoding: {type: sckitflow.group_encoder.one_hot, categories: [v0, v1]}
 ```
 
-## Selecting controls
+## Selecting sources
 
-The manager identifies controls from the supplied AnnData objects.
+A boolean `source` column marks source cells directly. A mapping selects rows satisfying
+all listed equalities. Other rows are targets. Omit `source` to generate from noise.
+For explicit comparisons, prepare a common comparison column and include it in `match_on`.
 
-- `control` maps `group_by` columns to their control value. A cell is a control when every listed column
-  holds its value (`drug1 == drug2 == "control"`).
-- `pairs` names source and target groups outright instead, as tuples of `group_by` values.
+`split_by` applies to both sides. Label shared references `all`, including controls that
+previously carried `train` but served every split. Each named split on either side gets
+a loader. With only shared rows, the manager builds one training loader.
+Use `get_eval_loader(adata, split="test")` or `predict_adata(..., split="test")` to
+apply the same selection during prediction. Omitting `split` predicts on the supplied data as a whole.
 
-A target is matched to controls sharing its `match_on` values. The training loader keeps **only the control
-cells in memory**, shared by every split, and streams the rest; the memory cost is the number of controls
-times the state width. Prediction reads them per group.
+See [Example experiments](example_experiments.md) for mappings and
+[Disk layout and partitions](disk_layout.md) for streaming options.
 
 ## Several AnnData
 

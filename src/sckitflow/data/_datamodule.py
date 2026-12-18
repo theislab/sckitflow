@@ -32,7 +32,7 @@ class FlowDataModule(pl.LightningDataModule):
     .. code-block:: python
 
         dm = DataManagerConfig(
-            target_sample_rep=A.X, group_by=..., control=..., conditions=..., split_by="split"
+            target_sample_rep=A.X, target_group_by=..., source=..., conditions=..., split_by="split"
         ).build()
         dmod = FlowDataModule.from_adata(adata, dm)
         module = NeuralVelocityConfig().build(dmod.data_dims)
@@ -134,10 +134,7 @@ class FlowDataModule(pl.LightningDataModule):
         kwargs.setdefault("dtype", self._dtype)
         self._loaders = self._dm.get_dataloaders(self._adata, **kwargs)
         if self._train_split not in self._loaders:
-            raise KeyError(
-                f"train split {self._train_split!r} has no loader; available splits: {list(self._loaders)}. "
-                "(A split with only control groups produces no loader.)"
-            )
+            raise KeyError(f"train split {self._train_split!r} has no loader; available splits: {list(self._loaders)}.")
         if missing := [s for s in self._val_splits or () if s not in self._loaders]:
             raise KeyError(f"validation splits {missing} have no loader; available splits: {list(self._loaders)}.")
 

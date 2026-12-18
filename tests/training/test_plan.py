@@ -21,10 +21,10 @@ from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
-DRUG = {"group_by": ("drug",), "conditions": {"drug": GroupConditionConfig(columns=("drug",), encoding="drug")}}
+DRUG = {"target_group_by": ("drug",), "conditions": {"drug": GroupConditionConfig(columns=("drug",), encoding="drug")}}
 # Targets draw controls of their own cell line, which the model sees too.
 GROUPS = {
-    "group_by": ("cell_line", "drug"),
+    "target_group_by": ("cell_line", "drug"),
     "match_on": ("cell_line",),
     "conditions": {
         "cell_line": GroupConditionConfig(
@@ -187,7 +187,7 @@ def test_same_seed_same_weights(dims):
 def paired(dims):
     """A datamodule with `control` registered as the drug's control value."""
     adata = _adata()
-    return _datamodule(adata, **GROUPS, control={"drug": "control"}), adata
+    return _datamodule(adata, **GROUPS, source={"drug": "control"}), adata
 
 
 def test_predict_adata_unconditional():
@@ -232,14 +232,20 @@ def test_predict_adata_max_per_group(paired, dims):
         ({"drug": "control"}, None, {"a", "b", "c"}),
         ({"drug": "control"}, {}, set(DRUGS)),
         (None, {"drug": "control"}, {"a", "b", "c"}),
-        (None, {"drug": "nonexistent"}, set(DRUGS)),
     ],
 )
 def test_predict_adata_control(registered, control, expected_drugs, dims):
     adata = _adata()
-    dmod = _datamodule(adata, **GROUPS, control=registered)
-    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, control=control)
+    dmod = _datamodule(adata, **GROUPS, source=registered)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, source=control)
     assert set(pred.obs["drug"]) == expected_drugs
+
+
+def test_missing_prediction_source_raises(dims):
+    adata = _adata()
+    dmod = _datamodule(adata, **GROUPS)
+    with pytest.raises(ValueError, match="No eligible source"):
+        predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, source={"drug": "nonexistent"})
 
 
 @pytest.mark.parametrize("training", [True, False])
@@ -406,8 +412,8 @@ def test_predict_adata_batched_from_noise(paired, dims):
     """Without a source the noise is sized by each batch's `n_obs`: one row per cell, each batch its own noise."""
     dmod, adata = paired
     inference = _noise_inference(dims, n_samples=1)
-    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control={})
-    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control={}, batch_size=2)
+    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, source={})
+    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, source={}, batch_size=2)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
     # the first batch of a group draws the unsplit run's noise; the rest draw their own
     first = (batched.obs.groupby(["cell_line", "drug"], observed=True).cumcount() < 2).to_numpy()
@@ -420,7 +426,7 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     """A zero velocity field returns its source, so each row's `source_obs_name` is the control it came from."""
     adata = _adata()
     adata = adata[(adata.obs["drug"] != "control") | adata.obs_names.isin(["0", "1", "20", "21"])].copy()
-    dmod = _datamodule(adata, **GROUPS, control={"drug": "control"})
+    dmod = _datamodule(adata, **GROUPS, source={"drug": "control"})
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)

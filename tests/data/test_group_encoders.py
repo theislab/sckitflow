@@ -42,7 +42,7 @@ class TestVocabularyIsExplicit:
         """A string names an ``.uns`` table, so ``"one-hot"`` never fits a vocabulary from the data."""
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            group_by=("drug",),
+            target_group_by=("drug",),
             conditions={"drug": GroupConditionConfig(columns=("drug",), encoding="one-hot")},
         ).build()
         adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
@@ -119,7 +119,7 @@ class TestSerialization:
     def test_datamanager_round_trips(self) -> None:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            group_by=("cell_line",),
+            target_group_by=("cell_line",),
             match_on=("cell_line",),
             conditions={
                 "cell_line": GroupConditionConfig(

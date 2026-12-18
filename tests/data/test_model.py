@@ -25,7 +25,7 @@ from .conftest import CELL_LINES
 
 SCHEMA = DataManagerConfig(
     target_sample_rep=A.X,
-    group_by=("cell_line", "drug"),
+    target_group_by=("cell_line", "drug"),
     match_on=("cell_line",),
     conditions={
         "cell_line": GroupConditionConfig(
@@ -45,7 +45,7 @@ SPEC = ModelConfig(
 
 def _split(adata: AnnData) -> AnnData:
     """The experiment's split, written before the data reaches the model."""
-    return with_split(adata, cols=("cell_line", "drug"), labels=("train", "test"), control_col="drug")
+    return with_split(adata, cols=("cell_line", "drug"), labels=("train", "test"))
 
 
 def test_model_round_trips(tmp_path, adata_small: AnnData):
@@ -143,7 +143,7 @@ def test_reload_keeps_the_training_vocabulary(tmp_path, adata_small: AnnData):
         cfg = model.manager.config
         return {
             line: cfg.conditions["cell_line"]
-            .encode("cell_line", pd.DataFrame({"cell_line": [line]}), without_first.uns, {})
+            .encode("cell_line", pd.DataFrame({"cell_line": [line]}), without_first.uns)
             .tolist()
             for line in rest
         }

@@ -51,8 +51,8 @@ def _data(**kwargs) -> DataManagerConfig:
     defaults = {
         "target_sample_rep": A.X,
         "rep_lin": A.X,
-        "group_by": ("cell_line", "drug"),
-        "control": {"drug": "control"},
+        "target_group_by": ("cell_line", "drug"),
+        "source": {"drug": "control"},
         "match_on": ("cell_line",),
         "conditions": {
             "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
@@ -166,8 +166,6 @@ def test_the_files_holding_sources_must_have_them():
             {"conditions": {"drug": GroupConditionConfig(columns=("dose",), encoding="drug")}},
             r"`conditions` reads \['dose'\]",
         ),
-        ({"control": {"dose": "0"}}, r"`control` reads \['dose'\]"),
-        ({"match_on": ("dose",)}, r"`match_on` reads \['dose'\]"),
         (
             {
                 "conditions": {
@@ -177,7 +175,6 @@ def test_the_files_holding_sources_must_have_them():
             },
             "several group conditions",
         ),
-        ({"pairs": ((("a",), ("b",)),)}, "tuples of `group_by` values"),
     ],
 )
 def test_inconsistent_configs_are_refused(change, message):
@@ -189,17 +186,9 @@ def test_unpaired_prediction_has_no_sources_to_read_them_from():
     ctrl, pert = _panels()
     model = _spec().build([ctrl, pert])
     with pytest.raises(ValueError, match="Unpaired prediction.*SourceConditionConfig"):
-        predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], control={})
+        predict_adata(model.manager, model.dims, model.inference_method, [ctrl, pert], source={})
     with pytest.raises(ValueError, match="Unpaired prediction.*SourceConditionConfig"):
-        model.manager.get_eval_loader([ctrl, pert], control={})
-
-
-def test_pairs_still_give_sources_without_control():
-    ctrl, pert = _panels()
-    model = _spec().build([ctrl, pert])
-    pairs = {("cell_line0", "control"): ("cell_line0", "drug1")}
-    step_data, _ = next(iter(model.manager.get_eval_loader([ctrl, pert], control={}, pairs=pairs)))
-    assert set(step_data["source_condition_data"]) == {"voltage", "panel"}
+        model.manager.get_eval_loader([ctrl, pert], source={})
 
 
 @pytest.mark.parametrize(
@@ -215,12 +204,6 @@ def test_an_obs_column_condition_is_a_complete_categorical(values, error, messag
     ctrl.obs["panel"] = values
     with pytest.raises(error, match=rf"`conditions\['panel'\]`.*{message}"):
         _spec().build([ctrl, pert])
-
-
-def test_repeated_pair_source_is_rejected():
-    source = ("cell_line0", "control")
-    with pytest.raises(ValueError, match="source.*more than one"):
-        _data(pairs=((source, ("cell_line0", "drug1")), (source, ("cell_line0", "drug2"))))
 
 
 @pytest.mark.parametrize("table", [False, True])
@@ -245,15 +228,6 @@ def test_obs_conditions_only_read_their_own_rows(table):
         part.obsm["_sckitflow_panel"][source, 1], mixed.obs["panel"].to_numpy()[source] == "v1"
     )
     np.testing.assert_array_equal(part.obsm["_sckitflow_plate"][~source, 1], 1)
-
-
-def test_pair_override_only_encodes_selected_source_rows():
-    ctrl, pert = _panels()
-    ctrl.obs.loc[ctrl.obs["cell_line"] != "cell_line0", "panel"] = "unused"
-    pairs = {("cell_line0", "control"): ("cell_line0", "drug1")}
-    loader = _data().build().get_eval_loader([ctrl, pert], control={}, pairs=pairs)
-    batch, _ = next(iter(loader))
-    assert batch["source_condition_data"]["panel"].shape[1] == 2
 
 
 @pytest.mark.parametrize("cls", [SourceConditionConfig, TargetConditionConfig])
@@ -297,8 +271,7 @@ def test_generated_condition_never_shadows_source_state():
     np.testing.assert_array_equal(ctrl.obsm["_sckitflow_panel"], 42.0)
 
 
-@pytest.mark.parametrize("explicit", [False, True], ids=["match_on", "many_to_one_pairs"])
-def test_grouping_by_voltage_selects_sources_without_conditioning(explicit):
+def test_grouping_by_voltage_selects_sources_without_conditioning():
     import pandas as pd
 
     obs = pd.DataFrame(
@@ -311,11 +284,13 @@ def test_grouping_by_voltage_selects_sources_without_conditioning(explicit):
     )
     adata = ad.AnnData(np.arange(256, dtype=np.float32)[:, None], obs=obs)
     target = ("A549", "aspirin", "target_panel")
-    pairs = {("A549", "control", voltage): target for voltage in ("v0", "v1")}
-    sampling = (
-        {"pairs": tuple(pairs.items())} if explicit else {"control": {"drug": "control"}, "match_on": ("cell_line",)}
+    config = DataManagerConfig(
+        target_sample_rep=A.X,
+        target_group_by=("drug", "voltage"),
+        source_group_by=("voltage",),
+        source={"drug": "control"},
+        match_on=("cell_line",),
     )
-    config = DataManagerConfig(target_sample_rep=A.X, group_by=("cell_line", "drug", "voltage"), **sampling)
     dm = DataManagerConfig.from_spec(config.to_spec()).build()
     loader = dm.get_dataloaders(adata, batch_size=16, seed=8)["train"]
     seen = set()
@@ -328,7 +303,6 @@ def test_grouping_by_voltage_selects_sources_without_conditioning(explicit):
         seen.add(voltage.item())
     assert seen == {0, 1}
 
-    for override in (None, pairs):
-        [(batch, leaf)] = dm.get_eval_loader(adata, pairs=override)
-        assert leaf == target
-        assert set(batch["source_state"][:, 0].tolist()) == set(range(128))
+    [(batch, leaf)] = dm.get_eval_loader(adata)
+    assert leaf == target
+    assert set(batch["source_state"][:, 0].tolist()) == set(range(128))

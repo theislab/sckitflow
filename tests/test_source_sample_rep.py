@@ -48,8 +48,8 @@ def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> Mo
         data=DataManagerConfig(
             target_sample_rep=A.obsm["X_rna"],
             source_sample_rep=A.obsm["X_atac"],
-            group_by=("cell_line", "drug"),
-            control={"drug": "control"},
+            target_group_by=("cell_line", "drug"),
+            source={"drug": "control"},
             match_on=("cell_line",),
             conditions={
                 "cell_line": GroupConditionConfig(
@@ -150,8 +150,8 @@ def test_each_side_has_its_own_width_under_one_key():
         X=x1, obs={"source": "target"}, obsm={"X_rep": x1, "X_lin": x1[:, :shared], "X_quad": x1[:, shared:]}, uns=uns
     )
     dm = DataManagerConfig(
-        group_by=("source",),
-        control={"source": "control"},
+        target_group_by=("source",),
+        source={"source": "control"},
         conditions={"source": GroupConditionConfig(columns=("source",), encoding="source")},
         target_sample_rep=A.obsm["X_rep"],
         source_sample_rep=A.obsm["X_rep"],

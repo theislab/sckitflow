@@ -98,6 +98,10 @@ def _select_indices(
     corresponding source and target indices. Drawing without replacement would not follow the plan: each draw
     renormalizes the remaining mass, pulling pair frequencies toward uniform.
 
+    As in ott-jax's ``sample_joint``, inverse CDF sampling avoids ``torch.multinomial``'s limit of 2**24
+    categories. Drawing a row and then a column keeps small probabilities that a single float32 cumulative
+    sum over a large flattened plan would round away.
+
     :param coupling_matrix: Optimal transport coupling matrix encoding
         matching probabilities between source and target samples.
     :type coupling_matrix: class:`torch.Tensor`
@@ -118,15 +122,27 @@ def _select_indices(
 
         The two arrays have identical length equal to ``size``.
     """
-    # checking for numerical errors in the coupling matrix
-    coupling_matrix = _sanitize_coupling_matrix(coupling_matrix=coupling_matrix)
+    plan = _sanitize_coupling_matrix(coupling_matrix)
+    row_cdf = _row_cdf(plan)
+    u = torch.rand(size, generator=generator, device=plan.device, dtype=row_cdf.dtype) * row_cdf[-1]
+    src = torch.searchsorted(row_cdf, u, right=True).clamp_(max=plan.shape[0] - 1)
 
-    # inverse CDF over the flattened plan, as ott-jax's `sample_joint`: on the plan's device, any plan size
-    # (`torch.multinomial` stops at 2**24 categories, a 4096 x 4096 plan)
-    cdf = coupling_matrix.flatten().cumsum(0)
-    u = torch.rand(size, generator=generator, device=cdf.device, dtype=cdf.dtype) * cdf[-1]
-    choices = torch.searchsorted(cdf, u, right=True).clamp_(max=cdf.numel() - 1)
-    return choices // coupling_matrix.shape[1], choices % coupling_matrix.shape[1]
+    col_cdf = _column_cdf(plan, src)
+    v = torch.rand(size, 1, generator=generator, device=plan.device, dtype=col_cdf.dtype) * col_cdf[:, -1:]
+    tgt = torch.searchsorted(col_cdf, v, right=True).squeeze(1).clamp_(max=plan.shape[1] - 1)
+    return src, tgt
+
+
+def _row_cdf(plan: torch.Tensor) -> torch.Tensor:
+    """Cumulative row masses, which need not be uniform for unbalanced plans."""
+    dtype = torch.float32 if plan.device.type == "mps" else torch.float64
+    return plan.sum(1, dtype=dtype).cumsum(0)
+
+
+def _column_cdf(plan: torch.Tensor, src: torch.Tensor) -> torch.Tensor:
+    """Cumulative column masses within each selected row."""
+    # Advanced indexing copies the rows, so reuse that buffer for the CDF.
+    return plan[src].cumsum_(1)
 
 
 # TODO(POT): contribute upstream to `ot.bregman.sinkhorn_log`, then call it again instead of this loop: (1) a dtype-aware
@@ -147,7 +163,7 @@ def _sinkhorn_log(
     reg: float,
     reg_m: float = float("inf"),
     numItermax: int = 1000,
-    stopThr: float = 1e-3,
+    stopThr: float = 1e-4,
 ) -> torch.Tensor:
     """Log-domain Sinkhorn, balanced (``reg_m=inf``, POT's ``sinkhorn_log``) or unbalanced (KL, reference ``a b^T``).
 
@@ -356,7 +372,7 @@ def ot_linear_coupling(
 
     :param stop_thr: For ``"sinkhorn"`` and ``"unbalanced"``: the mean relative error of the row marginals at which
         the solve stops (for ``"unbalanced"``, the relative change of the row scaling), checked every 10th
-        iteration. ``None`` is 1e-3, which float32 reaches, unlike POT's ``1e-9``. For ``"partial"``: POT's
+        iteration. ``None`` is 1e-4, which float32 reaches, unlike POT's ``1e-9``. For ``"partial"``: POT's
         ``stopThr``, ``None`` its default. Not taken by ``"exact"``.
     :type stop_thr: float, optional
 
@@ -392,8 +408,6 @@ def ot_linear_coupling(
     if method != "exact" and reg is None:
         msg = f"{method=} requires `reg` to be a `float`, `None` found"
         raise ValueError(msg)
-    if method in ("sinkhorn", "unbalanced") and stop_thr is None:
-        stop_thr = 1e-3
     opts = {k: v for k, v in {"numItermax": num_iter_max, "stopThr": stop_thr}.items() if v is not None}
     if method == "exact":
         ot_fn = partial(pot.emd, **opts)

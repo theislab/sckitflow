@@ -5,6 +5,7 @@ import ot as pot
 import pytest
 import torch
 from pydantic import ValidationError
+from scipy.stats import chisquare
 
 from sckitflow.core.coupling import (
     CouplingConfig,
@@ -20,7 +21,9 @@ from sckitflow.core.coupling import (
     ot_quadratic_coupling,
 )
 from sckitflow.core.coupling._coupling import (
+    _column_cdf,
     _entropic_gromov_wasserstein_log,
+    _row_cdf,
     _sanitize_coupling_matrix,
     _scale_distance_matrix,
     _select_indices,
@@ -120,7 +123,7 @@ def test_unbalanced_coupling_matches_pots_float64_plan_on_float32_at_small_reg()
     a = torch.full((256,), 1 / 256, dtype=torch.float64)
     # POT's Sinkhorn-Knopp still solves reg 0.01 in float64, and gives an all-zero plan in float32
     expected = pot.unbalanced.sinkhorn_knopp_unbalanced(a, a, cost, 0.01, 1.0)
-    # tight threshold: at the default 1e-3 the plan is off by 5e-4 of its mass, a few entries by 5%
+    # tight threshold: at 1e-3 the plan is off by 5e-4 of its mass, a few entries by 5%
     plan = _sinkhorn_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0, stopThr=1e-6)
     torch.testing.assert_close(plan.double() * 256**2, expected * 256**2, atol=2e-3, rtol=0)
 
@@ -163,11 +166,31 @@ def test_fused_sinkhorn_stops_at_its_threshold_on_float32(monkeypatch):
         generator=torch.Generator().manual_seed(0),
         return_matrix=True,
     )
-    # POT's float32 `stopThr=1e-9` would run all 1000 iterations; the default 1e-3 stops in a few dozen
+    # POT's float32 `stopThr=1e-9` would run all 1000 iterations; the default 1e-4 stops in a few dozen
     assert len(steps) < 200
     # stopped after a row update, so the rows are exact and the columns are within the threshold on average
     torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-5)
-    assert (plan.sum(0) / a - 1).abs().mean() < 1e-3
+    assert (plan.sum(0) / a - 1).abs().mean() < 1e-4
+
+
+def _large_sinkhorn_plan(reg):
+    n = 8192
+    gen = torch.Generator().manual_seed(0)
+    source, target = (torch.randn(n, 16, generator=gen) for _ in range(2))
+    source[: n // 2] += 0.6
+    target[: n // 2] += 0.6
+    cost = torch.cdist(source, target).square_()
+    cost /= cost.mean()
+    a = torch.full((n,), 1 / n)
+    return _sinkhorn_log(a, a, cost, reg=reg)
+
+
+@pytest.mark.slow
+def test_large_sinkhorn_float32_marginals():
+    plan = _large_sinkhorn_plan(reg=0.01)
+    assert (plan.sum(1) * plan.shape[0] - 1).abs().max() < 1e-2
+    # The solver finishes with a row update, so the residual error is mostly in the columns.
+    assert (plan.sum(0) * plan.shape[1] - 1).abs().max() < 1e-2
 
 
 def _gw_costs():
@@ -418,6 +441,31 @@ def test_sampled_pairs_follow_the_plan(plan):
     src, tgt = _select_indices(plan, 40000, generator=torch.Generator().manual_seed(0))
     counts = torch.zeros_like(plan).index_put_((src, tgt), torch.ones_like(src, dtype=plan.dtype), accumulate=True)
     torch.testing.assert_close(counts / counts.sum(), plan, atol=0.008, rtol=0)
+
+
+@pytest.mark.slow
+def test_large_plan_sampling_preserves_pair_probabilities():
+    plan = _large_sinkhorn_plan(reg=0.05)
+    row_cdf = _row_cdf(plan)
+    rows = row_cdf.diff(prepend=row_cdf.new_zeros(1)) / row_cdf[-1]
+    total = plan.sum(dtype=torch.float64)
+    # Difference the actual float32 CDFs in double precision, a few rows at a time to bound memory.
+    l1 = 0.0
+    for src in torch.arange(len(plan)).split(256):
+        cdf = _column_cdf(plan, src).double()
+        conditional = cdf.diff(dim=1, prepend=cdf.new_zeros(len(src), 1)) / cdf[:, -1:]
+        l1 += (rows[src, None] * conditional - plan[src].double() / total).abs().sum()
+    assert l1 / 2 < 1e-3
+
+
+def test_sampled_pair_counts_fit_nonuniform_plan():
+    gen = torch.Generator().manual_seed(0)
+    plan = torch.rand(64, 64, generator=gen) + 0.5
+    src, tgt = _select_indices(plan, 131072, generator=gen)
+    counts = torch.bincount(src * 64 + tgt, minlength=plan.numel())
+    expected = plan.flatten().double()
+    expected *= len(src) / expected.sum()
+    assert chisquare(counts.numpy(), expected.numpy()).pvalue > 1e-4
 
 
 def test_sampling_takes_plans_past_multinomials_limit():

@@ -78,7 +78,7 @@ class ExactCouplingConfig(_LinearCouplingConfig):
 
 class _EntropicCouplingConfig(_LinearCouplingConfig):
     reg: float = 0.5
-    # see `ot_linear_coupling`: for sinkhorn and unbalanced the mean relative marginal error, `None` is 1e-3
+    # For sinkhorn and unbalanced, None uses 1e-4. Partial keeps POT's default.
     stop_thr: float | None = None
 
 

@@ -6,7 +6,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import DataManager, DataManagerConfig, GroupConditionConfig
+from sckitflow.data import DataManager, DataManagerConfig, GroupConditionConfig, SourceConditionConfig
 
 
 def cells(**columns):
@@ -195,3 +195,45 @@ def test_accessor_must_be_boolean_and_unambiguous():
         DataManager(source=A.obs["flag"]).get_eval_loader(adata)
     with pytest.raises(ValueError, match="same column twice"):
         DataManager(source={A.obs["flag"]: "yes", "flag": "no"})
+
+
+def test_split_only_sources_carry_builds_no_loader():
+    adata = cells(src=[True] * 8 + [False] * 8, split=["train", "test"] * 4 + ["train"] * 8)
+    assert set(DataManager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)) == {"train"}
+
+
+@pytest.mark.parametrize("empty_value", [0, "0"])
+def test_empty_value_matches_by_string(empty_value):
+    adata = cells(src=[True] * 4 + [False] * 8, dose=[0] * 8 + [1] * 4)
+    adata.uns["dose"] = {1: np.ones(2)}
+    condition = GroupConditionConfig(columns=["dose"], encoding="dose", empty_value=empty_value)
+    dm = DataManager(source="src", target_group_by=["dose"], conditions={"dose": condition})
+    sizes = {key: batch["target_group_data"]["dose"].shape[1] for batch, key in dm.get_eval_loader(adata)}
+    assert sizes == {(0,): 0, (1,): 1}
+
+
+def test_source_chunk_larger_than_batch():
+    adata = cells(src=[True] * 8 + [False] * 8)
+    with pytest.raises(ValueError, match="source_chunk_size=4 exceeds batch_size=2"):
+        DataManager(source="src").get_dataloaders(adata, batch_size=2, source_in_memory=False, source_chunk_size=4)
+
+
+@pytest.mark.parametrize(
+    ("build", "error", "match"),
+    [
+        (lambda a: DataManager(DataManagerConfig(target_sample_rep=A.X), source="src"), TypeError, "not both"),
+        (lambda a: DataManager(source="src", match_on=["split"], split_by="split"), ValueError, "separate"),
+        (lambda a: DataManager(source={"donor": "a"}).get_eval_loader(a), ValueError, "Missing source selector"),
+        (lambda a: DataManager(source="src").get_eval_loader(a, split="train"), ValueError, "requires split_by"),
+        (
+            lambda a: DataManager(conditions={"v": SourceConditionConfig(A.obsm["v"])}).get_eval_loader(a),
+            ValueError,
+            "no source cells",
+        ),
+    ],
+)
+def test_invalid_schema_or_data(build, error, match):
+    adata = cells(src=[True, False], donor=["a", None], split=["train"] * 2)
+    adata.obsm["v"] = np.ones((2, 1), dtype=np.float32)
+    with pytest.raises(error, match=match):
+        build(adata)

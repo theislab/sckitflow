@@ -29,7 +29,6 @@ and this project adheres to [Semantic Versioning][].
 - Sinkhorn and unbalanced Sinkhorn couplings run a fused log-domain loop in torch (`torch.compile`), 55-220x faster than POT's `sinkhorn_log` on a GPU batch of 8192 cells, with the same plan. `stop_thr` is now the mean relative marginal error, `None` meaning 1e-3: POT's float32 default `1e-9` was never reached, so every solve ran to `num_iter_max`.
 - Breaking change to `DataManagerConfig` and prediction. Replace `control` with `source`, and `group_by` with `source_group_by` and `target_group_by`. Use a shared comparison column in `match_on` for explicit mappings previously supplied through `pairs`. Group conditions use `empty_value` to omit inactive slots. Update saved specs before reloading.
 - `split_by` now applies to both sides. Label shared references `all`. Pass `split` to `get_eval_loader` or `predict_adata` to select a split.
-
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none

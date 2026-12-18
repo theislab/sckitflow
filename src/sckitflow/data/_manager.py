@@ -34,13 +34,10 @@ from sckitflow.data.schemas import CouplingDataSchema, ResponseDataSchema, State
 __all__ = ["DataManagerConfig", "LoaderKwargs", "DataManager"]
 
 
-# The conventional split column name -- only used to catch an adata that carries a split the
-# schema never declared (see `DataManager.get_dataloaders`).
 _DEFAULT_SPLIT_KEY = "split"
 
 
 def _encoded(name: str) -> Rep:
-    """Where an ``.obs`` column condition's per-row encoding is held: an ``obsm`` array of the parts' shallow copies."""
     return A.obsm[f"_sckitflow_{name}"]
 
 
@@ -55,7 +52,10 @@ class _Selection(NamedTuple):
 
     @property
     def roles(self) -> list[tuple[bool, bool]]:
-        return [(bool(src), bool(tgt)) for src, tgt in zip(self.source_partitions, self.target_partitions, strict=True)]
+        return [
+            (len(src) > 0, len(tgt) > 0)
+            for src, tgt in zip(self.source_partitions, self.target_partitions, strict=True)
+        ]
 
     @property
     def source_keys(self) -> list[tuple]:
@@ -67,31 +67,33 @@ class _Selection(NamedTuple):
 
     @property
     def splits(self) -> list[str]:
-        names = self.targets.labels(self.target_keys) + self.sources.labels(self.source_keys)
-        return list(dict.fromkeys(names)) or ["train"]
+        """Split labels with eligible targets; a label only sources carry builds no loader."""
+        names = dict.fromkeys(self.targets.labels(self.target_keys) + self.sources.labels(self.source_keys))
+        if len(names) == 0:
+            return ["train"]
+        return [name for name in names if len(self.targets.weights(self.target_keys, name)) > 0]
 
     def loader_args(self, split: str | None, match_on: tuple[str, ...]) -> dict:
-        primary = self.targets.weights(self.target_keys, split)
-        linked = self.sources.weights(self.source_keys, split)
-        if len(primary) == 0:
+        target_weights = self.targets.weights(self.target_keys, split)
+        source_weights = self.sources.weights(self.source_keys, split)
+        if len(target_weights) == 0:
             raise ValueError(f"No eligible target observations for split {split!r}.")
-        if len(self.sources.selector):
-
-            def matches(population: Population, weights: dict[tuple, float]) -> set[tuple]:
-                positions = [population.columns.index(c) for c in match_on]
-                return {tuple(key[i] for i in positions) for key in weights}
-
-            missing = matches(self.targets, primary) - matches(self.sources, linked)
-            if missing:
+        if len(self.sources.selector) > 0:
+            missing = self.targets.matched(target_weights, match_on) - self.sources.matched(source_weights, match_on)
+            if len(missing) > 0:
                 raise ValueError(f"No eligible source for split {split!r} matching {match_on}: {missing}")
         return {
-            "primary_weights": primary,
-            "source_weights": linked or None,
+            "target_weights": target_weights,
+            "source_weights": source_weights if len(source_weights) > 0 else None,
             "source_partition_cols": self.sources.columns,
             "target_partition_cols": self.targets.columns,
             "role_files": {
-                "source": [i for i, keys in enumerate(self.source_partitions) if any(k in linked for k in keys)],
-                "target": [i for i, keys in enumerate(self.target_partitions) if any(k in primary for k in keys)],
+                "source": [
+                    i for i, keys in enumerate(self.source_partitions) if any(k in source_weights for k in keys)
+                ],
+                "target": [
+                    i for i, keys in enumerate(self.target_partitions) if any(k in target_weights for k in keys)
+                ],
             },
         }
 
@@ -102,7 +104,7 @@ class LoaderKwargs(TypedDict, total=False):
     Declared here rather than beside :class:`~sckitflow.data._loader.Loader` so that typing a call site
     does not import the annbatch stack (~2s) that the loader module pulls in.
 
-    Everything describing *which* observations a loader streams (``primary_weights``,
+    Everything describing *which* observations a loader streams (``target_weights``,
     ``source_weights``) is derived by :meth:`~sckitflow.data.DataManager.get_dataloaders` and so is deliberately absent:
     these are the knobs that survive being passed through.
     """
@@ -266,21 +268,18 @@ class DataManager:
         parts, roles = selection.adatas, selection.roles
         cfg = self.config
         own_space = cfg.source_sample_rep is not None
-        holding = {
-            "sources": [i for i, r in enumerate(roles) if r[0]],
-            "targets": [i for i, r in enumerate(roles) if r[1]],
-            "all": list(range(len(parts))),
-            "state": [i for i, r in enumerate(roles) if r[1] or not own_space],
-        }
-        if not holding["state"]:
+        sources = [i for i, r in enumerate(roles) if r[0]]
+        targets = [i for i, r in enumerate(roles) if r[1]]
+        state = [i for i, r in enumerate(roles) if r[1] or not own_space]
+        if len(state) == 0:
             raise ValueError(
                 "None of the AnnData holds target cells, so the targets' state space (`target_sample_rep`) is unknown. "
                 "Pass data holding target cells as well."
             )
 
-        def width(ref: Rep, files: str, field: str) -> int | None:
+        def width(ref: Rep, files: list[int], field: str) -> int | None:
             widths = {}
-            for i in holding[files]:
+            for i in files:
                 if not ref.isin(parts[i]):
                     raise KeyError(f"AnnData {i} lacks {ref} (`{field}`), which its cells read.")
                 widths[i] = int(parts[i][ref].shape[1])
@@ -299,16 +298,16 @@ class DataManager:
             return next(iter(widths.values()), None)
 
         # The targets' state: one width and feature names in every file reading it.
-        state_dim = width(cfg.target_sample_rep, "state", "target_sample_rep")
+        state_dim = width(cfg.target_sample_rep, state, "target_sample_rep")
         names = {}
-        for i in holding["state"]:
+        for i in state:
             if isinstance(cfg.target_sample_rep, MultiAcc):
                 names[i] = pd.Index([f"{cfg.target_sample_rep.k}_{j}" for j in range(state_dim)])
             elif state_dim == parts[i].n_vars:
                 names[i] = parts[i].var_names
             else:
                 names[i] = pd.Index([f"feature_{j}" for j in range(state_dim)])
-        first = holding["state"][0]
+        first = state[0]
         for i, n in names.items():
             if not n.equals(names[first]):
                 raise ValueError(
@@ -317,10 +316,10 @@ class DataManager:
                     "their own state on purpose, name it with `source_sample_rep`."
                 )
 
-        lin = width(cfg.rep_lin, "all", "rep_lin") if cfg.rep_lin is not None else None
+        lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
         group_dims = {}
-        if self._groups:
-            if selection.target_keys:
+        if len(self._groups) > 0:
+            if len(selection.target_keys) > 0:
                 representative = selection.targets.project(selection.target_keys[0])
                 leaf = pd.DataFrame([representative], columns=self.target_group_cols)
             else:
@@ -335,23 +334,23 @@ class DataManager:
             feature_names=names[first],
             condition_reps_dims=group_dims,
             condition_continuous_dims={
-                name: width(ref, f"{side}s", f"conditions[{name!r}]")
-                for side in ("target", "source")
+                name: width(ref, files, f"conditions[{name!r}]")
+                for side, files in (("target", targets), ("source", sources))
                 for name, ref in self._obs[side].items()
             },
             response_reps_dims={},
             response_continuous_dims={
-                rep_key(c): width(c, "targets", "target_continuous_covs") for c in (cfg.target_continuous_covs or ())
+                rep_key(c): width(c, targets, "target_continuous_covs") for c in (cfg.target_continuous_covs or ())
             },
             source_lin_dim=lin,
-            source_quad_dim=width(cfg.source_rep_quad, "sources", "source_rep_quad")
+            source_quad_dim=width(cfg.source_rep_quad, sources, "source_rep_quad")
             if cfg.source_rep_quad is not None
             else None,
             target_lin_dim=lin,
-            target_quad_dim=width(cfg.target_rep_quad, "targets", "target_rep_quad")
+            target_quad_dim=width(cfg.target_rep_quad, targets, "target_rep_quad")
             if cfg.target_rep_quad is not None
             else None,
-            source_state_dim=width(cfg.source_sample_rep, "sources", "source_sample_rep") if own_space else None,
+            source_state_dim=width(cfg.source_sample_rep, sources, "source_sample_rep") if own_space else None,
         )
 
     def _selection(
@@ -365,8 +364,8 @@ class DataManager:
         selector = self.config.source if source is None else normalize_source(source)
         values = selector_values(selector)
         split_by = self._split_by if use_split else None
-        sources = Population(self.source_group_cols, values, split_by, True)
-        targets = Population(self.target_group_cols, values, split_by, False)
+        sources = Population(self.source_group_cols, values, split_by, is_source=True)
+        targets = Population(self.target_group_cols, values, split_by, is_source=False)
         adatas = as_adatas(adata)
         source_partitions, target_partitions = [], []
         needs: dict[str, set] = {}
@@ -383,7 +382,7 @@ class DataManager:
                 matches = unique.eq(values).all(axis=1)
                 has_source, has_target = bool(matches.any()), bool((~matches).any())
             else:
-                has_source, has_target = False, bool(part.n_obs)
+                has_source, has_target = False, part.n_obs > 0
             source_partitions.append(sources.keys(part) if has_source else [])
             target_partitions.append(targets.keys(part) if has_target else [])
             if not self._columns:
@@ -414,7 +413,7 @@ class DataManager:
                 used = needs.setdefault(key, set())
                 for col in condition.columns:
                     j = targets.columns.index(col)
-                    used.update(row[j] for keys in target_partitions for row in keys if row[j] != condition.empty_value)
+                    used.update(row[j] for keys in target_partitions for row in keys if not condition.is_empty(row[j]))
         tables: dict[str, dict] = {}
         for key, used in needs.items():
             table, owner = {}, {}
@@ -600,12 +599,16 @@ class DataManager:
     @property
     def source_partition_cols(self) -> tuple[str, ...]:
         """Physical source weight keys."""
-        return Population(self.source_group_cols, selector_values(self.config.source), self._split_by, True).columns
+        return Population(
+            self.source_group_cols, selector_values(self.config.source), self._split_by, is_source=True
+        ).columns
 
     @property
     def target_partition_cols(self) -> tuple[str, ...]:
         """Physical target weight keys."""
-        return Population(self.target_group_cols, selector_values(self.config.source), self._split_by, False).columns
+        return Population(
+            self.target_group_cols, selector_values(self.config.source), self._split_by, is_source=False
+        ).columns
 
     @property
     def state_data_schema(self) -> StateDataSchema:

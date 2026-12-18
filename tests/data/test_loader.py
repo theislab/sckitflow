@@ -68,7 +68,7 @@ def _dm(**overrides) -> DataManager:
 
 def _loader(ad, dm, **overrides) -> Loader:
     kwargs = {
-        "primary_weights": {("s0", "d0"): 1.0},
+        "target_weights": {("s0", "d0"): 1.0},
         "source_weights": {("s0", "control"): 1.0, ("s1", "control"): 1.0},
         "batch_size": 8,
     }
@@ -78,7 +78,7 @@ def _loader(ad, dm, **overrides) -> Loader:
 
 class TestLoaderStepDataMapping:
     def test_weights_select_group_and_label_gid_encoding(self, loader_adata):
-        """primary_weights pick the group; its categorical encoding is looked up by gid, one row for the batch."""
+        """target_weights pick the group; its categorical encoding is looked up by gid, one row for the batch."""
         ad = loader_adata
         loader = _loader(ad, _dm())
         batches = list(loader)
@@ -225,10 +225,10 @@ class TestSourceAlignment:
         """Unpaired (generate-from-noise) batches have no source to align."""
         assert _loader(loader_adata, _dm())._align_source(None, 4) is None
 
-    def test_zero_matched_controls_raise(self, loader_adata):
-        """A group with no matched control has nothing to flow from -- that is a data problem, not a 0-row batch."""
+    def test_zero_matched_sources_raise(self, loader_adata):
+        """A group with no matched source has nothing to flow from -- that is a data problem, not a 0-row batch."""
         loader = _loader(loader_adata, _dm())
-        with pytest.raises(ValueError, match="zero control observations"):
+        with pytest.raises(ValueError, match="zero source observations"):
             loader._align_source(torch.empty(0, 7), 4)
 
 
@@ -379,7 +379,7 @@ class TestLoaderCouplingStreaming:
             ad,
             _dm(),
             coupling_schema=schema,
-            primary_weights={("s0", "d0"): 1.0},
+            target_weights={("s0", "d0"): 1.0},
             source_weights={("s0", "control"): 1.0},
             **overrides,
         )
@@ -467,7 +467,7 @@ class TestLoaderCouplingStreaming:
                     loader_adata,
                     _dm(),
                     coupling_schema=schema,
-                    primary_weights={("s0", "d0"): 1.0},
+                    target_weights={("s0", "d0"): 1.0},
                     source_weights=None,
                 )
             )
@@ -501,7 +501,7 @@ class TestEvalLoaderNeverStreamsCoupling:
         el = EvalLoader(
             loader_adata,
             **_dm()._loader_schema,  # note: shared schema, not `_training_loader_schema`
-            primary_weights={("s0", "d0"): 1.0},
+            target_weights={("s0", "d0"): 1.0},
             source_weights={("s0", "control"): 1.0},
         )
         for sd, _leaf in el:
@@ -525,7 +525,7 @@ class TestGroupEncoding:
             }
         )
         codes = {
-            split: next(iter(_loader(loader_adata, dm, primary_weights={(split, "d0"): 1.0})))["target_group_data"][
+            split: next(iter(_loader(loader_adata, dm, target_weights={(split, "d0"): 1.0})))["target_group_data"][
                 "source_split"
             ][0]
             for split in ("s0", "s1")

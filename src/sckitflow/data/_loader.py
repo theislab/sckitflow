@@ -1,11 +1,11 @@
 r"""annbatch batch to ``StepData`` adapters: :class:`Loader` (training) and :class:`EvalLoader` (prediction).
 
-Selection is entirely annbatch-native: one AnnData is streamed and the split + perturbed/control choice is
+Selection is entirely annbatch-native: one AnnData is streamed and the split + source/target choice is
 expressed as annbatch **weights** over annbatch's own leaf factorization (weight 0 == excluded, ``in_memory``
 materializes only the selected observations). No Python-side masking or copying of subsets.
 
-* the **primary** stream is the target/perturbed population -- controls get weight 0;
-* the **control** link is the source population -- the *same* adata weighted so only controls are nonzero,
+* the **primary** stream is the target population -- sources get weight 0;
+* the **source** link is the source population -- the *same* adata weighted so only sources are nonzero,
   materialized in memory by default or streamed in chunks;
 * **continuous** covariates ride as *aligned reps* (per-obs arrays, ``A.obsm[k]`` or ``A.layers[k]``);
 * **categorical** condition/group encodings are computed per group at batch time (cached), keyed off the
@@ -89,10 +89,9 @@ def _tile_index(n_source: int, batch_size: int) -> np.ndarray:
     """Row index aligning ``n_source`` source rows to ``batch_size``: sliced when longer, tiled when shorter."""
     if n_source == 0:
         raise ValueError(
-            "a group was matched to zero control observations, so there is no source to flow from. Check that "
-            "every group value present in the primary also has controls (matching is on the `match_on` "
-            "columns), or predict unpaired by passing "
-            "`source={}`."
+            "a group was matched to zero source observations, so there is no source to flow from. Check that "
+            "every group value present in the targets also has sources (matching is on the `match_on` "
+            "columns), or predict unpaired by passing `source={}`."
         )
     return np.arange(batch_size) % n_source
 
@@ -162,7 +161,6 @@ class _StepDataBridge:
         # What answers the *per-group* question at batch time; everything else
         # the schema declares is read once here, into the locs and columns below.
         self._group_conditions = dict(group_conditions or {})
-
         self._match_on = tuple(match_on)
         self._dtype = dtype
         # Compared by device *type* ("cuda" vs "cuda:0"), matching the module's own device.
@@ -173,7 +171,7 @@ class _StepDataBridge:
         # The sources' state: their own rep when the schema gives them one, else the targets'.
         self._source_state_loc = source_sample_rep if source_sample_rep is not None else target_sample_rep
         self._group_cols: tuple[str, ...] = tuple(group_cols)
-        self._selected_files = role_files
+        self._role_files = role_files
         self._source_cols = tuple(source_partition_cols if source_partition_cols is not None else group_cols)
         self._target_cols = tuple(target_partition_cols if target_partition_cols is not None else group_cols)
         self._group_positions = tuple(self._target_cols.index(c) for c in group_cols)
@@ -322,20 +320,20 @@ class _StepDataBridge:
             )
         return None
 
-    def _sources_by_role(self, primary: Stream, control: Stream | None) -> dict[str, list[AnnData]]:
+    def _sources_by_role(self, primary: Stream, source: Stream | None) -> dict[str, list[AnnData]]:
         """Each stream's source: only the AnnData holding its cells, checked to carry its reps.
 
         A dataset split across files can keep each side's reps where its cells are (e.g. ``source_rep_quad`` only
-        in the controls' file): the target stream reads the files holding targets, the control stream the files
+        in the sources' file): the target stream reads the files holding targets, the source stream the files
         holding sources, and a file holding both is in both. The roles come from the streams' weights, so callers
         still pass one list of AnnData.
         """
         sources = {_PRIMARY: self._files_holding(primary, "target")}
-        if control is not None:
-            sources[_SOURCE] = self._files_holding(control, "source")
+        if source is not None:
+            sources[_SOURCE] = self._files_holding(source, "source")
         index = {id(a): i for i, a in enumerate(self._adatas)}
         # Linear coupling compares both sides in a shared space.
-        if control is not None and (loc := self._source_terms.get(_SOURCE_LIN_TERM)) is not None:
+        if source is not None and (loc := self._source_terms.get(_SOURCE_LIN_TERM)) is not None:
             widths = {
                 (role, index[id(a)]): int(a[loc].shape[1])
                 for role, files in (("source", sources[_SOURCE]), ("target", sources[_PRIMARY]))
@@ -350,14 +348,18 @@ class _StepDataBridge:
                     "live in different spaces), or match across spaces with the quadratic terms alone."
                 )
 
-        self._role_files = {role: [index[id(a)] for a in files] for role, files in sources.items()}
+        self._role_files = {
+            side: [index[id(a)] for a in sources[role]]
+            for side, role in (("target", _PRIMARY), ("source", _SOURCE))
+            if role in sources
+        }
         return sources
 
     def _files_holding(self, stream: Stream, role: str) -> list[AnnData]:
         """The AnnData with at least one ``stream``-selected cell, each checked to carry the stream's reps."""
-        if self._selected_files is not None:
+        if self._role_files is not None:
             # DataManager already identified eligible files while constructing the weights.
-            held = self._selected_files[role]
+            held = self._role_files[role]
         elif stream.weights is None:
             held = list(range(len(self._adatas)))
         else:
@@ -416,7 +418,7 @@ class Loader(_StepDataBridge):
     :param group_cols: The ``group_by`` columns: a batch is one combination of their values.
     :type group_cols: class: `Sequence[str]`
 
-    :param match_on: The group columns a control shares with the targets it is drawn for.
+    :param match_on: The group columns a source shares with the targets it is drawn for.
     :type match_on: class: `Sequence[str]`
 
     :param group_conditions: ``{name: GroupConditionConfig}`` encoded once per group into ``target_group_data``.
@@ -449,12 +451,12 @@ class Loader(_StepDataBridge):
         row-aligned with ``source_state``.
     :type source_obs_conditions: class: `Mapping[str, Rep] | None`
 
-    :param primary_weights: Weights keyed by target partition.
+    :param target_weights: Weights keyed by target partition.
     :param source_in_memory: Materialize eligible sources once instead of streaming.
     :param source_chunk_size: Source rows per read, one for in-memory sources.
     :param source_preload_nchunks: Source chunks per read window.
 
-    :param source_weights: annbatch ``{group tuple: weight}`` selecting controls out of ``adata`` itself.
+    :param source_weights: annbatch ``{group tuple: weight}`` selecting sources out of ``adata`` itself.
         ``None`` => unpaired.
     :type source_weights: class: `dict | None`
 
@@ -502,7 +504,7 @@ class Loader(_StepDataBridge):
         source_in_memory: bool = True,
         source_chunk_size: int = 1,
         source_preload_nchunks: int | None = None,
-        primary_weights: dict[tuple, float] | None = None,
+        target_weights: dict[tuple, float] | None = None,
         source_weights: dict[tuple, float] | None = None,
         source_partition_cols: Sequence[str] | None = None,
         target_partition_cols: Sequence[str] | None = None,
@@ -537,6 +539,11 @@ class Loader(_StepDataBridge):
         )
         if chunk_size < 1 or source_chunk_size < 1:
             raise ValueError("Both chunk sizes must be positive.")
+        if source_preload_nchunks is None and source_chunk_size > batch_size:
+            raise ValueError(
+                f"source_chunk_size={source_chunk_size} exceeds batch_size={batch_size}; lower it or set "
+                "source_preload_nchunks."
+            )
         self._rows_per_batch = batch_size
         self._return_index = return_index
         sampler = SamplerParams(
@@ -557,7 +564,7 @@ class Loader(_StepDataBridge):
             _PRIMARY,
             group_by=self._target_cols,
             reps=primary_reps,
-            weights=primary_weights,
+            weights=target_weights,
         )
         source_stream = self._source_link(source_weights, in_memory=source_in_memory)
         stream_samplers = {}
@@ -604,11 +611,11 @@ class Loader(_StepDataBridge):
 
                 # set after dtype conversion so they stay int64; the source aligned as `_align_source` aligns its state
                 rows = batch["rows"]
-                sides = {"target": (_PRIMARY, rows[_PRIMARY])}
+                sides = {"target": rows[_PRIMARY]}
                 if _SOURCE in batch:
-                    sides["source"] = (_SOURCE, rows[_SOURCE][_tile_index(len(rows[_SOURCE]), step_data["n_obs"])])
-                for side, (role, side_rows) in sides.items():
-                    files = np.asarray(self._role_files[role])
+                    sides["source"] = rows[_SOURCE][_tile_index(len(rows[_SOURCE]), step_data["n_obs"])]
+                for side, side_rows in sides.items():
+                    files = np.asarray(self._role_files[side])
                     stops = np.cumsum([self._adatas[k].n_obs for k in files])
                     which = np.searchsorted(stops, side_rows, side="right")
                     dataset = files[which]
@@ -638,13 +645,13 @@ class EvalLoader(_StepDataBridge):
         to pass one and silently get coupling behaviour they did not ask for.
 
     Walks every selected primary group once (full coverage, or a ``max_per_group`` cap that at ``1`` becomes
-    predict-once-per-condition), each matched to its control leaf. ``leaf`` is the group's ``group_by`` value
+    predict-once-per-condition), each matched to its source leaf. ``leaf`` is the group's ``group_by`` value
     tuple -- ordered as ``group_cols`` -- from which the caller rebuilds the output ``obs`` directly.
     With a source, ``source_obs_names`` maps each yielded ``leaf`` to the obs names of the source rows
     behind its ``source_state``, one per row.
 
     :param group_cols: The ``group_by`` columns; see :class:`Loader`.
-    :param match_on: The columns controls are matched on; see :class:`Loader`.
+    :param match_on: The columns sources are matched on; see :class:`Loader`.
     :param group_conditions: The group conditions; see :class:`Loader`.
 
     :param target_sample_rep: The reference to the targets' state representation.
@@ -693,7 +700,7 @@ class EvalLoader(_StepDataBridge):
         response_covs: Collection[Rep] = (),
         target_obs_conditions: Mapping[str, Rep] | None = None,
         source_obs_conditions: Mapping[str, Rep] | None = None,
-        primary_weights: dict[tuple, float] | None = None,
+        target_weights: dict[tuple, float] | None = None,
         source_weights: dict[tuple, float] | None = None,
         source_partition_cols: Sequence[str] | None = None,
         target_partition_cols: Sequence[str] | None = None,
@@ -736,9 +743,9 @@ class EvalLoader(_StepDataBridge):
             _PRIMARY,
             group_by=self._target_cols,
             reps=primary_reps,
-            weights=primary_weights,
+            weights=target_weights,
         )
-        # Control link (source), matched on `match_on` -- controls always carry a state to flow from.
+        # Source link, matched on `match_on` -- sources always carry a state to flow from.
         source_stream = self._source_link(source_weights)
         links = {_SOURCE: source_stream} if source_stream is not None else {}
         sources = self._sources_by_role(primary, source_stream)
@@ -764,7 +771,7 @@ class EvalLoader(_StepDataBridge):
 
     @cached_property
     def _source_names(self) -> np.ndarray:
-        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
+        """The obs names of the sources, indexed by annbatch's global rows (its files in list order)."""
         return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._source_files])
 
     def __len__(self) -> int:

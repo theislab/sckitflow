@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -36,9 +36,9 @@ class Population:
     """One side's logical groups and the physical keys used by boundannbatch."""
 
     groups: tuple[str, ...]
-    selector: dict
+    selector: dict[str, SourceValue]
     split_by: str | None
-    source: bool
+    is_source: bool
 
     @cached_property
     def columns(self) -> tuple[str, ...]:
@@ -61,11 +61,16 @@ class Population:
         keys = []
         for key in map(tuple, rows.to_numpy()):
             selected = bool(self.selector) and key[: len(self.selector)] == tuple(self.selector.values())
-            if selected == self.source:
+            if selected == self.is_source:
                 if any(pd.isna(v) for v in key):
                     raise ValueError(f"Missing observation value in partition {cols}: {key}")
                 keys.append(key)
         return keys
+
+    def matched(self, keys: Iterable[tuple], match_on: Sequence[str]) -> set[tuple]:
+        """The ``match_on`` values the keys cover."""
+        positions = [self.columns.index(c) for c in match_on]
+        return {tuple(key[i] for i in positions) for key in keys}
 
     def labels(self, keys: list[tuple]) -> list[str]:
         if self.split_by is None:
@@ -82,7 +87,7 @@ class Population:
                 continue
             group = self.project(key)
             if group in eligible and eligible[group] != key:
-                side = "source" if self.source else "target"
+                side = "source" if self.is_source else "target"
                 raise ValueError(
                     f"Multiple eligible partitions for {side} group {group} in split {split!r}: "
                     f"{eligible[group]} and {key}. Use a boolean source column or separate groups."
@@ -91,5 +96,5 @@ class Population:
         return dict.fromkeys(eligible.values(), 1.0)
 
 
-def selector_values(source: str | dict[str, SourceValue] | None) -> dict:
+def selector_values(source: str | dict[str, SourceValue] | None) -> dict[str, SourceValue]:
     return {source: True} if isinstance(source, str) else ({} if source is None else source)

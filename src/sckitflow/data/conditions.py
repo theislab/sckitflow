@@ -51,11 +51,15 @@ class GroupConditionConfig(ComponentConfig):
 
     empty_value: str | int | float | bool | None = None
 
+    def is_empty(self, value: Any) -> bool:
+        """Compare as strings, so ``"0"`` from a YAML spec matches an integer column."""
+        return self.empty_value is not None and str(value) == str(self.empty_value)
+
     def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""
         if len(leaf) != 1:
             raise ValueError(f"Expected one representative row for {name!r}, got {len(leaf)}.")
-        active = [col for col in self.columns if leaf[col].iat[0] != self.empty_value]
+        active = [col for col in self.columns if not self.is_empty(leaf[col].iat[0])]
         if active:
             return _encode(leaf.loc[:, active], name, self.encoding, uns)
         # Even a group with no active slots needs the feature width for dimension inference.

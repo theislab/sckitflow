@@ -92,25 +92,22 @@ def test_val_splits_pick_the_validation_loaders(adata_small: AnnData):
         FlowDataModule(model.manager, model.dims, adata, val_splits=("val",)).setup()
 
 
-def _val_rows(n_train: int, n_test: int) -> list[str]:
-    """Obs names one validation pass draws, around a fixed 32-row val split."""
-    split = ["train"] * n_train + ["val"] * 32 + ["test"] * n_test
-    names = [f"{s}{i - split.index(s)}" for i, s in enumerate(split)]  # position within the split
-    adata = AnnData(np.zeros((len(split), 2), dtype=np.float32), obs=pd.DataFrame({"split": split}, index=names))
-    manager = DataManagerConfig(target_sample_rep=A.X, split_by="split").build()
-    datamodule = FlowDataModule.from_adata(
-        adata, manager, val_splits=("val",), batch_size=16, loader_kwargs={"seed": 42, "return_index": True}
-    )
-    (loader,) = datamodule.val_dataloader()
-    assert len(loader) == 2  # 32 val rows / 16, not all rows / 16
-    return adata.obs_names[np.concatenate([batch["target_row"].numpy() for batch in loader])].tolist()
-
-
 def test_val_pass_is_sized_by_its_own_split():
     """Unrelated train and test rows change neither the length nor the rows of a validation pass (#264)."""
-    rows = _val_rows(16, 0)
-    assert len(rows) == 32 and all(r.startswith("val") for r in rows)
-    assert _val_rows(1024, 512) == rows
+    drawn = []
+    for n_train, n_test in [(16, 0), (1024, 512)]:
+        split = ["train"] * n_train + ["val"] * 32 + ["test"] * n_test
+        names = [f"{s}{i - split.index(s)}" for i, s in enumerate(split)]  # position within the split
+        adata = AnnData(np.zeros((len(split), 2), dtype=np.float32), obs=pd.DataFrame({"split": split}, index=names))
+        manager = DataManagerConfig(target_sample_rep=A.X, split_by="split").build()
+        datamodule = FlowDataModule.from_adata(
+            adata, manager, val_splits=("val",), batch_size=16, loader_kwargs={"seed": 42, "return_index": True}
+        )
+        (loader,) = datamodule.val_dataloader()
+        assert len(loader) == 2  # 32 val rows / 16, not all rows / 16
+        drawn.append(adata.obs_names[np.concatenate([batch["target_row"].numpy() for batch in loader])].tolist())
+    assert len(drawn[0]) == 32 and all(r.startswith("val") for r in drawn[0])
+    assert drawn[1] == drawn[0]
 
 
 def test_spec_loads_without_importing_sckitflow(tmp_path):

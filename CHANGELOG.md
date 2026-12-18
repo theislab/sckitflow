@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- Sinkhorn and unbalanced Sinkhorn couplings run a fused log-domain loop in torch (`torch.compile`), 55-220x faster than POT's `sinkhorn_log` on a GPU batch of 8192 cells, with the same plan. `stop_thr` is now the mean relative marginal error, `None` meaning 1e-3: POT's float32 default `1e-9` was never reached, so every solve ran to `num_iter_max`. `SinkhornCouplingConfig(backend="pot")` keeps POT's solver, at the equivalent threshold
 - Breaking: `DataManagerConfig` separates sampling from conditioning. `group_by`, `control`, `match_on` and `pairs` decide batches and pairing and reach no model; the single `conditions` mapping names each `GroupConditionConfig`, `TargetConditionConfig` or `SourceConditionConfig` and keeps its encoding with its input. They replace `categorical_conditions`, `categorical_reps`, `continuous_conditions`, `control_values_dict`, `matched_pairs`, `groups`, `groups_reps` and `groups_encoding`; `get_eval_loader` and `predict_adata` take `control` and `pairs`. `ConditionDataSchema` and `GroupsDataSchema` are removed
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused

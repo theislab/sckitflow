@@ -24,6 +24,7 @@ DriftFn = Callable[[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor], tor
 SigmaFn = Callable[[torch.Tensor], torch.Tensor]
 ScaleMethod = Literal["mean", "max", "median"] | float
 LinCouplingMethod = Literal["exact", "sinkhorn", "partial", "unbalanced"]
+EntropicBackend = Literal["torch", "pot"]
 QuadCouplingMethod = Literal["entropic_gromov_wasserstein", "entropic_fused_gromov_wasserstein"]
 CostFN = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 

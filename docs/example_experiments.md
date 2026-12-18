@@ -21,7 +21,7 @@ from sckitflow.data import DataManager
 Each drug draws from the same pool of untreated cells.
 
 ```python
-dm = DataManager(source={A.obs["drug"]: "DMSO"}, target_group_by=[A.obs["drug"]])
+dm = DataManager(source={A.obs["drug"]: "DMSO"}, target_group_by=A.obs[["drug"]])
 ```
 
 ### Donor-matched cytokines
@@ -32,8 +32,8 @@ Including `donor` in `match_on` also separates the target populations by donor.
 ```python
 dm = DataManager(
     source=A.obs["is_control"],
-    target_group_by=[A.obs["cytokine"]],
-    match_on=[A.obs["donor"]],
+    target_group_by=A.obs[["cytokine"]],
+    match_on=A.obs[["donor"]],
 )
 ```
 
@@ -44,7 +44,7 @@ In ComboSciPlex, each combination defines one target population. All combination
 ```python
 dm = DataManager(
     source=A.obs["is_control"],
-    target_group_by=[A.obs["drug_1"], A.obs["drug_2"]],
+    target_group_by=A.obs[["drug_1", "drug_2"]],
 )
 ```
 
@@ -55,8 +55,8 @@ Separate treated cells by drug and dose. Pool controls within each cell line.
 ```python
 dm = DataManager(
     source=A.obs["is_control"],
-    target_group_by=[A.obs["drug"], A.obs["dose"]],
-    match_on=[A.obs["cell_line"]],
+    target_group_by=A.obs[["drug", "dose"]],
+    match_on=A.obs[["cell_line"]],
 )
 ```
 
@@ -67,8 +67,8 @@ For each zebrafish perturbation, draw controls observed at the same time point.
 ```python
 dm = DataManager(
     source=A.obs["is_control"],
-    target_group_by=[A.obs["gene_target_1"], A.obs["gene_target_2"]],
-    match_on=[A.obs["timepoint"]],
+    target_group_by=A.obs[["gene_target_1", "gene_target_2"]],
+    match_on=A.obs[["timepoint"]],
 )
 ```
 
@@ -80,7 +80,7 @@ Time now distinguishes targets without restricting the source pool.
 ```python
 dm = DataManager(
     source=A.obs["first_t_control"],
-    target_group_by=[A.obs["gene_target_1"], A.obs["gene_target_2"], A.obs["timepoint"]],
+    target_group_by=A.obs[["gene_target_1", "gene_target_2", "timepoint"]],
 )
 ```
 
@@ -100,7 +100,7 @@ dm = DataManager(source={A.obs["panel"]: "small"})
 Each donor's RNA cells supply that donor's ATAC population.
 
 ```python
-dm = DataManager(source={A.obs["modality"]: "RNA"}, match_on=[A.obs["donor"]])
+dm = DataManager(source={A.obs["modality"]: "RNA"}, match_on=A.obs[["donor"]])
 ```
 
 ### Pooled source batches
@@ -117,7 +117,7 @@ dm = DataManager(source={A.obs["panel"]: "small"})
 To draw from one acquisition at a time, group only the sources by batch.
 
 ```python
-dm = DataManager(source={A.obs["panel"]: "small"}, source_group_by=[A.obs["batch"]])
+dm = DataManager(source={A.obs["panel"]: "small"}, source_group_by=A.obs[["batch"]])
 ```
 
 ### Separate batches on both sides
@@ -128,9 +128,9 @@ any ATAC batch from the same donor, even when their batch identifiers differ.
 ```python
 dm = DataManager(
     source={A.obs["modality"]: "RNA"},
-    source_group_by=[A.obs["rna_batch"]],
-    target_group_by=[A.obs["atac_batch"]],
-    match_on=[A.obs["donor"]],
+    source_group_by=A.obs[["rna_batch"]],
+    target_group_by=A.obs[["atac_batch"]],
+    match_on=A.obs[["donor"]],
 )
 ```
 
@@ -141,7 +141,7 @@ When annotations are available on both panels, match cells by donor and cell typ
 ```python
 dm = DataManager(
     source={A.obs["panel"]: "small"},
-    match_on=[A.obs["donor"], A.obs["cell_type"]],
+    match_on=A.obs[["donor", "cell_type"]],
 )
 ```
 
@@ -152,7 +152,7 @@ dm = DataManager(
 Each training batch draws from one experimental batch and the common reference atlas.
 
 ```python
-dm = DataManager(source=A.obs["is_source"], source_group_by=[A.obs["batch"]])
+dm = DataManager(source=A.obs["is_source"], source_group_by=A.obs[["batch"]])
 ```
 
 ### Cell-type-preserving batch correction
@@ -163,8 +163,8 @@ Reference cells of that type form a single pool.
 ```python
 dm = DataManager(
     source=A.obs["is_source"],
-    source_group_by=[A.obs["batch"]],
-    match_on=[A.obs["cell_type"]],
+    source_group_by=A.obs[["batch"]],
+    match_on=A.obs[["cell_type"]],
 )
 ```
 
@@ -183,7 +183,7 @@ dm = DataManager()
 Draw one cell type per batch. To condition the model on cell type, also configure it as a model input.
 
 ```python
-dm = DataManager(target_group_by=[A.obs["cell_type"]])
+dm = DataManager(target_group_by=A.obs[["cell_type"]])
 ```
 
 ## Not yet supported

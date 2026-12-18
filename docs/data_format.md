@@ -31,12 +31,12 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 config = DataManagerConfig(
     target_sample_rep=A.X,
-    target_group_by=(A.obs["drug1"], A.obs["drug2"]),
+    target_group_by=A.obs[["drug1", "drug2"]],
     source={A.obs["drug1"]: "control", A.obs["drug2"]: "control"},
-    match_on=(A.obs["cell_line"],),
+    match_on=A.obs[["cell_line"]],
     conditions={
         "drug": conditions.GroupConditionConfig(
-            columns=(A.obs["drug1"], A.obs["drug2"]),
+            columns=A.obs[["drug1", "drug2"]],
             encoding="drug_embedding",
             empty_value="control",
         ),
@@ -78,9 +78,9 @@ from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
 
 pooled = DataManagerConfig(
     target_sample_rep=A.X,
-    target_group_by=(A.obs["drug"],),
+    target_group_by=A.obs[["drug"]],
     source={A.obs["drug"]: "control"},
-    match_on=(A.obs["cell_line"],),
+    match_on=A.obs[["cell_line"]],
     conditions={
         "voltage": conditions.SourceConditionConfig(
             A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
@@ -98,10 +98,10 @@ Omit the `conditions` entry to pool the cells without providing voltage to the m
 ```python
 separate = DataManagerConfig(
     target_sample_rep=A.X,
-    source_group_by=(A.obs["voltage"],),
-    target_group_by=(A.obs["drug"],),
+    source_group_by=A.obs[["voltage"]],
+    target_group_by=A.obs[["drug"]],
     source={A.obs["drug"]: "control"},
-    match_on=(A.obs["cell_line"],),
+    match_on=A.obs[["cell_line"]],
 )
 ```
 
@@ -162,7 +162,7 @@ data:
 ## Selecting sources
 
 Use `source=A.obs["is_control"]` to select rows where the boolean column is true.
-You can also use `A.obs[...]` for grouping, matching, split labels and group condition columns.
+Use `A.obs[["drug", "dose"]]` for a list of columns and `A.obs[["drug"]]` for a list of one.
 These arguments accept plain names too. Saved specs and YAML use the column names.
 
 A mapping selects rows satisfying

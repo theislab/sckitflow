@@ -94,21 +94,16 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
         or cfg.source_sample_rep is not None
     )
     if cells is not None and needs_state:
-        rep = cfg.source_sample_rep if flow and cfg.source_sample_rep is not None else cfg.target_sample_rep
+        own_space = flow and cfg.source_sample_rep is not None
+        rep = cfg.source_sample_rep if own_space else cfg.target_sample_rep
+        width = model.dims.source_state_dim if own_space else model.dims.state_dim
+        names = model.dims.source_feature_names if own_space else model.dims.feature_names
+        if isinstance(rep, LayerAcc) and not cells.var_names.equals(names):
+            raise ValueError("Input features must be in model feature order.")
         state = tensor(cells[rep])
-        width = model.dims.source_state_dim if flow and cfg.source_sample_rep is not None else model.dims.state_dim
         if state.shape != (n, width):
             raise ValueError(f"Expected {width} input features in {rep}, got {state.shape}.")
-        if (
-            isinstance(rep, LayerAcc)
-            and (not flow or cfg.source_sample_rep is None)
-            and not cells.var_names.equals(model.dims.feature_names)
-        ):
-            raise ValueError("Input features must be in model feature order.")
-        if flow:
-            step["source_state"] = state
-        else:
-            step["target_state"] = state
+        step["source_state" if flow else "target_state"] = state
 
     groups, source, target = {}, {}, {}
     tables = model._condition_tables

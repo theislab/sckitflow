@@ -191,3 +191,15 @@ def test_guidance_error_restores_module_mode():
     with pytest.raises(RuntimeError, match="guidance failed"):
         model.predict(guidance=fail)
     assert model.module.training
+
+
+def test_separate_source_layer_checks_input_marker_order():
+    ctrl, pert = _two_spaces()
+    spec = two_space_spec()
+    data = spec.data.model_copy(update={"source_sample_rep": A.X})
+    model = spec.model_copy(update={"data": data}).build([ctrl, pert])
+    cells = ctrl[:2].copy()
+    cells.obs["drug"] = pert.obs["drug"].iloc[0]
+    assert model.predict(cells).shape == (2, 6)
+    with pytest.raises(ValueError, match="feature order"):
+        model.predict(cells[:, ::-1])

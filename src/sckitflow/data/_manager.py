@@ -127,7 +127,7 @@ class LoaderKwargs(TypedDict, total=False):
     """Seed for annbatch's sampling schedule."""
 
     n_iters: int | None
-    """Batches one pass yields. ``None`` = one epoch over the primary."""
+    """Batches one pass yields. ``None`` = one epoch over the targets."""
 
     batch_size: int
     """Rows per emitted batch."""

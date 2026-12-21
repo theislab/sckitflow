@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata.acc import A, AdRef, ItemAcc, MultiAcc
+from anndata.acc import A, AdRef, ItemAcc, LayerAcc, MultiAcc
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, field_validator, model_validator
 
@@ -300,24 +300,31 @@ class DataManager:
                 )
             return next(iter(widths.values()), None)
 
-        # The targets' state: one width and feature names in every file reading it.
+        def layer_names(files: list[int], field: str) -> pd.Index:
+            first = files[0]
+            names = parts[first].var_names
+            for i in files[1:]:
+                if not names.equals(parts[i].var_names):
+                    raise ValueError(
+                        f"AnnData {i} and AnnData {first} differ in their state (`{field}`): the same width but "
+                        "different feature names. Align each panel in marker order. For separate source and "
+                        "target spaces, set `source_sample_rep`."
+                    )
+            return names
+
         state_dim = width(cfg.target_sample_rep, state, "target_sample_rep")
-        names = {}
-        for i in state:
-            if isinstance(cfg.target_sample_rep, MultiAcc):
-                names[i] = pd.Index([f"{cfg.target_sample_rep.k}_{j}" for j in range(state_dim)])
-            elif state_dim == parts[i].n_vars:
-                names[i] = parts[i].var_names
-            else:
-                names[i] = pd.Index([f"feature_{j}" for j in range(state_dim)])
-        first = state[0]
-        for i, n in names.items():
-            if not n.equals(names[first]):
-                raise ValueError(
-                    f"AnnData {i} and AnnData {first} differ in their state (`target_sample_rep`): the same width but "
-                    "different feature names. The state is one space; align the files to it. If the sources have "
-                    "their own state on purpose, name it with `source_sample_rep`."
-                )
+        source_dim = width(cfg.source_sample_rep, sources, "source_sample_rep") if own_space else None
+        rep = cfg.target_sample_rep
+        names = (
+            pd.Index([f"{rep.k}_{j}" for j in range(state_dim)])
+            if isinstance(rep, MultiAcc)
+            else layer_names(state, "target_sample_rep")
+        )
+        source_names = (
+            layer_names(sources, "source_sample_rep")
+            if sources and isinstance(cfg.source_sample_rep, LayerAcc)
+            else None
+        )
 
         lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
         group_dims = {}
@@ -334,7 +341,7 @@ class DataManager:
             }
         return DataDimensions(
             state_dim=state_dim,
-            feature_names=names[first],
+            feature_names=names,
             condition_reps_dims=group_dims,
             condition_continuous_dims={
                 name: width(ref, files, f"conditions[{name!r}]")
@@ -353,7 +360,8 @@ class DataManager:
             target_quad_dim=width(cfg.target_rep_quad, targets, "target_rep_quad")
             if cfg.target_rep_quad is not None
             else None,
-            source_state_dim=width(cfg.source_sample_rep, sources, "source_sample_rep") if own_space else None,
+            source_state_dim=source_dim,
+            source_feature_names=source_names,
         )
 
     def _selection(
@@ -380,21 +388,13 @@ class DataManager:
                     raise ValueError(f"Missing source selector values in {col!r}")
                 if isinstance(selector, str) and not pd.api.types.is_bool_dtype(series):
                     raise TypeError(f"source={selector!r} requires a boolean column.")
-            if len(values):
-                unique = part.obs.loc[:, list(values)].drop_duplicates()
-                matches = unique.eq(values).all(axis=1)
-                has_source, has_target = bool(matches.any()), bool((~matches).any())
-            else:
-                has_source, has_target = False, part.n_obs > 0
-            source_partitions.append(sources.keys(part) if has_source else [])
-            target_partitions.append(targets.keys(part) if has_target else [])
-            if not self._columns:
-                continue
             source_rows = (
                 part.obs.loc[:, list(values)].eq(values).all(axis=1).to_numpy(dtype=bool)
-                if len(values)
+                if values
                 else np.zeros(part.n_obs, dtype=bool)
             )
+            source_partitions.append(sources.keys(part, source_rows))
+            target_partitions.append(targets.keys(part, ~source_rows))
             for name, (side, condition) in self._columns.items():
                 mask = source_rows if side == "source" else ~source_rows
                 if not mask.any():

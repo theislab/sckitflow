@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-import pandas as pd
 from anndata.acc import AdRef
 
 from sckitflow.data._utils import obs_name
 
 if TYPE_CHECKING:
+    import numpy as np
     from anndata import AnnData
 
 type SourceValue = str | bool | int | float
@@ -52,20 +52,16 @@ class Population:
     def project(self, key: tuple) -> tuple:
         return tuple(key[i] for i in self.positions)
 
-    def keys(self, part: AnnData) -> list[tuple]:
+    def keys(self, part: AnnData, mask: np.ndarray) -> list[tuple]:
         """Only files containing this role need its grouping columns."""
-        cols = self.columns
-        if len(cols) == 0:
-            return [()] if part.n_obs > 0 else []
-        rows = part.obs.loc[:, list(cols)].drop_duplicates()
-        keys = []
-        for key in map(tuple, rows.to_numpy()):
-            selected = bool(self.selector) and key[: len(self.selector)] == tuple(self.selector.values())
-            if selected == self.is_source:
-                if any(pd.isna(v) for v in key):
-                    raise ValueError(f"Missing observation value in partition {cols}: {key}")
-                keys.append(key)
-        return keys
+        if not mask.any():
+            return []
+        if not self.columns:
+            return [()]
+        rows = part.obs.loc[mask, list(self.columns)].drop_duplicates()
+        if rows.isna().any().any():
+            raise ValueError(f"Missing observation value in partition {self.columns}")
+        return list(rows.itertuples(index=False, name=None))
 
     def matched(self, keys: Iterable[tuple], match_on: Sequence[str]) -> set[tuple]:
         """The ``match_on`` values the keys cover."""

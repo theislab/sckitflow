@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from sckitflow._model import Model
 
 
+def _has_source_encoder(model: Model) -> bool:
+    return getattr(model.spec.module, "source_encoder", None) is not None
+
+
 def _design(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:
     if conditions is None:
         conditions = {}
@@ -89,10 +93,7 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
     # A noise prior may receive measurements only via guidance. Their width and even
     # their feature space are independent of the state being generated.
     needs_state = (
-        not flow
-        or not method.generate_from_noise
-        or getattr(model.spec.module, "source_encoder", None) is not None
-        or cfg.source_sample_rep is not None
+        not flow or not method.generate_from_noise or _has_source_encoder(model) or cfg.source_sample_rep is not None
     )
     if cells is not None and needs_state:
         own_space = flow and cfg.source_sample_rep is not None
@@ -106,22 +107,29 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
             raise ValueError(f"Expected {width} input features in {rep}, got {state.shape}.")
         step["source_state" if flow else "target_state"] = state
 
+    def encode(spec, name, values):
+        try:
+            return spec.encode(name, values, model._condition_tables)
+        except KeyError as err:
+            raise KeyError(
+                f"No entry for {err.args[0]!r} in .uns[{spec.encoding!r}] of the data the model was built from."
+            ) from None
+
     groups, source, target = {}, {}, {}
-    tables = model._condition_tables
     for name, spec in cfg.conditions.items():
         if isinstance(spec, GroupConditionConfig):
-            groups[name] = tensor(spec.encode(name, group, tables))
+            groups[name] = tensor(encode(spec, name, group))
             continue
         if name in setting and isinstance(spec, TargetConditionConfig):
             if is_obs_column(spec.ref):
-                values = spec.encode(name, pd.Series([setting[name]], name=spec.ref.idx), tables)
+                values = encode(spec, name, pd.Series([setting[name]], name=spec.ref.idx))
             else:
                 values = np.asarray(setting[name]).reshape(1, -1)
             value = tensor(values).expand(n, -1)
         elif cells is None:
             raise ValueError(f"Condition {name!r} requires input cells or an explicit target setting.")
         elif is_obs_column(spec.ref):
-            value = tensor(spec.encode(name, cells.obs[spec.ref.idx], tables))
+            value = tensor(encode(spec, name, cells.obs[spec.ref.idx]))
         else:
             value = tensor(cells[spec.ref])
         width = model.dims.condition_continuous_dims[name]
@@ -135,7 +143,7 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
 
 
 @torch.no_grad()
-def generate(
+def predict_direct(
     model: Model,
     adata: AnnData | None,
     *,
@@ -145,7 +153,7 @@ def generate(
     seed: int,
     guidance: Callable[[VfFn, AnnData | None], VfFn] | None,
 ) -> AnnData:
-    """Run one design row at a time and release accelerator tensors between batches."""
+    """Run one design row at a time."""
     method = model.inference_method
     if method is None:
         raise ValueError("This model has no inference method.")
@@ -162,7 +170,7 @@ def generate(
     if adata is None and (
         (flow and not method.generate_from_noise)
         or model.dims.source_state_dim is not None
-        or getattr(model.spec.module, "source_encoder", None) is not None
+        or _has_source_encoder(model)
     ):
         raise ValueError("This model starts from input cells. Pass adata.")
     draws = n_samples
@@ -188,7 +196,7 @@ def generate(
                     cells = None if adata is None else adata[idx]
                     step = _batch(model, cells, group, setting)
                     samples = min(size, count - start) if cells is None else draws
-                    rng = generators(seed, PREDICT, len(outputs), i, device=device)
+                    rng = generators(seed, PREDICT, len(outputs), device=device)
                     if flow:
                         transform = None if guidance is None else lambda vf, batch=cells: guidance(vf, batch)
                         pred = method.predict(step, generator=rng, n_samples=samples, velocity_transform=transform)
@@ -215,7 +223,7 @@ def generate(
                     obs[SAMPLE_COL] = np.tile(np.arange(samples), n) + (start if cells is None else 0)
                     metadata.append(obs)
     finally:
-        # Restore the previous train/eval flag even on failure. This does not train or update weights.
+        # Restore the previous train/eval flag even on failure.
         model.module.train(training)
 
     obs = pd.concat(metadata, ignore_index=True)

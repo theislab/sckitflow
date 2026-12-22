@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
 
+from sckitflow._predict_direct import predict_direct
 from sckitflow.core.methods._base import (
     InferenceMethodConfig,
     SupportsInference,
@@ -94,9 +95,7 @@ class Model:
             input rows (or None). Use ``torch.enable_grad()`` inside the field for local derivatives.
         :returns: Individual draws in condition, input and sample order. The result is detached.
         """
-        from sckitflow._generate import generate
-
-        return generate(
+        return predict_direct(
             self, adata, conditions=conditions, n_samples=n_samples, batch_size=batch_size, seed=seed, guidance=guidance
         )
 
@@ -144,12 +143,6 @@ class ModelConfig(PretrainedConfig):
         manager = self.data.build()
         selection = manager._selection(adata)
         dims = manager._dimensions(selection)
-        # Keep the merged embedding tables for generation without reference observations.
-        tables = {
-            c.encoding: selection.adatas[0].uns[c.encoding]
-            for c in self.data.conditions.values()
-            if isinstance(c.encoding, str)
-        }
         module = self.module.build(dims)
         return Model(
             self,
@@ -158,5 +151,5 @@ class ModelConfig(PretrainedConfig):
             module,
             self.training.build(module, dims=dims),
             self.inference.build(module, dims=dims) if self.inference is not None else None,
-            _condition_tables=tables,
+            _condition_tables=selection.tables,
         )

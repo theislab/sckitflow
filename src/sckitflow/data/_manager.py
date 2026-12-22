@@ -59,6 +59,8 @@ class _Selection(NamedTuple):
     targets: Population
     source_partitions: list[list[tuple]]
     target_partitions: list[list[tuple]]
+    tables: dict[str, dict]
+    """Merged ``.uns`` embedding tables the schema reads, by key."""
 
     @property
     def roles(self) -> list[tuple[bool, bool]]:
@@ -421,7 +423,7 @@ class DataManager:
             if encoded:
                 local.obsm = {**part.obsm, **encoded}
             parts.append(local)
-        return _Selection(parts, sources, targets, source_partitions, target_partitions)
+        return _Selection(parts, sources, targets, source_partitions, target_partitions, tables)
 
     def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
         """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""

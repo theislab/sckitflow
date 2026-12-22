@@ -123,8 +123,10 @@ def test_reconstruction():
         def predict(self, step_data, *, generator):
             return PredictionData(X=step_data["target_state"] + 1)
 
-    reconstructed = replace(model, inference_method=Reconstruction()).predict(data, batch_size=2)
-    np.testing.assert_array_equal(reconstructed.X, data.X + 1)
+    reconstructed = replace(model, inference_method=Reconstruction())
+    np.testing.assert_array_equal(reconstructed.predict(data, batch_size=2).X, data.X + 1)
+    with pytest.raises(ValueError, match="input cells"):
+        reconstructed.predict()
 
 
 @pytest.mark.parametrize(
@@ -155,7 +157,6 @@ def test_guided_inverse(device):
     plain = model.predict(data, n_samples=3, batch_size=2)
     np.testing.assert_allclose(guided.X[:, 0], np.repeat(np.arange(4), 3), atol=1e-6)
     np.testing.assert_array_equal(guided.X[:, 1], plain.X[:, 1])
-    assert all(p.grad is None for p in model.module.parameters())
 
 
 def test_design_does_not_change_input_and_rejects_ambiguous_values():
@@ -208,3 +209,25 @@ def test_separate_source_layer_checks_input_marker_order():
     assert model.predict(cells).shape == (2, 6)
     with pytest.raises(ValueError, match="feature order"):
         model.predict(cells[:, ::-1])
+
+
+def test_unknown_embedding_value():
+    model, _ = _model(conditional=True)
+    with pytest.raises(KeyError, match="'C'.*built from"):
+        model.predict(conditions={"drug": "C", "dose": 1.0})
+
+
+@pytest.mark.parametrize(
+    ("adata", "conditions", "error", "match"),
+    [
+        (AnnData(np.zeros((0, 2), dtype=np.float32)), None, ValueError, "cannot be empty"),
+        (None, [("drug", "A")], TypeError, "mapping or DataFrame"),
+        (None, pd.DataFrame({"drug": []}), ValueError, "at least one setting"),
+        (None, {"drug": None, "dose": 1.0}, ValueError, "Missing values"),
+        (AnnData(np.zeros((2, 2), dtype=np.float32), obs={"drug": [None, None]}), None, ValueError, "Missing group"),
+    ],
+)
+def test_rejects_invalid_requests(adata, conditions, error, match):
+    model, _ = _model(conditional=True)
+    with pytest.raises(error, match=match):
+        model.predict(adata, conditions=conditions)

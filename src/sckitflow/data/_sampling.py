@@ -16,6 +16,12 @@ if TYPE_CHECKING:
     from anndata import AnnData
 
 type SourceValue = str | bool | int | float
+
+SHARED_SPLIT = "all"
+"""Split label for rows every split uses."""
+TRAIN_SPLIT = "train"
+"""The split trained on, and the name of the only loader without ``split_by``."""
+SAMPLING_DOCS = "https://sckitflow.readthedocs.io/en/latest/example_experiments.html#what-sampling-can-express"
 type Source = str | AdRef | Mapping[str | AdRef, SourceValue]
 
 
@@ -79,14 +85,21 @@ class Population:
         pos = self.columns.index(self.split_by) if self.split_by is not None else None
         eligible = {}
         for key in keys:
-            if pos is not None and str(key[pos]) not in (split, "all"):
+            if pos is not None and str(key[pos]) not in (split, SHARED_SPLIT):
                 continue
             group = self.project(key)
             if group in eligible and eligible[group] != key:
                 side = "source" if self.is_source else "target"
+                where = "" if self.split_by is None else f" in split {split!r}"
+                differ = [c for c, a, b in zip(self.columns, eligible[group], key, strict=True) if a != b]
+                fix = (
+                    f"give all of the group's rows one label, {SHARED_SPLIT!r} or {split!r}"
+                    if self.split_by in differ
+                    else f"add {differ} to {side}_group_by or select sources with a boolean column"
+                )
                 raise ValueError(
-                    f"Multiple eligible partitions for {side} group {group} in split {split!r}: "
-                    f"{eligible[group]} and {key}. Use a boolean source column or separate groups."
+                    f"Multiple eligible partitions for {side} group {group}{where}: its rows differ "
+                    f"in {differ}. To fix, {fix}. See {SAMPLING_DOCS}"
                 )
             eligible[group] = key
         return dict.fromkeys(eligible.values(), 1.0)

@@ -8,11 +8,25 @@ from anndata.acc import A
 from sckitflow.data import DataManagerConfig
 ```
 
-- `source` selects cells by a boolean column or a mapping of columns to values.
-  Remaining cells are targets. Omit `source` to generate from noise.
-- `source_group_by` and `target_group_by` separate populations on each side.
-  Without grouping, that side forms one pool.
-- `match_on` groups both sides by the same columns and requires their values to agree.
+## What sampling can express
+
+- `source` makes each cell a source or a target, by a boolean column or a mapping of
+  columns to values. Omit it to generate from noise.
+- Targets form groups by `match_on` and `target_group_by`, sources by `match_on` and
+  `source_group_by`. Without grouping, a side forms one pool.
+- A batch is one target group with the sources whose `match_on` values are equal to its own.
+- With `split_by`, a split uses the rows labelled with its name or `all`. Two labels are
+  reserved: `all` marks rows every split uses, and `train` is the split trained on.
+
+So a target can draw from any sources you can name by equal column values. If you can write
+a column that says which sources each target may use, put it in `match_on`. Explicit
+source-target pairs work this way.
+
+Equal values divide the sources into separate pools, so these are out of reach:
+
+- a source in two pools, such as time point t drawing controls from t-1 and from t;
+- matching by distance, a window or a range;
+- one group whose rows have different partition keys, see [Not yet supported](#not-yet-supported).
 
 ## CellFlow perturbation prediction
 

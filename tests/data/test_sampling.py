@@ -132,21 +132,30 @@ def test_repeated_runs_preserve_backed_row_indices(tmp_path):
         assert seen == set(np.flatnonzero(adata.obs.split == name))
 
 
+ONE_LABEL = r"differ in \['split'\]\. To fix, give all of the group's rows one label, 'all' or 'train'"
+
+
 @pytest.mark.parametrize(
-    ("obs", "source", "side"),
+    ("obs", "source", "side", "fix"),
     [
-        ({"src": [True, True, False, False], "split": ["all", "train", "train", "train"]}, "src", "source"),
-        ({"src": [True, True, False, False], "split": ["train", "train", "all", "train"]}, "src", "target"),
-        ({"panel": ["small", "medium", "large"]}, {"panel": "small"}, "target"),
+        ({"src": [True, True, False, False], "split": ["all", "train", "train", "train"]}, "src", "source", ONE_LABEL),
+        ({"src": [True, True, False, False], "split": ["train", "train", "all", "train"]}, "src", "target", ONE_LABEL),
+        (
+            {"panel": ["small", "medium", "large"]},
+            {"panel": "small"},
+            "target",
+            r"differ in \['panel'\]\. To fix, add \['panel'\] to target_group_by",
+        ),
     ],
     ids=["shared_source", "shared_target", "two_target_panels"],
 )
-def test_one_group_with_several_eligible_keys_is_refused(obs, source, side):
+def test_one_group_with_several_eligible_keys_is_refused(obs, source, side, fix):
     split = "train" if "split" in obs else None
-    dm = manager(source=source, split_by="split" if split else None)
-    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
+    dm = manager(source=source, split_by=None if split is None else "split")
+    match = rf"Multiple eligible partitions for {side} group .* {fix}.*what-sampling-can-express"
+    with pytest.raises(ValueError, match=match):
         dm.get_dataloaders(cells(**obs))
-    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
+    with pytest.raises(ValueError, match=match):
         dm.get_eval_loader(cells(**obs), split=split)
 
 
@@ -267,6 +276,14 @@ def test_no_matching_source_is_refused():
     for build in (dm.get_dataloaders, dm.get_eval_loader):
         with pytest.raises(ValueError, match=r"No eligible source observations matching \('donor',\) for \{\('b',\)\}"):
             build(adata)
+
+
+def test_integer_split_labels_select_by_value():
+    adata = cells(src=[True, False] * 4, split=[0, 0, 1, 1] * 2)
+    dm = manager(source="src", split_by="split")
+    assert set(dm.get_dataloaders(adata, batch_size=1)) == {"0", "1"}
+    [(batch, _)] = dm.get_eval_loader(adata, split=0)
+    assert batch["n_obs"] == 2
 
 
 def test_split_selection_errors():

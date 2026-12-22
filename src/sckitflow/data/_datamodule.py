@@ -12,6 +12,7 @@ import torch
 
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._manager import DataManager, DataManagerConfig
+from sckitflow.data._sampling import TRAIN_SPLIT
 from sckitflow.data._utils import AnnDataLike
 
 if TYPE_CHECKING:
@@ -69,7 +70,7 @@ class FlowDataModule(pl.LightningDataModule):
         data_dims: DataDimensions,
         adata: AnnDataLike | None = None,
         *,
-        train_split: str = "train",
+        train_split: str = TRAIN_SPLIT,
         val_splits: Sequence[str] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,
@@ -94,7 +95,7 @@ class FlowDataModule(pl.LightningDataModule):
         adata: AnnDataLike,
         dm: DataManager,
         *,
-        train_split: str = "train",
+        train_split: str = TRAIN_SPLIT,
         val_splits: Sequence[str] | None = None,
         n_train_steps: int = 100_000,
         batch_size: int = 128,

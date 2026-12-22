@@ -11,7 +11,16 @@ from anndata.acc import A, AdRef, ItemAcc, LayerAcc, MultiAcc
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, field_validator, model_validator
 
-from sckitflow.data._sampling import Population, Source, SourceValue, normalize_source, selector_values
+from sckitflow.data._sampling import (
+    SAMPLING_DOCS,
+    SHARED_SPLIT,
+    TRAIN_SPLIT,
+    Population,
+    Source,
+    SourceValue,
+    normalize_source,
+    selector_values,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -73,9 +82,10 @@ class _Selection(NamedTuple):
         if len(keys) == 0:
             raise ValueError("No eligible target observations.")
         names = self.targets.labels(keys)
-        if "all" in names:
+        if SHARED_SPLIT in names:
             names.extend(self.sources.labels(self.source_keys))
-        return list(dict.fromkeys(name for name in names if name != "all")) or ["train"]
+        named = list(dict.fromkeys(name for name in names if name != SHARED_SPLIT))
+        return named if len(named) > 0 else [TRAIN_SPLIT]
 
     def loader_args(self, split: str | None, match_on: tuple[str, ...]) -> dict:
         target_weights = self.targets.weights(self.target_keys, split)
@@ -87,7 +97,7 @@ class _Selection(NamedTuple):
             missing = self.targets.matched(target_weights, match_on) - self.sources.matched(source_weights, match_on)
             if len(missing) > 0:
                 matching = f" matching {match_on} for {missing}" if len(match_on) > 0 else ""
-                raise ValueError(f"No eligible source observations{where}{matching}.")
+                raise ValueError(f"No eligible source observations{where}{matching}. See {SAMPLING_DOCS}")
         return {
             "target_weights": target_weights,
             "source_weights": source_weights if len(source_weights) > 0 else None,
@@ -519,6 +529,7 @@ class DataManager:
 
         if split is not None and self._split_by is None:
             raise ValueError("Selecting a split requires split_by.")
+        split = None if split is None else str(split)  # loaders are named by the labels as strings
         sel = self._selection(adata, source, use_split=split is not None)
         if split is not None and split not in sel.splits:
             raise ValueError(f"Unknown split {split!r}. Available: {sel.splits}")
@@ -615,7 +626,8 @@ class DataManagerConfig(ComponentConfig):
     split_by: ObsColumn | None = None
     """The `.obs` column holding the split labels, written before the data reaches a run (e.g. by a
     pipeline step). Its presence is checked when loaders are built. ``None``
-    means there is no split and every target trains."""
+    means there is no split and every target trains. Two labels are reserved: ``"all"`` marks rows
+    every split uses, and ``"train"`` is the split trained on."""
 
     target_continuous_covs: tuple[RepField, ...] | None = None
     """Continuous target (response) covariates, array references keyed by their array key ``k``; carried with the

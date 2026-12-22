@@ -14,9 +14,11 @@ from anndata.acc import LayerAcc
 
 from sckitflow._predict import SAMPLE_COL, SOURCE_COL, _get_pred_traj, _to_numpy
 from sckitflow._random import PREDICT, generators
+from sckitflow._samplers import NoiseSamplerConfig
 from sckitflow.core._types import StepData, VfFn, new_step_data
 from sckitflow.core.methods._base import _placement_of
 from sckitflow.core.methods.inference._ode import ODEInference
+from sckitflow.core.nn.fields._base import BaseNeuralFieldConfig
 from sckitflow.data._utils import is_obs_column
 from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 
@@ -51,12 +53,13 @@ def _conditions(
         raise ValueError(f"Unknown or source-only conditions: {unknown}. Expected a subset of {allowed}.")
     if table.isna().any().any():
         raise ValueError("Missing values in requested conditions.")
-    if (
-        require_cell_condition
-        and allowed == set(table.columns)
-        and not any(isinstance(spec, SourceConditionConfig) for spec in model.spec.data.conditions.values())
-    ):
-        raise ValueError("This flow does not use input cells. Omit adata or provide guidance.")
+    if require_cell_condition:
+        field = model.spec.module
+        uses_cells = allowed != set(table.columns) or any(isinstance(c, SourceConditionConfig) for c in specs.values())
+        if isinstance(model.spec.flow.initial, NoiseSamplerConfig) and isinstance(field, BaseNeuralFieldConfig):
+            uses_cells = uses_cells and field.condition_encoder is not None
+        if not uses_cells:
+            raise ValueError("This flow does not use input cells. Omit adata or provide guidance.")
     return table
 
 

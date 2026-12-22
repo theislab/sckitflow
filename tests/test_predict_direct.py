@@ -300,3 +300,10 @@ def test_explicit_noise_requires_cell_derived_condition():
         assert model.predict(data, conditions=settings, n_samples=1).n_obs == data.n_obs
     with pytest.raises(ValueError, match="does not use input cells"):
         model.predict(data, conditions={"drug": "A", "dose": [1.0]})
+
+
+def test_noise_field_without_encoder_cannot_use_cell_conditions():
+    model, data = _model(conditional=True)
+    prior = model.spec.model_copy(update={"module": NeuralVelocityConfig()}).build(data)
+    with pytest.raises(ValueError, match="does not use input cells"):
+        prior.predict(data)

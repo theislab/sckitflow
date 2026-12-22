@@ -21,7 +21,6 @@ from sckitflow.data._dims import DataDimensions
 MODULE = "sckitflow.core.methods.training._cfm"
 
 
-# -------------------- Helpers and fixtures --------------------
 class DummyModule(torch.nn.Module):
     """Velocity field stand-in that records its last call and returns zeros."""
 
@@ -169,7 +168,6 @@ def step_data():
     }
 
 
-# -------------------- Construction --------------------
 def test_default_config(dims):
     cfm = CFMTraining(DummyModule(), dims=dims)
     assert cfm.generate_from_noise is False
@@ -192,7 +190,6 @@ def test_placement_tracks_the_module(dims):
     assert cfm.dtype is torch.float64
 
 
-# -------------------- Basic flow --------------------
 def test_compute_loss_returns_scalar_and_metrics(make_cfm, step_data):
     loss, meta = make_cfm().compute_loss(step_data, generator=gen())
     assert loss.ndim == 0
@@ -210,7 +207,6 @@ def test_compute_loss_calls_module_with_t_xt_cond_source(make_cfm, step_data, du
     assert call["source"] is step_data["source_state"]
 
 
-# -------------------- Source handling --------------------
 def test_compute_loss_handles_none_source(make_cfm, dummy_module):
     step_data = {
         "source_state": None,
@@ -224,7 +220,6 @@ def test_compute_loss_handles_none_source(make_cfm, dummy_module):
     assert dummy_module.last_call["source"] is None
 
 
-# -------------------- Conditioning --------------------
 def test_compute_loss_merges_condition_and_group_data(make_cfm, step_data, dummy_module):
     make_cfm().compute_loss(step_data, generator=gen())
     cond = dummy_module.last_call["condition_dict"]
@@ -232,7 +227,6 @@ def test_compute_loss_merges_condition_and_group_data(make_cfm, step_data, dummy
     torch.testing.assert_close(cond["g1"], step_data["target_group_data"]["g1"])
 
 
-# -------------------- Probability path --------------------
 def test_probability_path_receives_latent_target_and_generator(make_cfm, step_data):
     path = dummy_probability_path()
     g = gen()
@@ -245,7 +239,6 @@ def test_probability_path_receives_latent_target_and_generator(make_cfm, step_da
     assert [a.shape for a in ut_args] == [(2,), (2, 4), (2, 4), (2, 4)]
 
 
-# -------------------- Loss value --------------------
 def test_loss_matches_mse_between_predicted_and_target_velocity(step_data, dims):
     class OnesModule(torch.nn.Module):
         def __init__(self):
@@ -303,7 +296,6 @@ def test_default_path_from_noise_targets_x1_minus_noise(step_data, dims):
     assert loss.item() == pytest.approx(0.0)  # ut == x1 - latent
 
 
-# -------------------- prepare_latent_train wiring --------------------
 def test_prepare_latent_train_called_with_dims_placement_and_flags(make_cfm, step_data, dims, dummy_module):
     cfm = make_cfm(generate_from_noise=True)
     g = gen()
@@ -325,7 +317,6 @@ def test_prepare_latent_train_called_with_dims_placement_and_flags(make_cfm, ste
     assert kwargs["generator"] is g
 
 
-# -------------------- dtype --------------------
 def test_loss_dtype_follows_batch(make_cfm, step_data):
     step_data = {
         k: {kk: vv.double() for kk, vv in v.items()} if isinstance(v, dict) else v.double()
@@ -335,7 +326,6 @@ def test_loss_dtype_follows_batch(make_cfm, step_data):
     assert loss.dtype == torch.float64
 
 
-# -------------------- Randomness --------------------
 @pytest.mark.parametrize("generate_from_noise", [False, True])
 def test_compute_loss_depends_only_on_generator(step_data, dims, generate_from_noise):
     cfm = CFMTraining(
@@ -355,7 +345,6 @@ def test_compute_loss_depends_only_on_generator(step_data, dims, generate_from_n
     assert not torch.allclose(loss(0, 1), loss(1, 1))
 
 
-# -------------------- dims is what sizes the training latent --------------------
 def test_train_latent_uses_dims_state_dim():
     """A wrong-width source must not change the generated latent's width -- `dims.state_dim` is the width.
 

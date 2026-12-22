@@ -39,7 +39,6 @@ def aggregate_predictions(
         Raw final states for each sample with shape ``(n_samples, batch_size, dim)``
         when a sample dimension is present, or ``None`` otherwise.
     """
-    # ---- Determine if we have a sample dimension from latent state ----
     n_latent_dims = len(latent_shape)
     if n_latent_dims == 3:
         n_samples = latent_shape[0]
@@ -50,11 +49,9 @@ def aggregate_predictions(
     else:
         raise ValueError(f"Invalid shape for source latent state: {latent_shape}")
 
-    # ---- Reshape output when needed ----
     if has_sample_dim:
         # predictions will be of shape (T, N, B, D)
         n_steps = predictions.shape[0]
-        # ---- Handle optional trajectory ----
         if return_trajectory:
             traj_full = predictions.reshape(n_steps, n_samples, batch_size, -1)
             all_final = traj_full[-1]  # (N, B, D)
@@ -62,7 +59,6 @@ def aggregate_predictions(
             all_final = predictions.reshape(n_samples, batch_size, -1)
             traj_full = None
     else:
-        # ---- Handle optional trajectory ----
         if return_trajectory:
             all_final = predictions[-1]  # (B, D)
             traj_full = predictions.unsqueeze(1)  # unsqueeze sample dim (N=1) (T, 1, B, D)
@@ -70,7 +66,6 @@ def aggregate_predictions(
             all_final = predictions
             traj_full = None
 
-    # ---- Average when generating multiple samples----
     if average_samples:
         X = all_final.mean(dim=0)  # (B, D)
         raw_samples = all_final  # (N, B, D)

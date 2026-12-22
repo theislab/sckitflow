@@ -24,8 +24,6 @@ _BATCH = 4
 
 
 class TestBaseConditioningLayer:
-    # ---- abstractness / construction -------------------------------------
-
     def test_cannot_instantiate_abstract(self) -> None:
         """``output_dim`` and ``forward`` are both ``@abc.abstractmethod``."""
         with pytest.raises(TypeError):
@@ -35,8 +33,6 @@ class TestBaseConditioningLayer:
         layer = ConcatConditioning(_STATE, _TIME, _COND)
         assert isinstance(layer, BaseConditioningLayer)
         assert isinstance(layer, torch.nn.Module)
-
-    # ---- latent-dim properties -------------------------------------------
 
     def test_latent_state_dim(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)
@@ -53,8 +49,6 @@ class TestBaseConditioningLayer:
     def test_condition_dim_property_none(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)
         assert layer.latent_condition_dim is None
-
-    # ---- _verify_inputs_shape contract ----------------------------------
 
     def test_verify_shape_wrong_state_dim(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)
@@ -88,8 +82,6 @@ class TestBaseConditioningLayer:
                 torch.zeros(_BATCH, _STATE),
                 torch.zeros(_BATCH, _COND + 1),
             )
-
-    # ---- error message formatting ---------------------------------------
 
     def test_verify_shape_error_names_the_widths(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)

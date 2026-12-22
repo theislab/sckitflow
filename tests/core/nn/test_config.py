@@ -34,10 +34,6 @@ from modelbinder.registry import ComponentConfig, component
 
 from sckitflow.core.nn._config import ModuleConfig
 
-# ---------------------------------------------------------------------------
-# Shared fixtures
-# ---------------------------------------------------------------------------
-
 
 @component("test.nn.module_probe")
 class _ProbeConfig(ModuleConfig):
@@ -54,11 +50,6 @@ def _dims() -> SimpleNamespace:
 
 def _probe_cfg() -> _ProbeConfig:
     return _ProbeConfig()
-
-
-# ---------------------------------------------------------------------------
-# Base-class contract
-# ---------------------------------------------------------------------------
 
 
 class TestModuleConfigBase:
@@ -104,11 +95,6 @@ class TestModuleConfigBase:
         # the annotation may be the string ``"torch.nn.Module"``.
         ann = sig.return_annotation
         assert ann is torch.nn.Module or ann == "torch.nn.Module"
-
-
-# ---------------------------------------------------------------------------
-# Subclass contract — via _ProbeConfig
-# ---------------------------------------------------------------------------
 
 
 class TestModuleConfigViaProbe:
@@ -159,11 +145,6 @@ class TestModuleConfigViaProbe:
         assert out.shape == (4, cfg.output_dim)
 
 
-# ---------------------------------------------------------------------------
-# Base-class flavor probe (Protocol vs ABC vs plain class)
-# ---------------------------------------------------------------------------
-
-
 class TestModuleConfigBaseClassFlavor:
     """Documents the current implementation flavour and adjusts the
     ``isinstance`` expectation to match.
@@ -196,11 +177,6 @@ class TestModuleConfigBaseClassFlavor:
         if not issubclass(ModuleConfig, Protocol):
             pytest.skip("ModuleConfig is no longer a Protocol")
         assert not getattr(ModuleConfig, "_is_runtime_protocol", False)
-
-
-# ---------------------------------------------------------------------------
-# Registry integration
-# ---------------------------------------------------------------------------
 
 
 class TestModuleConfigRegistry:

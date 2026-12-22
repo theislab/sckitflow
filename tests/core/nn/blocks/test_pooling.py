@@ -39,10 +39,6 @@ from sckitflow.core.nn.blocks._pooling import (
     TokenAttentionPoolingConfig,
 )
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
-
 # Small but head-divisible default: qkv/v_dim 16 splits cleanly across 2 heads.
 _INPUT_DIM = 8
 _HEADS = 2
@@ -74,11 +70,6 @@ def _make_seed(**overrides: Any) -> SeedAttentionPooling:
         **overrides,
     }
     return SeedAttentionPooling(_INPUT_DIM, **kwargs)
-
-
-# ---------------------------------------------------------------------------
-# BasePoolingLayer contract
-# ---------------------------------------------------------------------------
 
 
 class TestBasePoolingLayer:
@@ -122,14 +113,7 @@ class TestBasePoolingLayer:
         assert mod.output_dim > 0
 
 
-# ---------------------------------------------------------------------------
-# TokenAttentionPooling
-# ---------------------------------------------------------------------------
-
-
 class TestTokenAttentionPooling:
-    # ---- construction / structural invariants ----------------------------
-
     def test_output_dim(self) -> None:
         mod = _make_token()
         assert mod.output_dim == _INPUT_DIM
@@ -151,14 +135,10 @@ class TestTokenAttentionPooling:
     def test_token_flag(self) -> None:
         assert _make_token()._token is True
 
-    # ---- validation -------------------------------------------------------
-
     @pytest.mark.parametrize("num_heads,qkv_dim", [(3, 16), (5, 16), (7, 16)])
     def test_qkv_dim_must_divide_num_heads(self, num_heads: int, qkv_dim: int) -> None:
         with pytest.raises(ValueError, match="divisible"):
             TokenAttentionPooling(_INPUT_DIM, num_heads=num_heads, qkv_dim=qkv_dim)
-
-    # ---- shape contract ---------------------------------------------------
 
     @pytest.mark.parametrize("shape", _INPUT_SHAPES)
     def test_forward_shapes(self, shape: tuple[int, ...]) -> None:
@@ -166,8 +146,6 @@ class TestTokenAttentionPooling:
         x = torch.randn(*shape)
         y = mod(x)
         assert y.shape == (*shape[:-2], _INPUT_DIM)
-
-    # ---- set-semantics invariants ----------------------------------------
 
     @pytest.mark.parametrize("shape", [(4, 5, _INPUT_DIM), (5, _INPUT_DIM)])
     def test_permutation_invariance(self, shape: tuple[int, ...]) -> None:
@@ -198,8 +176,6 @@ class TestTokenAttentionPooling:
             y2 = mod(x)
         assert not torch.allclose(y1, y2)
 
-    # ---- dropout ---------------------------------------------------------
-
     def test_eval_mode_is_deterministic_with_dropout(self) -> None:
         torch.manual_seed(0)
         mod = _make_token(dropout_rate=0.5).eval()
@@ -225,8 +201,6 @@ class TestTokenAttentionPooling:
             y2 = mod(x)
         assert not torch.allclose(y1, y2)
 
-    # ---- gradients -------------------------------------------------------
-
     def test_all_parameters_receive_gradients(self) -> None:
         mod = _make_token()
         x = torch.randn(4, 5, _INPUT_DIM)
@@ -235,14 +209,7 @@ class TestTokenAttentionPooling:
             assert p.grad is not None, f"parameter {name!r} received no gradient"
 
 
-# ---------------------------------------------------------------------------
-# SeedAttentionPooling
-# ---------------------------------------------------------------------------
-
-
 class TestSeedAttentionPooling:
-    # ---- construction / structural invariants ----------------------------
-
     def test_output_dim_is_v_dim(self) -> None:
         mod = SeedAttentionPooling(_INPUT_DIM, num_heads=_HEADS, v_dim=32, seed_dim=16)
         assert mod.output_dim == 32
@@ -262,14 +229,10 @@ class TestSeedAttentionPooling:
     def test_token_flag(self) -> None:
         assert _make_seed()._token is False
 
-    # ---- validation -------------------------------------------------------
-
     @pytest.mark.parametrize("num_heads,v_dim", [(3, 16), (5, 16), (7, 16)])
     def test_v_dim_must_divide_num_heads(self, num_heads: int, v_dim: int) -> None:
         with pytest.raises(ValueError, match="divisible"):
             SeedAttentionPooling(_INPUT_DIM, num_heads=num_heads, v_dim=v_dim)
-
-    # ---- shape contract ---------------------------------------------------
 
     @pytest.mark.parametrize("shape", _INPUT_SHAPES)
     def test_forward_shapes(self, shape: tuple[int, ...]) -> None:
@@ -288,8 +251,6 @@ class TestSeedAttentionPooling:
             y = mod(x)
             y_perm = mod(x[..., perm, :])
         assert torch.allclose(y, y_perm, atol=1e-5)
-
-    # ---- the actual math the layer is supposed to do ---------------------
 
     def _identity_v(self, mod: SeedAttentionPooling) -> None:
         """Freeze ``_v`` to the identity map so ``v(x_i) == x_i`` exactly."""
@@ -329,8 +290,6 @@ class TestSeedAttentionPooling:
         assert torch.allclose(y3, y10, atol=1e-5)
         assert torch.allclose(y3.squeeze(0), v, atol=1e-5)
 
-    # ---- dropout / gradients ---------------------------------------------
-
     def test_eval_mode_is_deterministic_with_dropout(self) -> None:
         torch.manual_seed(0)
         mod = _make_seed(dropout_rate=0.5).eval()
@@ -354,11 +313,6 @@ class TestSeedAttentionPooling:
         mod(x).sum().backward()
         for name, p in mod.named_parameters():
             assert p.grad is not None, f"parameter {name!r} received no gradient"
-
-
-# ---------------------------------------------------------------------------
-# Configs — attention poolings
-# ---------------------------------------------------------------------------
 
 
 class TestTokenAttentionPoolingConfig:
@@ -431,17 +385,10 @@ class TestSeedAttentionPoolingConfig:
         assert a._k.weight is not b._k.weight
 
 
-# ---------------------------------------------------------------------------
-# MeanPooling / SumPooling (functional aggregations)
-# ---------------------------------------------------------------------------
-
-
 class TestAggregationPoolingConfigs:
     _INPUT_DIM = 8
     _BATCH = 4
     _SET_SIZE = 5
-
-    # ---- shared interface with attention poolings -----------------------
 
     @pytest.mark.parametrize("cfg_factory", [MeanPoolingConfig, SumPoolingConfig], ids=["mean", "sum"])
     def test_build_returns_module(self, cfg_factory) -> None:
@@ -467,8 +414,6 @@ class TestAggregationPoolingConfigs:
         mod = cfg_factory().build(self._INPUT_DIM)
         assert list(mod.parameters()) == []
 
-    # ---- shape contract --------------------------------------------------
-
     @pytest.mark.parametrize("cfg_factory", [MeanPoolingConfig, SumPoolingConfig], ids=["mean", "sum"])
     @pytest.mark.parametrize(
         "shape",
@@ -482,8 +427,6 @@ class TestAggregationPoolingConfigs:
         mod = cfg_factory().build(self._INPUT_DIM)
         y = mod(torch.randn(*shape))
         assert y.shape == (*shape[:-2], self._INPUT_DIM)
-
-    # ---- mean semantics --------------------------------------------------
 
     def test_mean_matches_torch_mean(self) -> None:
         mod = MeanPoolingConfig().build(self._INPUT_DIM)
@@ -505,8 +448,6 @@ class TestAggregationPoolingConfigs:
         for n in (1, 3, 10):
             x = v.expand(self._BATCH, n, self._INPUT_DIM).clone()
             assert torch.allclose(mod(x), v.expand(self._BATCH, self._INPUT_DIM), atol=1e-6)
-
-    # ---- sum semantics ---------------------------------------------------
 
     def test_sum_matches_torch_sum(self) -> None:
         mod = SumPoolingConfig().build(self._INPUT_DIM)
@@ -530,16 +471,12 @@ class TestAggregationPoolingConfigs:
             expected = v.expand(self._BATCH, self._INPUT_DIM) * n
             assert torch.allclose(mod(x), expected, atol=1e-6)
 
-    # ---- cross-check -----------------------------------------------------
-
     def test_mean_equals_sum_over_n(self) -> None:
         """The only difference between the two layers is the divide-by-n."""
         x = torch.randn(self._BATCH, self._SET_SIZE, self._INPUT_DIM)
         mean_mod = MeanPoolingConfig().build(self._INPUT_DIM)
         sum_mod = SumPoolingConfig().build(self._INPUT_DIM)
         assert torch.allclose(mean_mod(x), sum_mod(x) / self._SET_SIZE, atol=1e-6)
-
-    # ---- permutation / dtype / grad -------------------------------------
 
     @pytest.mark.parametrize("cfg_factory", [MeanPoolingConfig, SumPoolingConfig], ids=["mean", "sum"])
     def test_permutation_invariance(self, cfg_factory) -> None:
@@ -561,11 +498,6 @@ class TestAggregationPoolingConfigs:
         x = torch.randn(self._BATCH, self._SET_SIZE, self._INPUT_DIM, requires_grad=True)
         mod(x).sum().backward()
         assert x.grad is not None
-
-
-# ---------------------------------------------------------------------------
-# Cross-type: all poolings share the [..., n, D] -> [..., D] contract
-# ---------------------------------------------------------------------------
 
 
 class TestAllPoolingTypes:

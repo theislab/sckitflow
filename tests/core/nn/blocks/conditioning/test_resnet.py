@@ -96,8 +96,6 @@ class TestResNetConditioning:
         )
         assert layer.embedding_dim == _TIME + _COND
 
-    # ---- default cfg (regression for the `resnet_cfg` vs `self._resnet_cfg` bug) --
-
     def test_default_resnet_cfg(self) -> None:
         """``resnet_cfg=None`` must fall back to ``ResNetConfig()``. The
         current source reads ``resnet_cfg.build(...)`` (the parameter) rather

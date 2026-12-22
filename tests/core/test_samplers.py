@@ -27,14 +27,12 @@ def gen(seed: int = 0) -> torch.Generator:
     return torch.Generator().manual_seed(seed)
 
 
-# -------------------- Family base --------------------
 def test_base_sampler_config_is_not_buildable() -> None:
     """The family base leaves ``fn`` unbound; ``build`` cannot return a callable."""
     with pytest.raises((AttributeError, TypeError, ValueError)):
         SamplerConfig().build()
 
 
-# -------------------- Concrete implementations --------------------
 def test_uniform_time_sampler_builds_to_torch_rand() -> None:
     assert UniformTimeSamplerConfig().build() is _uniform
 
@@ -43,7 +41,6 @@ def test_isotropic_gaussian_noise_sampler_builds_to_torch_randn() -> None:
     assert IsotropicGaussianNoiseSamplerConfig().build() is _standard_normal
 
 
-# -------------------- Draw semantics --------------------
 def test_uniform_sampler_produces_values_in_unit_interval() -> None:
     out = UniformTimeSamplerConfig().build()((10_000,), generator=gen())
     assert out.shape == (10_000,)
@@ -59,7 +56,6 @@ def test_noise_sampler_produces_standard_normal_like_samples() -> None:
     assert abs(out.std().item() - 1.0) < 0.05
 
 
-# -------------------- Generator-only determinism --------------------
 @pytest.mark.parametrize(
     "config_cls",
     [UniformTimeSamplerConfig, IsotropicGaussianNoiseSamplerConfig],
@@ -78,7 +74,6 @@ def test_sampler_depends_only_on_generator(config_cls: type[SamplerConfig]) -> N
     assert not torch.equal(a, c)
 
 
-# -------------------- Device / dtype forwarding --------------------
 @pytest.mark.parametrize(
     "config_cls",
     [UniformTimeSamplerConfig, IsotropicGaussianNoiseSamplerConfig],
@@ -95,7 +90,6 @@ def test_sampler_honours_device_and_dtype(config_cls: type[SamplerConfig]) -> No
     assert out.dtype == torch.float64
 
 
-# -------------------- Serialization --------------------
 @pytest.mark.parametrize(
     "config_cls",
     [UniformTimeSamplerConfig, IsotropicGaussianNoiseSamplerConfig],
@@ -115,7 +109,6 @@ def test_sampler_config_spec_is_json_serializable(config_cls: type[SamplerConfig
     json.dumps(config_cls().to_spec())  # must not raise
 
 
-# -------------------- Partial-with-fields pattern --------------------
 def _scaled_ones(
     shape: tuple[int, ...],
     *,

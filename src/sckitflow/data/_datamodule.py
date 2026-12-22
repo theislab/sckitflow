@@ -119,7 +119,6 @@ class FlowDataModule(pl.LightningDataModule):
             loader_kwargs=loader_kwargs,
         )
 
-    # ---------------- Lightning hooks ----------------
     def setup(self, stage: str | None = None) -> None:
         """Builds one loader per split. Called by Lightning before fitting."""
         if self._loaders is not None:
@@ -147,7 +146,6 @@ class FlowDataModule(pl.LightningDataModule):
         """One loader per validation split, positionally matching :attr:`~sckitflow.data.FlowDataModule.val_names`."""
         return [self._loaders[split] for split in self.val_names]
 
-    # ---------------- Serialization ----------------
     def state_dict(self) -> dict[str, Any]:
         """The schema, for the Lightning checkpoint.
 
@@ -197,7 +195,6 @@ class FlowDataModule(pl.LightningDataModule):
             *_schema_from_state(state), adata, val_splits=state.get("val_splits"), **{k: state[k] for k in streaming}
         )
 
-    # ---------------- Accessors ----------------
     @property
     def dm(self) -> DataManager:
         """The fitted data manager."""

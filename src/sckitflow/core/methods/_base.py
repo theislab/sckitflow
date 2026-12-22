@@ -44,7 +44,6 @@ __all__ = [
 ]
 
 
-# -------------------- The two contracts --------------------
 @runtime_checkable
 class SupportsTraining(Protocol):
     """A module to train, its shape spec, plus `compute_loss`."""
@@ -89,7 +88,6 @@ class InferenceMethodConfig(ComponentConfig):
         raise NotImplementedError
 
 
-# -------------------- Shared implementation --------------------
 def _placement_of(module: torch.nn.Module) -> tuple[torch.device, torch.dtype]:
     """Where a tensor this method allocates has to live, given its module.
 
@@ -222,7 +220,6 @@ class AbstractFlowMethod(AbstractMethod):
         return self._generate_from_noise
 
 
-# -------------------- Matching --------------------
 class BaseMatcher(abc.ABC):
     """Base class for matching methods.
 
@@ -299,7 +296,6 @@ class Matcher(BaseMatcher):
         return subscript_step_data(step_data, src_idxs=src_idxs, tgt_idxs=tgt_idxs), metrics
 
 
-# -------------------- Matched training --------------------
 class MatchedTrainingMethod:
     """Runs a matcher over the batch, then delegates to the wrapped training method.
 

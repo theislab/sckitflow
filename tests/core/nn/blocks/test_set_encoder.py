@@ -38,10 +38,6 @@ from sckitflow.core.nn.blocks._pooling import (
 )
 from sckitflow.core.nn.blocks._set_encoder import SetEncoder, SetEncoderConfig
 
-# ---------------------------------------------------------------------------
-# Shared constants
-# ---------------------------------------------------------------------------
-
 BATCH = 32
 N_COMBS = 3
 OUTPUT_DIM = 16
@@ -55,11 +51,6 @@ COV_DIMS = {
     "condition2": (6, 3),
     "condition3": (10, 5),
 }
-
-
-# ---------------------------------------------------------------------------
-# Fixtures and helpers
-# ---------------------------------------------------------------------------
 
 
 def _dims(
@@ -132,11 +123,6 @@ def _decoder_in_features(encoder: SetEncoder) -> int:
     return encoder._set_encoder["output_layer"]._mlp[0].linear.in_features
 
 
-# ---------------------------------------------------------------------------
-# SetEncoderConfig
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderConfig:
     def test_requires_output_dim(self) -> None:
         from pydantic import ValidationError
@@ -171,11 +157,6 @@ class TestSetEncoderConfig:
         assert isinstance(cfg.pooling, MeanPoolingConfig)
         assert cfg.pooling_proj_dim == 3
         assert cfg.pooling_proj_bias is False
-
-
-# ---------------------------------------------------------------------------
-# SetEncoderConfig.build(...)
-# ---------------------------------------------------------------------------
 
 
 class TestSetEncoderConfigBuild:
@@ -226,11 +207,6 @@ class TestSetEncoderConfigBuild:
         assert set(enc_direct._set_encoder.keys()) == set(enc_built._set_encoder.keys())
 
 
-# ---------------------------------------------------------------------------
-# Construction validation
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderConstruction:
     def test_no_covariates_raises(self) -> None:
         cfg = _cfg()  # neither categorical nor continuous
@@ -251,8 +227,6 @@ class TestSetEncoderConstruction:
         expected = COV_DIMS["condition0"][1] + POOLING_PROJ_DIM
         assert _decoder_in_features(enc) == expected
 
-    # ---- dimension validation -------------------------------------------
-
     def test_missing_categorical_dim_rejected(self) -> None:
         cfg = _cfg(categorical=["condition0"])
         with pytest.raises(ValueError, match="no corresponding data dimensionality"):
@@ -270,8 +244,6 @@ class TestSetEncoderConstruction:
         cfg = _cfg(categorical=["condition0"])
         dims = _dims(categorical=["condition0"], extra_categorical=["condition1"])
         SetEncoder(cfg, **dims)  # must not raise
-
-    # ---- batchnorm guards -----------------------------------------------
 
     def test_batchnorm_on_categorical_input_rejected(self) -> None:
         """Categorical covariates are one row per batch, so batchnorm is
@@ -323,11 +295,6 @@ class TestSetEncoderConstruction:
                 cfg,
                 **_dims(categorical=["condition0", "condition1"]),
             )
-
-
-# ---------------------------------------------------------------------------
-# Forward shapes
-# ---------------------------------------------------------------------------
 
 
 class TestSetEncoderForwardShapes:
@@ -395,11 +362,6 @@ class TestSetEncoderForwardShapes:
             assert enc(cond).shape == (BATCH, 7)
 
 
-# ---------------------------------------------------------------------------
-# Internal wiring
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderInternals:
     def test_module_dict_structure_categorical(self) -> None:
         enc = _build(categorical=("condition0",))
@@ -448,8 +410,6 @@ class TestSetEncoderInternals:
         assert set(input_layers["continuous"].keys()) == {"condition0"}
         assert set(input_layers["categorical"].keys()) == {"condition1"}
 
-    # ---- decoder input dim ---------------------------------------------
-
     @pytest.mark.parametrize(
         "continuous,categorical,expected",
         [
@@ -482,11 +442,6 @@ class TestSetEncoderInternals:
     def test_decoder_input_dim(self, continuous, categorical, expected) -> None:
         enc = _build(continuous=continuous, categorical=categorical)
         assert _decoder_in_features(enc) == expected
-
-
-# ---------------------------------------------------------------------------
-# Pooling projection dim resolution
-# ---------------------------------------------------------------------------
 
 
 class TestPoolingProjectionDim:
@@ -526,10 +481,6 @@ class TestPoolingProjectionDim:
         )
         assert enc._set_encoder["projection"]["condition0"].out_features == expected
 
-
-# ---------------------------------------------------------------------------
-# Pooling variant output dims
-# ---------------------------------------------------------------------------
 
 _POOLINGS = [
     pytest.param(None, POOLING_PROJ_DIM, id="mean-default"),
@@ -592,11 +543,6 @@ class TestPoolingVariants:
             SetEncoder(cfg, **_dims(categorical=["condition0"]))
 
 
-# ---------------------------------------------------------------------------
-# Permutation invariance
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderPermutationInvariance:
     @pytest.mark.parametrize(
         "pooling,_",
@@ -624,11 +570,6 @@ class TestSetEncoderPermutationInvariance:
             torch.testing.assert_close(enc(cond), enc(flipped), atol=1e-5, rtol=1e-5)
 
 
-# ---------------------------------------------------------------------------
-# Attention pooling specifics
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderAttentionPooling:
     def test_seed_pooling_query_trains(self) -> None:
         """Backprop through the encoder must reach the seed query parameter.
@@ -651,11 +592,6 @@ class TestSetEncoderAttentionPooling:
         cond = _inputs(categorical=("condition0",))
         enc(cond).sum().backward()
         assert enc._set_encoder["pooling"]._query.grad is not None
-
-
-# ---------------------------------------------------------------------------
-# Covariate key validation
-# ---------------------------------------------------------------------------
 
 
 class TestSetEncoderCovariateValidation:
@@ -697,11 +633,6 @@ class TestSetEncoderCovariateValidation:
             enc({"condition1": torch.randn(BATCH, N_COMBS, COV_DIMS["condition1"][0])})
 
 
-# ---------------------------------------------------------------------------
-# Gradients
-# ---------------------------------------------------------------------------
-
-
 class TestSetEncoderGradients:
     def test_all_parameters_receive_gradients(self) -> None:
         """Every parameter (input encoders, projections, pooling, output
@@ -715,11 +646,6 @@ class TestSetEncoderGradients:
         enc(cond).sum().backward()
         for name, p in enc.named_parameters():
             assert p.grad is not None, f"parameter {name!r} received no gradient"
-
-
-# ---------------------------------------------------------------------------
-# Registry / config integration
-# ---------------------------------------------------------------------------
 
 
 class TestSetEncoderConfigRegistry:
@@ -772,9 +698,6 @@ class TestSetEncoderConfigRegistry:
         assert _decoder_in_features(enc_orig) == _decoder_in_features(enc_rebuilt)
 
 
-# ---------------------------------------------------------------------------
-# Combination of categorical and continuous covariates
-# ---------------------------------------------------------------------------
 class TestSetEncoderCombination:
     """Tests specifically exercising the categorical + continuous pipeline.
 
@@ -793,8 +716,6 @@ class TestSetEncoderCombination:
     invariants this class tests.
     """
 
-    # ---- helper ----------------------------------------------------------
-
     @staticmethod
     def _decoder_input(encoder: SetEncoder, condition_dict) -> torch.Tensor:
         """Capture the tensor fed to the output layer via a forward pre-hook."""
@@ -810,8 +731,6 @@ class TestSetEncoderCombination:
         finally:
             handle.remove()
         return captured["input"]
-
-    # ---- concatenation order ---------------------------------------------
 
     def test_decoder_input_is_pooled_then_continuous(self) -> None:
         """The decoder input's columns are ``[pooled_categorical, continuous]``
@@ -858,8 +777,6 @@ class TestSetEncoderCombination:
         assert decoder_in.shape == (BATCH, D0 + D1)
         torch.testing.assert_close(decoder_in[:, :D0], cont0)
         torch.testing.assert_close(decoder_in[:, D0:], cont1)
-
-    # ---- projection behaviour --------------------------------------------
 
     def test_continuous_skips_projection_layer(self) -> None:
         """Continuous covariates are **not** projected — only categorical ones
@@ -908,8 +825,6 @@ class TestSetEncoderCombination:
         assert decoder_in.shape[-1] == POOLING_PROJ_DIM
         # They can't be equal — different dims
         assert decoder_in.shape[-1] != raw_mean.shape[-1]
-
-    # ---- zeroing isolation -----------------------------------------------
 
     @pytest.mark.parametrize(
         "pooling",
@@ -967,8 +882,6 @@ class TestSetEncoderCombination:
         # Pooled portion: non-zero
         assert not torch.allclose(decoder_in[:, :P], torch.zeros_like(decoder_in[:, :P]))
 
-    # ---- full composition verification -----------------------------------
-
     def test_full_composition_manual(self) -> None:
         """Recompute every step manually and verify the result equals the
         encoder output. This is the strongest single test: it exercises
@@ -996,8 +909,6 @@ class TestSetEncoderCombination:
 
         torch.testing.assert_close(actual, expected, rtol=0, atol=1e-6)
 
-    # ---- sensitivity -----------------------------------------------------
-
     def test_output_depends_on_each_component(self) -> None:
         """Changing only the continuous or only the categorical input changes
         the output — confirms both contributions reach the decoder.
@@ -1016,8 +927,6 @@ class TestSetEncoderCombination:
             y_a = enc(cond_a)
             assert not torch.allclose(y_a, enc(cond_b))
             assert not torch.allclose(y_a, enc(cond_c))
-
-    # ---- broadcasting ----------------------------------------------------
 
     def test_categorical_singleton_batch_broadcasts(self) -> None:
         """Categorical ``(1, n, d)`` broadcasts against continuous ``(B, d)``."""
@@ -1074,8 +983,6 @@ class TestSetEncoderCombination:
         with torch.no_grad():
             assert enc(cond).shape == (2, BATCH, OUTPUT_DIM)
 
-    # ---- decoder sizing formula ------------------------------------------
-
     @pytest.mark.parametrize(
         "categorical,continuous",
         [
@@ -1109,8 +1016,6 @@ class TestSetEncoderCombination:
         expected = pooled_dim + sum(COV_DIMS[k][1] for k in continuous)
         assert _decoder_in_features(enc) == expected
 
-    # ---- all pooling types ----------------------------------------------
-
     @pytest.mark.parametrize(
         "pooling",
         [
@@ -1135,8 +1040,6 @@ class TestSetEncoderCombination:
         assert out.shape == (BATCH, OUTPUT_DIM)
         # No NaN/Inf
         assert torch.isfinite(out).all()
-
-    # ---- grads through both paths ----------------------------------------
 
     def test_both_paths_receive_gradients(self) -> None:
         """Backprop reaches both the categorical and continuous encoder

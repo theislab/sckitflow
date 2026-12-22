@@ -24,10 +24,6 @@ import torch
 
 from sckitflow.core.nn.blocks._resnet import ResNet, ResNetConfig
 
-# ---------------------------------------------------------------------------
-# Shared setup
-# ---------------------------------------------------------------------------
-
 _INPUT_DIM = 8
 _EMBEDDING_DIM = 16
 _BATCH_SIZE = 4
@@ -94,17 +90,10 @@ INPUT_SHAPES = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# ResNet
-# ---------------------------------------------------------------------------
-
-
 class TestResNet:
     _input_dim = _INPUT_DIM
     _embedding_dim = _EMBEDDING_DIM
     _batch_size = _BATCH_SIZE
-
-    # ---- construction -----------------------------------------------------
 
     def test_output_dim_property_defaults_to_input_dim(self) -> None:
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=2)
@@ -123,8 +112,6 @@ class TestResNet:
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=5)
         assert mod._num_resnet_layers == 5
         assert len(list(mod._ResNet)) == 5
-
-    # ---- forward shape contract ------------------------------------------
 
     @pytest.mark.parametrize("output_dim", OUTPUT_DIMS)
     @pytest.mark.parametrize("num_layers", NUM_LAYERS)
@@ -149,8 +136,6 @@ class TestResNet:
         expected = output_dim if output_dim is not None else self._input_dim
         assert y.shape == (*x_shape[:-1], expected)
 
-    # ---- batchnorm constraints (train mode) ------------------------------
-
     def test_batchnorm_rejects_singleton_batch(self) -> None:
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=2, use_batchnorm=True)
         with pytest.raises(ValueError, match="more than 1 value per channel"):
@@ -160,8 +145,6 @@ class TestResNet:
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=2, use_batchnorm=True)
         with pytest.raises(ValueError):
             mod(torch.zeros(self._input_dim), torch.zeros(self._embedding_dim))
-
-    # ---- the residual property itself ------------------------------------
 
     def test_zeroed_hidden_branch_returns_input(self) -> None:
         """With every hidden-branch parameter zeroed, the residual update is
@@ -201,8 +184,6 @@ class TestResNet:
         with pytest.raises(ValueError, match="output_dim"):
             ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=0, output_dim=4)
 
-    # ---- layer-config matrix --------------------------------------------
-
     @pytest.mark.parametrize("layer_config", LAYER_CONFIGS)
     def test_forward_all_layer_configs(self, layer_config: dict[str, Any]) -> None:
         """Every layer-config combination produces the documented output shape.
@@ -236,8 +217,6 @@ class TestResNet:
         cond = torch.randn(self._batch_size, self._embedding_dim)
         with torch.no_grad():
             assert mod(x, cond).shape == (self._batch_size, self._input_dim)
-
-    # ---- bias propagation (bug-catchers) --------------------------------
 
     def test_bias_false_propagates_to_skip_proj(self) -> None:
         """``bias=False`` must apply to *every* ``Linear``, including the skip
@@ -281,8 +260,6 @@ class TestResNet:
                     if isinstance(m, torch.nn.Linear):
                         assert m.bias is None
 
-    # ---- gradients -------------------------------------------------------
-
     def test_all_parameters_receive_gradients(self) -> None:
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=2)
         x = torch.randn(self._batch_size, self._input_dim)
@@ -291,8 +268,6 @@ class TestResNet:
         for name, p in mod.named_parameters():
             assert p.grad is not None, f"parameter {name!r} received no gradient"
 
-    # ---- train/eval semantics --------------------------------------------
-
     def test_eval_mode_is_deterministic_with_dropout(self) -> None:
         torch.manual_seed(0)
         mod = ResNet(self._input_dim, self._embedding_dim, num_resnet_layers=2, dropout_p=0.5).eval()
@@ -300,11 +275,6 @@ class TestResNet:
         cond = torch.randn(self._batch_size, self._embedding_dim)
         with torch.no_grad():
             assert torch.allclose(mod(x, cond), mod(x, cond))
-
-
-# ---------------------------------------------------------------------------
-# ResNetConfig
-# ---------------------------------------------------------------------------
 
 
 class TestResNetConfig:

@@ -101,7 +101,6 @@ class CategoricalData(BaseData):
             realm = self.categorical_reps_map[col]
 
             if realm in self.repr_dict:
-                # ---- Stored representations: one lookup per value ----
                 realm_repr_dict = self.repr_dict[realm]
                 col_values = self.ann_df[col].drop_duplicates().values
                 if col_values.shape[0] != 1:
@@ -142,7 +141,6 @@ class CategoricalData(BaseData):
                     )
 
             elif realm in self.categorical_encoders:
-                # ---- Encoder: sklearn wants `(n_samples, n_features)`, and this is one column ----
                 # `[:, None]` rather than `reshape(-1, 1)`: it adds the feature axis to a known-1-D
                 # column, so the result is `(n_obs, 1)` by construction rather than by inference.
                 col_values = self.ann_df[col].values

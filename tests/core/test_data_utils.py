@@ -56,7 +56,6 @@ def _cond(batch_size: int, name: str = "cond") -> dict[str, torch.Tensor]:
     return {name: torch.zeros(batch_size, 1, 3)}
 
 
-# -------------------- subscript_step_data --------------------
 def _batch(n: int = 4) -> dict:
     """A TrainStepData whose every field encodes its row index, so a permutation is visible in the values."""
     rows = torch.arange(n, dtype=torch.float32).unsqueeze(1)
@@ -167,7 +166,6 @@ class TestUnalignedFields:
         subscript_step_data(new_step_data(), src_idxs=torch.tensor([0]), tgt_idxs=torch.tensor([0]))
 
 
-# -------------------- prepare_latent_train --------------------
 class TestPrepareLatentTrain:
     def _latent(self, source, dims, *, generate_from_noise):
         return prepare_latent_train(
@@ -193,7 +191,6 @@ class TestPrepareLatentTrain:
         assert self._latent(source, dims, generate_from_noise=True).shape == (8, dims.state_dim)
 
 
-# -------------------- prepare_latent_inference --------------------
 class TestPrepareLatentInference:
     """One test per row of the shape table in the docstring."""
 

@@ -4,7 +4,6 @@ import torch
 from sckitflow.core.methods.inference._utils import aggregate_predictions
 
 
-# -------------------- 3-dim latent: no trajectory --------------------
 def test_aggregate_3d_no_trajectory():
     N, B, D = 3, 4, 5
     latent_shape = torch.Size([N, B, D])
@@ -19,7 +18,6 @@ def test_aggregate_3d_no_trajectory():
     torch.testing.assert_close(raw_samples, predictions)
 
 
-# -------------------- 3-dim latent: with trajectory --------------------
 def test_aggregate_3d_with_trajectory():
     N, B, D = 3, 4, 5
     T = 10
@@ -36,7 +34,6 @@ def test_aggregate_3d_with_trajectory():
     torch.testing.assert_close(raw_samples, predictions[-1])
 
 
-# -------------------- 2-dim latent: no trajectory --------------------
 def test_aggregate_2d_no_trajectory():
     B, D = 4, 5
     latent_shape = torch.Size([B, D])
@@ -50,7 +47,6 @@ def test_aggregate_2d_no_trajectory():
     torch.testing.assert_close(X, predictions)
 
 
-# -------------------- 2-dim latent: with trajectory --------------------
 def test_aggregate_2d_with_trajectory():
     B, D = 4, 5
     T = 10
@@ -66,7 +62,6 @@ def test_aggregate_2d_with_trajectory():
     torch.testing.assert_close(traj, predictions.unsqueeze(1))
 
 
-# -------------------- Averaging correctness (known values) --------------------
 def test_aggregate_3d_average_is_exact_mean():
     """Averaging must match ``Tensor.mean(dim=0)`` on exact values."""
     N, B, D = 4, 2, 3
@@ -94,7 +89,6 @@ def test_aggregate_3d_trajectory_final_matches_last_step():
     torch.testing.assert_close(raw_samples, traj[-1])
 
 
-# -------------------- Edge cases: N = 1 --------------------
 def test_aggregate_3d_single_sample_returns_mean_equal_to_sample():
     N, B, D = 1, 4, 5
     latent_shape = torch.Size([N, B, D])
@@ -107,7 +101,6 @@ def test_aggregate_3d_single_sample_returns_mean_equal_to_sample():
     torch.testing.assert_close(raw_samples, predictions)
 
 
-# -------------------- dtype preservation --------------------
 def test_aggregate_preserves_dtype():
     N, B, D = 3, 2, 4
     latent_shape = torch.Size([N, B, D])
@@ -119,7 +112,6 @@ def test_aggregate_preserves_dtype():
     assert raw_samples.dtype == torch.float64
 
 
-# -------------------- device preservation --------------------
 def test_aggregate_preserves_device():
     N, B, D = 3, 2, 4
     latent_shape = torch.Size([N, B, D])
@@ -131,7 +123,6 @@ def test_aggregate_preserves_device():
     assert raw_samples.device == torch.device("cpu")
 
 
-# -------------------- Invalid latent shapes --------------------
 @pytest.mark.parametrize(
     "latent_shape",
     [

@@ -112,8 +112,8 @@ def test_source_start():
     np.testing.assert_array_equal(model.predict(data).X, data.X)
     with pytest.raises(ValueError, match="deterministic"):
         model.predict(data, n_samples=2)
-    with pytest.raises(ValueError, match="input cells"):
-        model.predict()
+    # Without a source selector the flow trained from noise, so it can still draw without inputs.
+    assert model.predict(n_samples=2).n_obs == 2
 
 
 def test_reconstruction():
@@ -197,6 +197,18 @@ def test_guidance_error_restores_module_mode():
     with pytest.raises(RuntimeError, match="guidance failed"):
         model.predict(guidance=fail)
     assert model.module.training
+
+
+def test_source_transport_requires_input_cells():
+    data = AnnData(np.zeros((4, 2), dtype=np.float32), obs={"drug": ["ctrl", "ctrl", "A", "A"]})
+    model = ModelConfig(
+        data=DataManagerConfig(target_sample_rep=A.X, source={"drug": "ctrl"}),
+        module=NeuralVelocityConfig(),
+        training=CFMTrainingConfig(),
+        inference=ODEInferenceConfig(n_steps=2),
+    ).build(data)
+    with pytest.raises(ValueError, match="input cells"):
+        model.predict()
 
 
 def test_separate_source_layer_checks_input_marker_order():

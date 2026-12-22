@@ -168,7 +168,7 @@ def predict_direct(
     if flow and method.latent is not None:
         raise ValueError("For a fixed latent, call inference_method.predict directly.")
     if adata is None and (
-        (flow and not method.generate_from_noise)
+        (flow and not method.generate_from_noise and model.spec.data.source is not None)
         or model.dims.source_state_dim is not None
         or _has_source_encoder(model)
     ):

@@ -3,7 +3,6 @@
 # For the full list of options, see https://www.sphinx-doc.org/page/usage/configuration.html
 
 import inspect
-import os
 from datetime import datetime
 from importlib.metadata import metadata
 
@@ -19,9 +18,6 @@ copyright = f"{datetime.now():%Y}, {author}."
 version = release = info["Version"]
 urls = dict(pu.split(", ") for pu in info.get_all("Project-URL"))
 source_repository = urls["Source"]
-# scverse-doc links PR previews to `main`; link the built commit until scverse-doc does it itself.
-if os.environ.get("READTHEDOCS_VERSION_TYPE") == "external":
-    source_branch = os.environ["READTHEDOCS_GIT_COMMIT_HASH"]
 
 extensions = [
     "scverse_doc",

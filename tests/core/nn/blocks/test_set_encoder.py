@@ -1159,3 +1159,19 @@ class TestSetEncoderCombination:
         assert all(p.grad is not None for p in cont_params)
         assert all(p.grad is not None for p in proj_params)
         assert all(p.grad is not None for p in out_params)
+
+
+@pytest.mark.parametrize(
+    "pooling",
+    [None, MeanPoolingConfig(), SumPoolingConfig(), SeedAttentionPoolingConfig(), TokenAttentionPoolingConfig()],
+)
+def test_an_empty_set_pools_to_zeros(pooling) -> None:
+    """A set with every slot empty pools to zeros, not an error."""
+    enc = _build(continuous=("condition0",), categorical=("condition1",), pooling=pooling).eval()
+    inputs = _inputs(continuous=("condition0",), categorical=("condition1",), batch=4)
+    inputs["condition1"] = inputs["condition1"][:, :0]  # no tokens
+    pooled = torch.zeros(4, enc._set_encoder["pooling"].output_dim)
+    expected = enc._set_encoder["output_layer"](
+        torch.cat([pooled, enc._set_encoder["input_layers"]["continuous"]["condition0"](inputs["condition0"])], dim=-1)
+    )
+    torch.testing.assert_close(enc(inputs), expected)

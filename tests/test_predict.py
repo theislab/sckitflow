@@ -55,12 +55,14 @@ class FakeLoader:
     def __init__(
         self,
         items,
-        cond_cont_keys: tuple[str, ...] = (),
+        target_obs_keys: tuple[str, ...] = (),
+        source_obs_keys: tuple[str, ...] = (),
         resp_keys: tuple[str, ...] = (),
         group_cols: tuple[str, ...] = (),
     ):
         self.items = items
-        self.cond_cont_keys = cond_cont_keys
+        self.target_obs_keys = target_obs_keys
+        self.source_obs_keys = source_obs_keys
         self.resp_keys = resp_keys
         self.group_cols = group_cols
         self.source_obs_names: dict = {}
@@ -272,7 +274,7 @@ class TestPredictionRecord:
         pred = FakePredictionData(X=torch.zeros(3, 4))
         loader = FakeLoader(
             items=[],
-            cond_cont_keys=("cond",),
+            target_obs_keys=("cond",),
             resp_keys=(),
             group_cols=("g",),
         )

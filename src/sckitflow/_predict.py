@@ -7,7 +7,6 @@ Free functions, not methods: reassembly is a pure transform of
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
 from dataclasses import fields
 from typing import Any, Literal
 
@@ -23,6 +22,7 @@ from sckitflow.core._types import PredictionData, StepData, concatenate_predicti
 from sckitflow.core.methods._base import SupportsInference
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._manager import DataManager
+from sckitflow.data._sampling import Source
 from sckitflow.data._utils import AnnDataLike
 
 __all__ = ["prediction_record", "predictions_to_adata", "predict_adata"]
@@ -108,7 +108,7 @@ def _get_pred_obsm_dict(
     if raw_samples is not None:
         obsm_dict["raw_samples"] = raw_samples
 
-    condition = step_data["target_condition_data"] or {}
+    condition = {**(step_data["target_condition_data"] or {}), **(step_data.get("source_condition_data") or {})}
     response = step_data["target_response_data"] or {}
     for key in cont_keys:
         if key in condition:
@@ -188,7 +188,7 @@ def prediction_record(
     :param leaf: The group's ``group_by`` value tuple.
     :param preds: What the inference method returned.
     """
-    cont_keys = (*loader.cond_cont_keys, *loader.resp_keys)
+    cont_keys = (*loader.target_obs_keys, *loader.source_obs_keys, *loader.resp_keys)
     obs = _pred_obs_from_leaf(loader.group_cols, leaf, preds)
     source_names = loader.source_obs_names.get(leaf)
     if source_names is not None:
@@ -247,8 +247,8 @@ def predict_adata(
     aggregate: Literal["samples", "mean"] = "samples",
     max_per_group: int | None = None,
     require_target_state: bool = True,
-    control_values_dict: dict[str, str] | None = None,
-    matched_keys: Mapping[tuple, tuple] | None = None,
+    source: Source | None = None,
+    split: str | None = None,
     predict_kwargs: dict[str, Any] | None = None,
     seed: int = 0,
     batch_size: int | None = None,
@@ -275,8 +275,8 @@ def predict_adata(
         from (or are conditioned on) source cells, ``obs["source_obs_name"]`` names each row's source cell.
     :param max_per_group: Per-group cap on observations, forwarded to the eval loader.
     :param require_target_state: Whether ``adata`` must carry a target state representation.
-    :param control_values_dict: Mapping from each condition level to its control value.
-    :param matched_keys: ``{source group key: target group key}`` pairs for fixed matching.
+    :param source: Override the source selector. An empty mapping requests unpaired prediction.
+    :param split: Limit predictions to this split and shared rows.
     :param predict_kwargs: Forwarded to the inference method's ``predict``.
     :param seed: Each group's noise comes from generators derived from it and the group's position,
         keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
@@ -299,8 +299,8 @@ def predict_adata(
         dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
-        control_values_dict=control_values_dict,
-        matched_keys=matched_keys,
+        source=source,
+        split=split,
     )
     predict_kwargs = {} if predict_kwargs is None else predict_kwargs
 

@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
-- `FlowDataModule(test_split=...)` holds a split out of training and validation for `trainer.test`; `TrainingPlan.test_step` predicts it
-- `TrainingPlan(return_outputs=True)`: `validation_step` and `test_step` return a `ValidationOutput` (`preds`, `target`, row-aligned `source`, rows, a `group` id) for an evaluation callback, whose torchmetrics metrics take it by keyword
-- Every batch carries its group's `group_by` values as `step_data["group"]`
+- `TrainingPlan.validation_step` returns a `ValidationOutput` for callbacks whenever it predicts. Use `return_outputs=True` to run validation without registering metrics.
+
+- `DataManager` exposes each side's group and partition columns. Set `source_in_memory=False` to stream sources with an independent `source_chunk_size`.
+
+- Conditions per observation on either side: `TargetConditionConfig` and `SourceConditionConfig` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow
 - `NeuralFieldMixin.encode_condition(condition_dict)`: the condition encoder's embedding alone, without the source encoder, for CellFlow's `get_condition_embedding`; `None` for a field without a condition encoder
 - `Loader(return_index=True)` (also a `LoaderKwargs` option) adds `target_row` and `source_row` to each batch, where each row sits in its AnnData, and with several AnnData `target_dataset` and `source_dataset`, which one by its position in the list passed. They stay aligned through coupling permutations
 - `DataManager.get_required_fields()`: the `anndata.acc` references the schema reads, its `uns` tables as `A.uns[k]`, so a caller can open only those parts of a file with `boundannbatch.open_adata(path, *refs)`
@@ -26,6 +28,9 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- Sinkhorn and unbalanced Sinkhorn couplings run a fused log-domain loop in torch (`torch.compile`), 55-220x faster than POT's `sinkhorn_log` on a GPU batch of 8192 cells, with the same plan. `stop_thr` is now the mean relative marginal error, `None` meaning 1e-3: POT's float32 default `1e-9` was never reached, so every solve ran to `num_iter_max`.
+- Breaking change to `DataManagerConfig` and prediction. Replace `control` with `source`, and `group_by` with `source_group_by` and `target_group_by`. Use a shared comparison column in `match_on` for explicit mappings previously supplied through `pairs`. Group conditions use `empty_value` to omit inactive slots. Selector and `empty_value` values are read as the column's dtype, so a spec's `"0"` matches a numeric column. Update saved specs before reloading.
+- `split_by` now applies to both sides. The labels `all` (rows every split uses) and `train` (the split trained on) are reserved. Pass `split` to `get_eval_loader` or `predict_adata` to select a split.
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none
@@ -42,7 +47,7 @@ and this project adheres to [Semantic Versioning][].
 - Breaking: nothing defaults to `.X`: `target_sample_rep` is required, `DataManager()` without a config is removed, and a linear coupling term is read only when `rep_lin` is set. A matched method missing its coupling rep raises at build
 - Breaking for Python callers: the loaders (`Loader`, `EvalLoader`) and the schemas (`StateDataSchema`, `CouplingDataSchema`, `ConditionDataSchema`, `ResponseDataSchema`) take references instead of `obsm` keys, `target_sample_rep` is required by the loaders, and `sckitflow.data._loader.get_rep` and `_get_loc` are removed (`adata[ref]` and `ref.isin(adata)` replace them)
 - Breaking: `use_linear` is removed; leave `rep_lin` unset for pure Gromov-Wasserstein. One rep may serve several coupling terms
-- scfit is replaced by its two successors: `modelbinder>=0.3` (the component registry, `save_folder` / `load_folder`) and `boundannbatch>=0.3` (the streaming data layer, with the `anndata.acc` reference API). The `cupy-cuda12` / `cupy-cuda13` extras install boundannbatch's
+- scfit is replaced by its two successors: `modelbinder>=0.4.0` (the component registry, `save_folder` / `load_folder`) and `boundannbatch>=0.3` (the streaming data layer, with the `anndata.acc` reference API). The `cupy-cuda12` / `cupy-cuda13` extras install boundannbatch's
 - The velocity field is rebuilt from nested configs: `MLPVelocity` / `MLPVelocityConfig` (`velocity_field.mlp`) are replaced by `NeuralVelocity` / `NeuralVelocityConfig` (`sckitflow.nn.models.velocity`), whose `state_encoder`, `time_features`, `time_encoder`, `condition_encoder`, `source_encoder`, `conditioning` and `field_decoder` are configs of their own instead of flat `*_kwargs` and `*_id` arguments. The blocks move to `sckitflow.core.nn.blocks` and `sckitflow.core.nn.composite` with `sckitflow.nn.*` type ids (`mlp` is `sckitflow.nn.mlp`), and `Resnet1d`, `BaseVelocityField`, `get_time_features_fn`, `make_custom_time_features`, `ott_jax_time_features` and `torch_cfm_time_features` are removed. Specs and models saved before do not load; `docs/configs/cellflow.yaml` shows the new form
 - `SetEncoder` is built from a `SetEncoderConfig` and the per-covariate input widths (`categorical_dims`, `continuous_dims`), which come from the data
 - `FiLMConditioning`: `gamma` and `beta` are a linear map of the SiLU of time and condition, no longer passed through a SiLU themselves (that bounded both below about -0.28), and the state becomes `(1 + gamma) * x + beta`, so `gamma` is an offset from 1 as in the FiLM paper. The projection starts at zero, as DiT's, so the layer starts as the identity

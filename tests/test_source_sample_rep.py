@@ -14,7 +14,7 @@ from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import GromovWassersteinCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
@@ -48,11 +48,15 @@ def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> Mo
         data=DataManagerConfig(
             target_sample_rep=A.obsm["X_rna"],
             source_sample_rep=A.obsm["X_atac"],
-            categorical_conditions={"drug": ("drug",)},
-            categorical_reps={"drug": "drug"},
-            control_values_dict={"drug": "control"},
-            groups=("cell_line",),
-            groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
+            target_group_by=("cell_line", "drug"),
+            source={"drug": "control"},
+            match_on=("cell_line",),
+            conditions={
+                "cell_line": GroupConditionConfig(
+                    columns=("cell_line",), encoding=LabelEncoderConfig(classes=("cell_line0", "cell_line1"))
+                ),
+                "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
+            },
             source_rep_quad=A.obsm["X_atac"],
             target_rep_quad=A.obsm["X_rna"],
         ),
@@ -146,9 +150,9 @@ def test_each_side_has_its_own_width_under_one_key():
         X=x1, obs={"source": "target"}, obsm={"X_rep": x1, "X_lin": x1[:, :shared], "X_quad": x1[:, shared:]}, uns=uns
     )
     dm = DataManagerConfig(
-        categorical_conditions={"source": ["source"]},
-        categorical_reps={"source": "source"},
-        control_values_dict={"source": "control"},
+        target_group_by=("source",),
+        source={"source": "control"},
+        conditions={"source": GroupConditionConfig(columns=("source",), encoding="source")},
         target_sample_rep=A.obsm["X_rep"],
         source_sample_rep=A.obsm["X_rep"],
         rep_lin=A.obsm["X_lin"],

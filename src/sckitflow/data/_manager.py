@@ -1,16 +1,26 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Collection, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata.acc import A, AdRef, ItemAcc, MultiAcc
-from boundannbatch import obs_columns
+from anndata.acc import A, AdRef, ItemAcc, LayerAcc, MultiAcc
 from modelbinder.registry import ComponentConfig, component
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
+
+from sckitflow.data._sampling import (
+    SAMPLING_DOCS,
+    SHARED_SPLIT,
+    TRAIN_SPLIT,
+    Population,
+    Source,
+    SourceValue,
+    normalize_source,
+    selector_values,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -18,44 +28,90 @@ if TYPE_CHECKING:
     from sckitflow.data._loader import EvalLoader, Loader
 
 from sckitflow.data._dims import DataDimensions
-from sckitflow.data._group_encoders import GroupEncoderConfig
-from sckitflow.data._utils import AnnDataLike, Rep, RepField, as_adatas, rep_key, with_derived_obs_stacked
-from sckitflow.data.schemas import (
-    ConditionDataSchema,
-    CouplingDataSchema,
-    GroupsDataSchema,
-    ResponseDataSchema,
-    StateDataSchema,
+from sckitflow.data._utils import (
+    AnnDataLike,
+    ObsColumn,
+    Rep,
+    RepField,
+    as_adatas,
+    as_column_value,
+    is_obs_column,
+    rep_key,
 )
+from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
+from sckitflow.data.schemas import CouplingDataSchema, ResponseDataSchema, StateDataSchema
 
 __all__ = ["DataManagerConfig", "LoaderKwargs", "DataManager"]
 
 
-# The conventional split column name -- only used to catch an adata that carries a split the
-# schema never declared (see `DataManager._resolve_split`).
 _DEFAULT_SPLIT_KEY = "split"
 
-# ponytail: the derived `.obs` column carrying the pair id behind `matched_keys` -- a shim. annbatch matches a
-# linked stream to the primary by value equality on a shared column, so an explicit {source: target} mapping
-# is only expressible once both members of a pair carry one shared value. It is written to a *shallow copy*
-# of the caller's AnnData (`with_derived_obs`), never their object. Delete this and `_pair_*` once annbatch
-# grows explicit leaf->leaf pairing (a code-level remap of the factorization it already owns, no column).
-_PAIR_KEY = "_sckitflow_pair"
+
+def _encoded(name: str) -> Rep:
+    return A.obsm[f"_sckitflow_{name}"]
 
 
 class _Selection(NamedTuple):
-    """What to stream and how to weight it, per unique group combination. See :meth:`DataManager._selection`.
-
-    ``keys[i]`` is combination ``i``'s annbatch weight key -- its group values, plus the pair id under fixed
-    matching -- and ``extras[i]`` the ``extra_cols`` values (e.g. the split) that prefix it on the primary.
-    """
+    """Physical partitions and files participating in each role."""
 
     adatas: list[AnnData]
-    pair_key: str | None
-    extras: list[tuple]
-    keys: list[tuple]
-    is_source: np.ndarray
-    is_target: np.ndarray
+    sources: Population
+    targets: Population
+    source_partitions: list[list[tuple]]
+    target_partitions: list[list[tuple]]
+
+    @property
+    def roles(self) -> list[tuple[bool, bool]]:
+        return [
+            (len(src) > 0, len(tgt) > 0)
+            for src, tgt in zip(self.source_partitions, self.target_partitions, strict=True)
+        ]
+
+    @property
+    def source_keys(self) -> list[tuple]:
+        return [k for part in self.source_partitions for k in part]
+
+    @property
+    def target_keys(self) -> list[tuple]:
+        return [k for part in self.target_partitions for k in part]
+
+    @property
+    def splits(self) -> list[str]:
+        """Split labels with eligible targets; a label only sources carry builds no loader."""
+        keys = self.target_keys
+        if len(keys) == 0:
+            raise ValueError("No eligible target observations.")
+        names = self.targets.labels(keys)
+        if SHARED_SPLIT in names:
+            names.extend(self.sources.labels(self.source_keys))
+        named = list(dict.fromkeys(name for name in names if name != SHARED_SPLIT))
+        return named if len(named) > 0 else [TRAIN_SPLIT]
+
+    def loader_args(self, split: str | None, match_on: tuple[str, ...]) -> dict:
+        target_weights = self.targets.weights(self.target_keys, split)
+        source_weights = self.sources.weights(self.source_keys, split)
+        where = "" if self.targets.split_by is None else f" in split {split!r}"
+        if len(target_weights) == 0:
+            raise ValueError(f"No eligible target observations{where}.")
+        if len(self.sources.selector) > 0:
+            missing = self.targets.matched(target_weights, match_on) - self.sources.matched(source_weights, match_on)
+            if len(missing) > 0:
+                matching = f" matching {match_on} for {missing}" if len(match_on) > 0 else ""
+                raise ValueError(f"No eligible source observations{where}{matching}. See {SAMPLING_DOCS}")
+        return {
+            "target_weights": target_weights,
+            "source_weights": source_weights if len(source_weights) > 0 else None,
+            "source_partition_cols": self.sources.columns,
+            "target_partition_cols": self.targets.columns,
+            "role_files": {
+                "source": [
+                    i for i, keys in enumerate(self.source_partitions) if any(k in source_weights for k in keys)
+                ],
+                "target": [
+                    i for i, keys in enumerate(self.target_partitions) if any(k in target_weights for k in keys)
+                ],
+            },
+        }
 
 
 class LoaderKwargs(TypedDict, total=False):
@@ -64,8 +120,8 @@ class LoaderKwargs(TypedDict, total=False):
     Declared here rather than beside :class:`~sckitflow.data._loader.Loader` so that typing a call site
     does not import the annbatch stack (~2s) that the loader module pulls in.
 
-    Everything describing *which* observations a loader streams (``primary_weights``,
-    ``control_weights``) is derived by :meth:`~sckitflow.data.DataManager.get_dataloaders` and so is deliberately absent:
+    Everything describing *which* observations a loader streams (``target_weights``,
+    ``source_weights``) is derived by :meth:`~sckitflow.data.DataManager.get_dataloaders` and so is deliberately absent:
     these are the knobs that survive being passed through.
     """
 
@@ -84,7 +140,7 @@ class LoaderKwargs(TypedDict, total=False):
     """Seed for annbatch's sampling schedule."""
 
     n_iters: int | None
-    """Batches one pass yields. ``None`` = one epoch over the primary."""
+    """Batches one pass yields. ``None`` = one epoch over the targets."""
 
     batch_size: int
     """Rows per emitted batch."""
@@ -94,6 +150,15 @@ class LoaderKwargs(TypedDict, total=False):
 
     preload_nchunks: int | None
     """Chunks per annbatch read window. ``None`` = ``batch_size // chunk_size``."""
+
+    source_in_memory: bool
+    """Materialize eligible sources once. Set False to stream from disk."""
+
+    source_chunk_size: int
+    """Source read size, independent of target chunks. Use one for in-memory sources."""
+
+    source_preload_nchunks: int | None
+    """Source chunks per read window."""
 
     preload_to_gpu: bool
     """Hand annbatch a GPU-resident read window, so batches arrive on the device rather than being
@@ -106,154 +171,93 @@ class LoaderKwargs(TypedDict, total=False):
 
 
 class DataManager:
-    """The schema: everything sckitflow needs to know about an ``AnnData`` before it can read one.
+    """Describe how to select populations, stream representations and encode conditions.
 
-    Its job is to answer, from configuration alone, three questions a batch cannot answer for itself --
-    **what** each observation's state and covariates are (``target_sample_rep`` / ``source_sample_rep``, ``conditions``, ``groups``, the
-    ``*_covs``), **which observations flow into which** (``control_values_dict``, or ``matched_keys`` for fixed
-    pairs), and **which observations are held out** (the ``split_by`` column). The loaders then read only what
-    the schema declared.
-
-    Two boundaries follow from that, and both are enforced rather than documented-and-hoped:
-
-    **One owner per question.** Anything the schema declares is declared once, here, not re-passed per call:
-    :meth:`get_dataloaders` takes no ``split_by``, and the split has exactly one source -- a ``split_by``
-    column it requires to be present. The split itself is an experiment's decision, made before the data
-    reaches a run (e.g. by a pipeline step writing the column). A declared column
-    that is missing raises, and an *undeclared* ``"split"`` column raises rather than
-    quietly training on held-out observations. Only inference-time overrides are per call
-    (:meth:`get_eval_loader`'s ``control_values_dict`` / ``matched_keys``), because predicting over
-    different controls than were registered is the point of them.
-
-    **Derived columns never touch the caller's object.** The ``matched_keys`` pair id is sckitflow's own
-    bookkeeping, but they have to live in ``.obs`` because that is where annbatch reads
-    grouping from. It is written to a shallow copy that shares ``X`` / ``obsm`` / ``uns``
-    (:func:`~sckitflow.data._utils.with_derived_obs`), so nothing is duplicated and the caller's AnnData
-    gains no columns it did not ask for -- which also keeps a *view* from being silently materialized.
-
-    Built from a :class:`DataManagerConfig`; see it for the individual options.
+    Built from a :class:`DataManagerConfig`; see it for the options.
     """
 
     def __init__(self, config: DataManagerConfig) -> None:
-        """Initializes the object.
-
-        :param config: The schema; it names at least the state rep (``target_sample_rep``).
-        """
         self.config = config
-        self._control_values_dict = config.control_values_dict
-        self._matched_keys = dict(config.matched_pairs) if config.matched_pairs else None
-
         self._split_by = config.split_by
+        values = selector_values(config.source)
+        self._sources = Population(self.source_group_cols, values, self._split_by, is_source=True)
+        self._targets = Population(self.target_group_cols, values, self._split_by, is_source=False)
 
         self._state_data_schema = StateDataSchema(sample_rep=config.target_sample_rep)
-        self._condition_data_schema = ConditionDataSchema(
-            categorical_conditions=config.categorical_conditions,
-            categorical_reps=config.categorical_reps,
-            continuous_conditions=config.continuous_conditions,
-        )
         self._coupling_data_schema = CouplingDataSchema(
             rep_lin=config.rep_lin,
             source_rep_quad=config.source_rep_quad,
             target_rep_quad=config.target_rep_quad,
         )
         self._target_data_schema = ResponseDataSchema(continuous_covs=config.target_continuous_covs)
-        self._groups_data_schema = GroupsDataSchema(
-            groups=config.groups,
-            groups_reps=config.groups_reps,
-            groups_encoding=config.groups_encoding,
-        )
+
+        self._groups: dict[str, GroupConditionConfig] = {}
+        self._obs: dict[str, dict[str, Rep]] = {"source": {}, "target": {}}
+        self._columns: dict[str, tuple[str, SourceConditionConfig | TargetConditionConfig]] = {}
+        for name, condition in config.conditions.items():
+            if isinstance(condition, GroupConditionConfig):
+                self._groups[name] = condition
+                continue
+            side = "source" if isinstance(condition, SourceConditionConfig) else "target"
+            if is_obs_column(condition.ref):
+                self._columns[name] = (side, condition)
+                self._obs[side][name] = _encoded(name)
+            else:
+                self._obs[side][name] = condition.ref
 
     @property
     def _loader_schema(self) -> dict[str, Any]:
         """Everything a loader reads off this schema -- handed over once, at construction.
 
-        The loaders take this, not a ``DataManager``: what they need is the state rep, the covariate keys to
-        stream, and the two schemas that encode a group (the only per-group question left at batch time).
-        Nothing about splits, controls or pairs -- :meth:`get_dataloaders` / :meth:`get_eval_loader` have
-        already turned those into weights by the time a loader exists.
+        The loaders take this, not a ``DataManager``: what they need is the state rep, the covariates to stream,
+        and how to encode a group (the only per-group question left at batch time).
+        Nothing about eligibility: :meth:`get_dataloaders` and :meth:`get_eval_loader` have
+        already turned it into weights by the time a loader exists.
         """
         return {
-            "condition_schema": self._condition_data_schema,
-            "groups_schema": self._groups_data_schema,
+            "group_cols": self.target_group_cols,
+            "match_on": self.config.match_on,
+            "group_conditions": self._groups,
             "target_sample_rep": self._state_data_schema.sample_rep,
             "source_sample_rep": self.config.source_sample_rep,
             "response_covs": self._target_data_schema.continuous_covs,
+            "target_obs_conditions": self._obs["target"],
+            "source_obs_conditions": self._obs["source"],
         }
 
     @property
     def _training_loader_schema(self) -> dict[str, Any]:
-        """Everything a *training* loader reads off this schema -- :attr:`_loader_schema`, plus coupling.
-
-        Coupling is a training-time concern: it aligns source and target populations during the fit, and
-        has nothing to align against at prediction or validation. It is therefore kept out of the shared
-        :attr:`_loader_schema` (which :meth:`get_eval_loader` spreads) and added here for
-        :meth:`get_dataloaders` alone.
-
-        The split is the one place the asymmetry is *observable*: same schema, different dict, different
-        loader. Keeping the two properties adjacent makes that visible at review time -- the temptation to
-        fold coupling back into :attr:`_loader_schema` ("it's just one more key") is exactly what this
-        separation exists to prevent.
-        """
-        return {**self._loader_schema, "coupling_schema": self._coupling_data_schema}
-
-    def _get_feature_names(
-        self,
-        adata: AnnData,
-        n_features: int,
-    ) -> pd.Index:
-        """Determines feature names based on the state representation used."""
-        sample_rep = self._state_data_schema.sample_rep
-
-        # An obsm rep has no var names of its own: "<key>_0", "<key>_1", ...
-        if isinstance(sample_rep, MultiAcc):
-            return pd.Index([f"{sample_rep.k}_{i}" for i in range(n_features)])
-
-        # X or a layer: the original var_names, if the number of features matches.
-        if n_features == adata.shape[-1]:
-            return adata.var_names
-
-        # Last resort: generic feature names.
-        return pd.Index([f"feature_{i}" for i in range(n_features)])
+        """Only training batches carry coupling representations."""
+        return {
+            **self._loader_schema,
+            "coupling_schema": self._coupling_data_schema,
+        }
 
     def get_data_dimensionalities(
         self,
         adata: AnnDataLike,
     ) -> DataDimensions:
-        """The dimensions the schema reads from ``adata``, from the reps' shapes: nothing is loaded.
-
-        Several AnnData are read as one dataset (see :meth:`_parts`), each sized only on the reps its cells read
-        (see :meth:`_dims_from_shapes`).
+        """Size each representation in the files that supply it and encode one group to infer widths.
 
         :param adata: The annotated data object(s) which to extract the dimensionalities from.
         :type adata: class: `AnnData | Sequence[AnnData]`
         """
-        parts = self._parts(adata)
-        return self._dims_from_shapes(parts, self._roles(parts))
-
-    def _dims_from_shapes(self, parts: list[AnnData], roles: list[tuple[bool, bool]]) -> DataDimensions:
-        """The dimensions from the reps' shapes and one group's encodings: nothing is read into memory.
-
-        Each rep is sized in the files whose cells read it -- the targets' state, quadratic rep and covariates where
-        the targets are, the sources' where the sources are, the linear coupling term everywhere -- and must have one
-        width across them. The condition and group encodings are sized by encoding one group the way the loaders do.
-        """
+        selection = self._selection(adata)
+        parts, roles = selection.adatas, selection.roles
         cfg = self.config
         own_space = cfg.source_sample_rep is not None
-        holding = {
-            "sources": [i for i, r in enumerate(roles) if r[0]],
-            "targets": [i for i, r in enumerate(roles) if r[1]],
-            "all": list(range(len(parts))),
-            "state": [i for i, r in enumerate(roles) if r[1] or not own_space],
-        }
-        if not holding["state"]:
+        sources = [i for i, r in enumerate(roles) if r[0]]
+        targets = [i for i, r in enumerate(roles) if r[1]]
+        state = [i for i, r in enumerate(roles) if r[1] or not own_space]
+        if len(state) == 0:
             raise ValueError(
                 "None of the AnnData holds target cells, so the targets' state space (`target_sample_rep`) is unknown. "
                 "Pass data holding target cells as well."
             )
 
-        def width(ref: Rep, files: str, field: str) -> int | None:
+        def width(ref: Rep, files: list[int], field: str) -> int | None:
             widths = {}
-            for i in holding[files]:
+            for i in files:
                 if not ref.isin(parts[i]):
                     raise KeyError(f"AnnData {i} lacks {ref} (`{field}`), which its cells read.")
                 widths[i] = int(parts[i][ref].shape[1])
@@ -271,120 +275,159 @@ class DataManager:
                 )
             return next(iter(widths.values()), None)
 
-        # The targets' state: one width and feature names in every file reading it.
-        state_dim = width(cfg.target_sample_rep, "state", "target_sample_rep")
-        names = {i: self._get_feature_names(parts[i], state_dim) for i in holding["state"]}
-        first = holding["state"][0]
-        for i, n in names.items():
-            if not n.equals(names[first]):
-                raise ValueError(
-                    f"AnnData {i} and AnnData {first} differ in their state (`target_sample_rep`): the same width but "
-                    "different feature names. The state is one space; align the files to it. If the sources have "
-                    "their own state on purpose, name it with `source_sample_rep`."
-                )
+        def layer_names(files: list[int], field: str) -> pd.Index:
+            first = files[0]
+            names = parts[first].var_names
+            for i in files[1:]:
+                if not names.equals(parts[i].var_names):
+                    raise ValueError(
+                        f"AnnData {i} and AnnData {first} differ in their state (`{field}`): the same width but "
+                        "different feature names. Align each panel in marker order. For separate source and "
+                        "target spaces, set `source_sample_rep`."
+                    )
+            return names
 
-        lin = width(cfg.rep_lin, "all", "rep_lin") if cfg.rep_lin is not None else None
-        reps = self._encoding_widths(parts, roles)
+        state_dim = width(cfg.target_sample_rep, state, "target_sample_rep")
+        source_dim = width(cfg.source_sample_rep, sources, "source_sample_rep") if own_space else None
+        rep = cfg.target_sample_rep
+        names = (
+            pd.Index([f"{rep.k}_{j}" for j in range(state_dim)])
+            if isinstance(rep, MultiAcc)
+            else layer_names(state, "target_sample_rep")
+        )
+        if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc):
+            layer_names(sources, "source_sample_rep")
+
+        lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
         return DataDimensions(
             state_dim=state_dim,
-            feature_names=names[first],
-            condition_reps_dims=reps["conditions"],
+            feature_names=names,
+            condition_reps_dims={name: c.width(parts[0].uns) for name, c in self._groups.items()},
             condition_continuous_dims={
-                rep_key(c): width(c, "targets", "continuous_conditions")
-                for c in self._condition_data_schema.continuous_conditions
+                name: width(ref, files, f"conditions[{name!r}]")
+                for side, files in (("target", targets), ("source", sources))
+                for name, ref in self._obs[side].items()
             },
             response_reps_dims={},
             response_continuous_dims={
-                rep_key(c): width(c, "targets", "target_continuous_covs") for c in (cfg.target_continuous_covs or ())
+                rep_key(c): width(c, targets, "target_continuous_covs") for c in (cfg.target_continuous_covs or ())
             },
-            groups_reps_dims=reps["groups"],
             source_lin_dim=lin,
-            source_quad_dim=width(cfg.source_rep_quad, "sources", "source_rep_quad")
+            source_quad_dim=width(cfg.source_rep_quad, sources, "source_rep_quad")
             if cfg.source_rep_quad is not None
             else None,
             target_lin_dim=lin,
-            target_quad_dim=width(cfg.target_rep_quad, "targets", "target_rep_quad")
+            target_quad_dim=width(cfg.target_rep_quad, targets, "target_rep_quad")
             if cfg.target_rep_quad is not None
             else None,
-            source_state_dim=width(cfg.source_sample_rep, "sources", "source_sample_rep") if own_space else None,
+            source_state_dim=source_dim,
         )
 
-    def _encoding_widths(self, parts: list[AnnData], roles: list[tuple[bool, bool]]) -> dict[str, dict[str, int]]:
-        """The condition and group encodings' widths, from encoding one target group as the loaders do."""
-        if not self.group_cols:
-            return {"conditions": {}, "groups": {}}
-        obs = obs_columns([p for p, r in zip(parts, roles, strict=True) if r[1]] or parts, list(self.group_cols))
-        leaf = obs.iloc[[0]].reset_index(drop=True)
-        uns = parts[0].uns  # `_parts` merged the tables the schema reads into every part
-        out = {}
-        for name, schema in (("conditions", self._condition_data_schema), ("groups", self._groups_data_schema)):
-            data = schema.categorical_data(leaf, uns) if name == "groups" or schema.has_categorical_covariates else None
-            out[name] = (
-                {k: int(v.shape[-1]) for k, v in data.extract_reps().mapping.items()} if data is not None else {}
-            )
-        return out
-
-    def _roles(self, parts: list[AnnData]) -> list[tuple[bool, bool]]:
-        """Per AnnData, whether it holds sources and whether it holds targets, as the loaders route them."""
-        if not self.group_cols:
-            return [(False, True)] * len(parts)  # unconditional: every cell is a target, flowing from noise
-        sel = self._selection(parts)
-        n = len(self.group_cols)
-        sources = {key[:n] for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-        targets = {key[:n] for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
-        roles = []
-        for part in parts:
-            leaves = set(map(tuple, obs_columns(part, list(self.group_cols)).drop_duplicates().to_numpy()))
-            roles.append((not leaves.isdisjoint(sources), not leaves.isdisjoint(targets)))
-        return roles
-
-    def _parts(self, adata: AnnDataLike) -> list[AnnData]:
-        """``adata`` as a list read as one dataset, each part carrying the merged ``.uns`` tables the schema reads.
-
-        A table may live in any of the parts: its entries are merged across them, so a part holding only
-        controls need not repeat the condition tables. An entry in several parts must be the same in each, and
-        every value the schema looks up must have an entry. The parts are shallow copies; the caller's AnnData
-        are untouched.
-        """
+    def _selection(
+        self,
+        adata: AnnDataLike,
+        source: Source | None = None,
+        *,
+        use_split: bool = False,
+    ) -> _Selection:
+        """Determine roles per file before reading any side-specific columns."""
+        selector = self.config.source if source is None else normalize_source(source)
+        values = selector_values(selector)
+        split_by = self._split_by if use_split else None
+        sources = replace(self._sources, selector=values, split_by=split_by)
+        targets = replace(self._targets, selector=values, split_by=split_by)
         adatas = as_adatas(adata)
-        cond = self._condition_data_schema.categorical_conditions
-        cols_of = {rep: list(cond[level]) for level, rep in (self.config.categorical_reps or {}).items()}
-        for col, rep in (self.config.groups_reps or {}).items():
-            cols_of.setdefault(rep, []).append(col)
+        source_partitions, target_partitions = [], []
+        needs: dict[str, set] = {}
+        reads: list[dict[str, np.ndarray]] = [{} for _ in adatas]
+        for i, part in enumerate(adatas):
+            source_rows = np.full(part.n_obs, len(values) > 0)
+            for col, value in values.items():
+                series = part.obs[col]
+                if series.isna().any():
+                    raise ValueError(f"Missing source selector values in {col!r}")
+                if isinstance(selector, str) and not pd.api.types.is_bool_dtype(series):
+                    raise TypeError(f"source={selector!r} requires a boolean column.")
+                source_rows &= (series == as_column_value(value, series.dtype)).to_numpy(dtype=bool)
+            source_partitions.append(sources.keys(part, source_rows))
+            target_partitions.append(targets.keys(part, ~source_rows))
+            for name, (side, condition) in self._columns.items():
+                mask = source_rows if side == "source" else ~source_rows
+                if not mask.any():
+                    continue
+                col = condition.ref.idx
+                if col not in part.obs:
+                    raise KeyError(f"AnnData {i} lacks A.obs[{col!r}] (`conditions[{name!r}]`), which its cells read.")
+                if _encoded(name).k in part.obsm:
+                    raise ValueError(
+                        f"AnnData {i} already has {_encoded(name)} needed by conditions[{name!r}]. Rename the condition or array."
+                    )
+                reads[i][name] = mask
+                if isinstance(key := condition.encoding, str):
+                    needs.setdefault(key, set()).update(part.obs[col][mask].dropna())
+        if len(self._obs["source"]) > 0 and all(len(keys) == 0 for keys in source_partitions):
+            raise ValueError("Unpaired prediction or training has no source cells for SourceConditionConfig.")
+        for condition in self._groups.values():
+            if isinstance(key := condition.encoding, str):
+                used = needs.setdefault(key, set())
+                for col in condition.columns:
+                    j = targets.columns.index(col)
+                    used.update(row[j] for keys in target_partitions for row in keys if not condition.is_empty(row[j]))
         tables: dict[str, dict] = {}
-        for key, cols in cols_of.items():
+        for key, used in needs.items():
             table, owner = {}, {}
             for i, part in enumerate(adatas):
-                for name, vector in part.uns.get(key, {}).items():
-                    if name in table and not np.array_equal(table[name], vector):
-                        raise ValueError(f".uns[{key!r}][{name!r}] differs between AnnData {owner[name]} and {i}.")
-                    table.setdefault(name, vector)
-                    owner.setdefault(name, i)
+                stored = part.uns.get(key, {})
+                if isinstance(stored, pd.DataFrame):
+                    if not stored.index.is_unique:
+                        raise ValueError(f".uns[{key!r}] has duplicate row labels in AnnData {i}.")
+                    if not all(pd.api.types.is_numeric_dtype(d) for d in stored.dtypes):
+                        raise TypeError(f".uns[{key!r}] has columns that are not numbers in AnnData {i}.")
+                    entries = zip(stored.index, stored.to_numpy(), strict=True)
+                else:
+                    entries = stored.items()
+                for value, vector in entries:
+                    if value in table and not np.array_equal(table[value], vector):
+                        raise ValueError(f".uns[{key!r}][{value!r}] differs between AnnData {owner[value]} and {i}.")
+                    table.setdefault(value, vector)
+                    owner.setdefault(value, i)
             if not table:
                 raise KeyError(f"no AnnData has .uns[{key!r}], which the schema reads.")
-            used = pd.unique(obs_columns(adatas, cols).to_numpy().ravel())
             if missing := sorted(str(v) for v in used if v not in table):
                 raise KeyError(f".uns[{key!r}] has no entry for {missing}.")
             tables[key] = table
-        if not tables:
-            return adatas
         parts = []
-        for part in adatas:
+        for i, part in enumerate(adatas):
+            if not tables and not reads[i]:
+                parts.append(part)
+                continue
             local = copy.copy(part)
             local.uns = {**part.uns, **tables}
+            encoded = {}
+            for name, mask in reads[i].items():
+                _, condition = self._columns[name]
+                values = condition.encode(name, part.obs[condition.ref.idx][mask], local.uns)
+                if not mask.all():
+                    aligned = np.zeros((part.n_obs, values.shape[1]), dtype=values.dtype)
+                    aligned[mask] = values
+                    values = aligned
+                encoded[_encoded(name).k] = values
+            if encoded:
+                local.obsm = {**part.obsm, **encoded}
             parts.append(local)
-        return parts
+        return _Selection(parts, sources, targets, source_partitions, target_partitions)
 
     def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
         """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""
+        cfg = self.config
         state = self._state_data_schema.sample_rep
         coupling = self._coupling_data_schema
-        refs = dict.fromkeys((state, self.config.source_sample_rep or state))
+        refs = dict.fromkeys((state, cfg.source_sample_rep or state))
         refs.update(dict.fromkeys([*coupling.source_terms.values(), *coupling.target_terms.values()]))
-        refs.update(dict.fromkeys(self._condition_data_schema.continuous_conditions))
+        refs.update(dict.fromkeys(c.ref for c in cfg.conditions.values() if not isinstance(c, GroupConditionConfig)))
         refs.update(dict.fromkeys(self._target_data_schema.continuous_covs))
-        cols = {*self.group_cols, *([self._split_by] if self._split_by is not None else [])}
-        uns = sorted({*(self.config.categorical_reps or {}).values(), *(self.config.groups_reps or {}).values()})
+        cols = {*self.target_partition_cols, *self.source_partition_cols}
+        uns = sorted({c.encoding for c in cfg.conditions.values() if isinstance(c.encoding, str)})
         return [*refs, *(A.obs[c] for c in sorted(cols)), *(A.uns[k] for k in uns)]
 
     def get_feature_names(self, adata: AnnDataLike) -> pd.Index:
@@ -395,154 +438,12 @@ class DataManager:
         """
         return self.get_data_dimensionalities(adata).feature_names
 
-    def _is_control(self, uniq: pd.DataFrame, control_values_dict: dict[str, str] | None) -> np.ndarray:
-        """Which rows of ``uniq`` are controls, per the control value of every condition level."""
-        cvd = control_values_dict if control_values_dict is not None else self._control_values_dict
-        conditions = self._condition_data_schema.categorical_conditions
-        checks = [(col, str(val)) for level, val in (cvd or {}).items() for col in conditions[level]]
-        if not checks:
-            return np.zeros(len(uniq), dtype=bool)
-        return np.logical_and.reduce([uniq[col].astype(str).to_numpy() == val for col, val in checks])
-
-    def _pair_ids(self, matched_keys: Mapping[tuple, tuple]) -> dict[tuple, str]:
-        """``{group combination: pair id}`` -- one id shared by a source group and its matched target.
-
-        A group holds exactly one id, which rules out a group being in two pairs: a chain (``a -> b``,
-        ``b -> c``) or two sources for one target. Both are rejected here rather than silently resolving to
-        whichever pair happened to be assigned last. See :data:`_PAIR_KEY` for why an id exists at all.
-        """
-        ids: dict[tuple, str] = {}
-        for i, (source_key, target_key) in enumerate(matched_keys.items()):
-            for key in (tuple(source_key), tuple(target_key)):
-                if key in ids:
-                    raise ValueError(
-                        f"group key {key} appears in more than one entry of matched_keys; a group carries a "
-                        "single pair id, so it can be the source or the target of exactly one pair."
-                    )
-                ids[key] = str(i)
-        return ids
-
-    def _pair_column(self, obs: pd.DataFrame, ids: dict[tuple, str]) -> pd.Categorical:
-        """Per-obs pair id: its group's id, or ``""`` for a group in no pair (never matched, never streamed).
-
-        Factorizes the group columns once (O(N) at C level) and looks the id up per *group*, so the per-obs
-        mapping never runs python per row.
-        """
-        codes, uniques = pd.factorize(pd.MultiIndex.from_frame(obs.loc[:, list(self.group_cols)]))
-        lut = np.array([ids.get(tuple(key), "") for key in uniques], dtype=object)
-        return pd.Categorical(lut[codes])
-
-    @staticmethod
-    def _assert_keys_present(keys: Collection[tuple], combos: Collection[tuple], side: str) -> None:
-        """Every ``matched_keys`` key must name a group combination that actually exists."""
-        present = set(combos)
-        missing = sorted(str(key) for key in keys if key not in present)
-        if missing:
-            raise KeyError(
-                f"matched_keys {side} keys not found among the group combinations present: {missing}. Keys are "
-                "tuples of `group_cols` values, in that order."
-            )
-
-    def _selection(
-        self,
-        adatas: list[AnnData],
-        *,
-        extra_cols: Collection[str] = (),
-        control_values_dict: dict[str, str] | None = None,
-        matched_keys: Mapping[tuple, tuple] | None = None,
-    ) -> _Selection:
-        """Which unique combinations annbatch streams as targets, which as sources, and under what weight key.
-
-        Two matching modes, one shape. ``control_values_dict`` marks sources by their condition value, and a
-        target's source is whatever shares its group columns. ``matched_keys`` names the pairs outright; each
-        gets a pair id (:meth:`_pair_ids`) written to a derived column -- on a **shallow copy**, so the
-        caller's AnnData is never touched -- which becomes both the trailing element of every weight key and
-        the column the control link matches on.
-        """
-        obs = obs_columns(adatas, [*extra_cols, *self.group_cols])
-        uniq = obs.drop_duplicates()
-        combos = [tuple(row) for row in uniq.loc[:, list(self.group_cols)].to_numpy()]
-        extras = [tuple(row) for row in uniq.loc[:, list(extra_cols)].to_numpy()]
-
-        matched_keys = self._matched_keys if matched_keys is None else matched_keys
-        if not matched_keys:
-            is_source = self._is_control(uniq, control_values_dict)
-            # Without named pairs, every non-control combination is a target.
-            return _Selection(adatas, None, extras, combos, is_source, ~is_source)
-
-        ids = self._pair_ids(matched_keys)
-        sources = {tuple(key) for key in matched_keys}
-        targets = {tuple(key) for key in matched_keys.values()}
-        # An unknown key is a hard error: streaming nothing for it is how a typo becomes a training run.
-        self._assert_keys_present(targets, combos, "target")
-        self._assert_keys_present(sources, combos, "source")
-
-        adatas = with_derived_obs_stacked(adatas, {_PAIR_KEY: self._pair_column(obs, ids)})
-        return _Selection(
-            adatas,
-            _PAIR_KEY,
-            extras,
-            [(*combo, ids.get(combo, "")) for combo in combos],
-            np.array([combo in sources for combo in combos], dtype=bool),
-            np.array([combo in targets for combo in combos], dtype=bool),
-        )
-
-    def _resolve_split(self, adatas: list[AnnData]) -> tuple[list[AnnData], str | None]:
-        """The adata to stream and the column to split it by.
-
-        A declared ``split_by`` is only checked -- missing is an error, since silently training on everything
-        is the one outcome nobody wants.
-        """
-        if self._split_by is not None:
-            for i, adata in enumerate(adatas):
-                if self._split_by not in adata.obs.columns:
-                    raise KeyError(
-                        f"split_by={self._split_by!r} was declared on this DataManager but is not in the .obs of "
-                        f"AnnData {i} (columns: {list(adata.obs.columns)}). Write the split column first."
-                    )
-            return adatas, self._split_by
-        # Neither declared: one loader over everything. Guard the previous default (`split_by="split"`), so
-        # data that carries a split cannot be trained on wholesale just because the schema forgot to say so.
-        if any(_DEFAULT_SPLIT_KEY in adata.obs.columns for adata in adatas):
-            raise ValueError(
-                f"adata.obs has a {_DEFAULT_SPLIT_KEY!r} column but this DataManager declares no "
-                "`split_by`, so every observation -- held-out ones included -- would train. "
-                f"Declare `split_by={_DEFAULT_SPLIT_KEY!r}` to use it, or drop the column to train on all."
-            )
-        return adatas, None
-
     def get_dataloaders(
         self,
         adata: AnnDataLike,
         **loader_kwargs: Unpack[LoaderKwargs],
     ) -> dict[str, Loader]:
-        """Build one streaming data loader per split value, as declared by the schema.
-
-        Which observations are held out is the schema's business, not this call's: the declared ``split_by``
-        column is read (and required). Without one, everything trains under a single ``"train"`` loader.
-
-        Selection is by annbatch weights over annbatch's own leaf factorization -- no subset copying. The whole
-        ``adata`` is streamed; each split's primary weights pick out that split's perturbed groups
-        (controls get weight 0). Controls are shared across splits and drawn from ``adata`` itself by weight;
-        the loader holds just them in memory.
-
-        The split column is part of the primary's ``group_by``, so a leaf is ``(split, *group_cols)`` and a
-        split's weights exclude observations rather than whole groups. That matters when a group spans splits (a
-        per-obs split rather than a per-combination one): weighting on the group columns alone would let
-        the held-out loader stream training observations.
-
-        Which group is a target and which its source comes from the schema's ``control_values_dict``, or from
-        its ``matched_keys`` for fixed pairs (see :meth:`_selection`).
-
-        :param adata: The annotated data object to stream, or several read as one dataset.
-        :type adata: class: `AnnData | Sequence[AnnData]`
-
-        :param loader_kwargs: Forwarded to each :class:`Loader`. See :class:`LoaderKwargs` for the
-            accepted options.
-
-        :returns: Mapping from each split value (that has perturbed groups) to its loader.
-        :rtype: class: `dict[str, Loader]`
-        """
+        """Build one loader per named split on either side. Rows marked ``all`` are shared."""
         for key in self._training_loader_schema:
             if key in loader_kwargs:
                 raise TypeError(
@@ -552,49 +453,31 @@ class DataManager:
                 )
         from sckitflow.data._loader import Loader
 
-        adatas, split_by = self._resolve_split(self._parts(adata))
-
-        if split_by is None:
-            # No split at all: one loader over every perturbed group, keyed "train". With no schema to
-            # group on there is nothing to weight either -- `None` streams the whole adata uniformly.
-            sel = self._selection(adatas)
-            if self.group_cols:
-                weights = {key: 1.0 for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
-                controls = {key: 1.0 for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-            else:
-                weights, controls = None, None
-            return {
-                "train": Loader(
-                    sel.adatas,
-                    **self._training_loader_schema,
-                    primary_weights=weights,
-                    control_weights=controls,
-                    pair_key=sel.pair_key,
-                    **loader_kwargs,
-                )
-            }
-
-        sel = self._selection(adatas, extra_cols=(split_by,))
-
-        # Controls are shared across splits, so their weights carry no split (the control link does not group
-        # on it). The primary's do, one leaf per (split, group).
-        control_weights = {key for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-        primary_weights: dict[str, dict[tuple, float]] = {}
-        for extra, key, tgt in zip(sel.extras, sel.keys, sel.is_target, strict=True):
-            if tgt:
-                primary_weights.setdefault(str(extra[0]), {})[(*extra, *key)] = 1.0
-
+        adatas = as_adatas(adata)
+        if self._split_by is not None:
+            for i, part in enumerate(adatas):
+                if self._split_by not in part.obs.columns:
+                    raise KeyError(
+                        f"split_by={self._split_by!r} was declared on this DataManager but is not in the .obs of "
+                        f"AnnData {i} (columns: {list(part.obs.columns)}). Write the split column first."
+                    )
+        # Guard the previous default (`split_by="split"`), so
+        # data that carries a split cannot be trained on wholesale just because the schema forgot to say so.
+        elif any(_DEFAULT_SPLIT_KEY in part.obs.columns for part in adatas):
+            raise ValueError(
+                f"adata.obs has a {_DEFAULT_SPLIT_KEY!r} column but this DataManager declares no "
+                "`split_by`, so every observation -- held-out ones included -- would train. "
+                f"Declare `split_by={_DEFAULT_SPLIT_KEY!r}` to use it, or drop the column to train on all."
+            )
+        sel = self._selection(adatas, use_split=True)
         return {
-            split_value: Loader(
+            name: Loader(
                 sel.adatas,
                 **self._training_loader_schema,
-                split_by=split_by,
-                primary_weights=weights,
-                control_weights=dict.fromkeys(control_weights, 1.0) or None,
-                pair_key=sel.pair_key,
+                **sel.loader_args(name, self.config.match_on),
                 **loader_kwargs,
             )
-            for split_value, weights in primary_weights.items()
+            for name in sel.splits
         }
 
     def get_eval_loader(
@@ -603,8 +486,8 @@ class DataManager:
         *,
         max_per_group: int | None = None,
         require_target_state: bool = True,
-        control_values_dict: dict[str, str] | None = None,
-        matched_keys: Mapping[tuple, tuple] | None = None,
+        source: Source | None = None,
+        split: str | None = None,
         subsample: str = "head",
         to: str | None = None,
         dtype: torch.dtype | None = None,
@@ -613,12 +496,9 @@ class DataManager:
     ) -> EvalLoader:
         """Build a deterministic, per-group :class:`~sckitflow.data._loader.EvalLoader` for prediction.
 
-        Walks every perturbed group once (or a ``max_per_group`` cap), each matched to its control leaf,
-        yielding ``(StepData, leaf)``. Controls are identified from ``control_values_dict``, or the pairs are
-        named outright by ``matched_keys``; both arguments override the instance's, so inference is not bound
-        to the controls or the pairs registered for training. With neither (``control_values_dict={}``) every
-        group is predicted unpaired, with no source. Selection is by annbatch weights over the whole ``adata``
-        -- no subset copying.
+        Walk each target group once, pooling its matching sources.
+        Pass ``split`` to apply the same eligibility rules as training, or omit it
+        to predict on the supplied data as a whole.
 
         :param adata: The annotated data object to predict over, or several read as one dataset.
         :type adata: class: `AnnData | Sequence[AnnData]`
@@ -631,13 +511,8 @@ class DataManager:
             ``False`` for metadata-only prediction (``StepData["target_state"]`` is ``None``). Defaults to ``True``.
         :type require_target_state: class: `bool`
 
-        :param control_values_dict: Overrides the instance's control values for this call. Defaults to
-            ``None`` (use the instance's); ``{}`` predicts unpaired.
-        :type control_values_dict: class: `dict[str, str] | None`
-
-        :param matched_keys: Overrides the instance's fixed ``{source key: target key}`` pairs for this call.
-            Defaults to ``None`` (use the instance's).
-        :type matched_keys: class: `Mapping[tuple, tuple] | None`
+        :param source: Override the source selector. An empty mapping requests unpaired prediction.
+        :param split: Select one named split, including shared rows.
 
         :param subsample: How ``max_per_group`` picks observations: ``"head"`` or ``"random"``.
         :type subsample: class: `str`
@@ -652,24 +527,16 @@ class DataManager:
         """
         from sckitflow.data._loader import EvalLoader
 
-        sel = self._selection(
-            self._parts(adata),
-            control_values_dict=control_values_dict,
-            matched_keys=matched_keys,
-        )
-        if self.group_cols:
-            # Primary = target groups (every non-control group when unpaired); control link = the sources.
-            primary_weights = {key: 1.0 for key, tgt in zip(sel.keys, sel.is_target, strict=True) if tgt}
-            control_weights = {key: 1.0 for key, src in zip(sel.keys, sel.is_source, strict=True) if src}
-        else:
-            # Unconditional schema: one implicit group, nothing to select or pair against.
-            primary_weights, control_weights = None, None
+        if split is not None and self._split_by is None:
+            raise ValueError("Selecting a split requires split_by.")
+        split = None if split is None else str(split)  # loaders are named by the labels as strings
+        sel = self._selection(adata, source, use_split=split is not None)
+        if split is not None and split not in sel.splits:
+            raise ValueError(f"Unknown split {split!r}. Available: {sel.splits}")
         return EvalLoader(
             sel.adatas,
             **self._loader_schema,
-            primary_weights=primary_weights,
-            control_weights=control_weights,
-            pair_key=sel.pair_key,
+            **sel.loader_args(split, self.config.match_on),
             require_target_state=require_target_state,
             max_per_group=max_per_group,
             subsample=subsample,
@@ -680,19 +547,24 @@ class DataManager:
         )
 
     @property
-    def group_cols(self) -> tuple[str, ...]:
-        """The columns a batch groups on, the group columns then the categorical condition columns."""
-        return (*tuple(self._groups_data_schema.groups), *self._condition_data_schema.all_condition_cols)
+    def source_group_cols(self) -> tuple[str, ...]:
+        """Source sampling groups, including matching columns."""
+        return tuple(dict.fromkeys((*self.config.match_on, *self.config.source_group_by)))
 
     @property
-    def control_values_dict(self) -> dict[str, str] | None:
-        """Exposes the homonymous attribute set at initialization."""
-        return self._control_values_dict
+    def target_group_cols(self) -> tuple[str, ...]:
+        """Target sampling groups, including matching columns."""
+        return tuple(dict.fromkeys((*self.config.match_on, *self.config.target_group_by)))
 
     @property
-    def matched_keys(self) -> dict[tuple, tuple] | None:
-        """Exposes the homonymous attribute set at initialization."""
-        return self._matched_keys
+    def source_partition_cols(self) -> tuple[str, ...]:
+        """Physical source weight keys."""
+        return self._sources.columns
+
+    @property
+    def target_partition_cols(self) -> tuple[str, ...]:
+        """Physical target weight keys."""
+        return self._targets.columns
 
     @property
     def state_data_schema(self) -> StateDataSchema:
@@ -700,19 +572,9 @@ class DataManager:
         return self._state_data_schema
 
     @property
-    def condition_data_schema(self) -> ConditionDataSchema:
-        """Exposes the condition data schema."""
-        return self._condition_data_schema
-
-    @property
     def coupling_data_schema(self) -> CouplingDataSchema:
         """Exposes the coupling data schema."""
         return self._coupling_data_schema
-
-    @property
-    def groups_data_schema(self) -> GroupsDataSchema:
-        """Exposes the coupling data schema."""
-        return self._groups_data_schema
 
     @property
     def target_data_schema(self) -> ResponseDataSchema:
@@ -724,7 +586,8 @@ class DataManager:
 class DataManagerConfig(ComponentConfig):
     """The schema :class:`~sckitflow.data.DataManager` is built from; portable, so it travels inside a run's spec.
 
-    What it expects of the ``AnnData``, and how controls are held, is described in ``docs/data_format.md``.
+    Sampling (``source``, ``source_group_by``, ``target_group_by``, ``match_on``) decides which cells form a batch and which sources a
+    target draws. Each entry in ``conditions`` gives a model input its name, scope and representation.
     """
 
     target_sample_rep: RepField
@@ -737,54 +600,38 @@ class DataManagerConfig(ComponentConfig):
     ``target_sample_rep``; any width. A flow cannot start from it, so it needs ``generate_from_noise=True`` and a
     source encoder (as GENOT). ``None``: the sources' state is ``target_sample_rep`` too."""
 
-    categorical_conditions: dict[str, tuple[str, ...]] | None = None
-    """Mapping from each condition level to the corresponding columns, used to initialize the
-    conditioning data schema."""
+    source: str | dict[str, SourceValue] | None = None
+    """Boolean column (e.g. ``A.obs["is_control"]``) or equality selector. Remaining cells are targets."""
 
-    categorical_reps: dict[str, str] | None = None
-    """Mapping from each condition level to the corresponding representation, used to initialize the
-    conditioning data schema."""
+    @field_validator("source", mode="before")
+    @classmethod
+    def _normalize_source(cls, value: Source | None) -> str | dict[str, SourceValue] | None:
+        return normalize_source(value)
 
-    continuous_conditions: tuple[RepField, ...] | None = None
-    """Continuous condition covariates, per-observation arrays named by :mod:`anndata.acc` references
-    (``A.obsm[k]`` or ``A.layers[k]``). Each is keyed
-    by its array key ``k`` in a batch's condition dict and in the condition encoder's ``continuous_input_layers``,
-    so two covariates may not share a key."""
+    source_group_by: tuple[ObsColumn, ...] = ()
+    """Additional columns separating source groups. Requires ``source``."""
 
-    control_values_dict: dict[str, str] | None = None
-    """Dictionary mapping each condition level to the corresponding value used to indicate control
-    observations. Pass `{}` at call time (`get_eval_loader`, `predict_adata`) to predict
-    unpaired, ignoring the registered controls."""
+    target_group_by: tuple[ObsColumn, ...] = ()
+    """Additional columns separating target groups."""
 
-    matched_pairs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] | None = None
-    """Fixed matching, `[(source group key, target group key), ...]` over `group_cols` values, naming the pairs
-    outright instead of deriving them from `control_values_dict` (whose source is always the control condition
-    sharing a target's group columns). Takes precedence over `control_values_dict`. A group may appear in at
-    most one pair -- it carries a single pair id -- so chains (`a -> b`, `b -> c`) and two sources for one
-    target are rejected. Pairs rather than a mapping, because JSON cannot key on tuples."""
+    match_on: tuple[ObsColumn, ...] = ()
+    """Group both sides by these columns and match equal values."""
 
-    split_by: str | None = None
+    conditions: dict[str, GroupConditionConfig | SourceConditionConfig | TargetConditionConfig] = Field(
+        default_factory=dict
+    )
+    """Named model inputs. GroupConditionConfig encodes a set of group columns once per batch.
+    SourceConditionConfig and TargetConditionConfig read an array or encode an .obs column per cell."""
+
+    split_by: ObsColumn | None = None
     """The `.obs` column holding the split labels, written before the data reaches a run (e.g. by a
     pipeline step). Its presence is checked when loaders are built. ``None``
-    means there is no split and every non-control group trains."""
+    means there is no split and every target trains. Two labels are reserved: ``"all"`` marks rows
+    every split uses, and ``"train"`` is the split trained on."""
 
     target_continuous_covs: tuple[RepField, ...] | None = None
-    """Continuous target (response) covariates, references as ``continuous_conditions``, and
-    keyed the same way by their array key ``k``."""
-
-    groups: tuple[str, ...] | None = None
-    """Collection of string identifiers for grouping columns, used to initialize the grouping data
-    schema."""
-
-    groups_reps: dict[str, str] | None = None
-    """Mapping for pre-computed representations of grouping covariates, used to initialize the target
-    data schema."""
-
-    groups_encoding: dict[str, GroupEncoderConfig] | None = None
-    """Mapping from each group column to a :class:`~sckitflow.data._group_encoders.GroupEncoderConfig`
-    (e.g. ``OneHotEncoderConfig(categories=("A549", "K562"))``, ``AffineTransformerConfig(scale=2.0)``), used to
-    initialize the grouping data schema. Encoders are frozen configs that build their fitted transformer on
-    demand, and the categorical ones list their categories explicitly."""
+    """Continuous target (response) covariates, array references keyed by their array key ``k``; carried with the
+    targets, not read by the model."""
 
     rep_lin: RepField | None = None
     """The linear coupling representation (a reference, as ``target_sample_rep``), holding the
@@ -799,13 +646,31 @@ class DataManagerConfig(ComponentConfig):
     """The quadratic coupling representation of the targets (a reference), holding the features
     only the target space has; used when matching distributions over incomparable spaces."""
 
-    @field_validator("continuous_conditions", "target_continuous_covs")
+    @field_validator("target_continuous_covs")
     @classmethod
     def _unique_keys(cls, refs: tuple[Rep, ...] | None) -> tuple[Rep, ...] | None:
         keys = [rep_key(r) for r in refs or ()]
         if dups := sorted({k for k in keys if keys.count(k) > 1}):
             raise ValueError(f"continuous covariates are keyed by their array key, and {dups} name several.")
         return refs
+
+    @model_validator(mode="after")
+    def _consistent(self) -> DataManagerConfig:
+        cols = [col for c in self.conditions.values() if isinstance(c, GroupConditionConfig) for col in c.columns]
+        if self.source is None and len(self.source_group_by) > 0:
+            raise ValueError("source_group_by requires source; without one every cell is a target.")
+        if outside := sorted(set(cols) - set(self.target_group_by) - set(self.match_on)):
+            raise ValueError(f"`conditions` reads {outside}, which are not in target_group_by or match_on.")
+        if self.split_by is not None and self.split_by in (
+            *self.match_on,
+            *self.source_group_by,
+            *self.target_group_by,
+            *selector_values(self.source),
+        ):
+            raise ValueError("split_by must be separate from grouping, matching and source selection.")
+        if shared := sorted({col for col in cols if cols.count(col) > 1}):
+            raise ValueError(f"{shared} are in several group conditions; a column is in one.")
+        return self
 
     def build(self) -> DataManager:
         """The data manager."""

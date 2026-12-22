@@ -67,7 +67,7 @@ def subscript_step_data(
     is sliced independently; a ``None`` index leaves that side untouched and a
     ``None`` field stays ``None``. The target side includes ``target_response_data``,
     so target covariates carried for output reconstruction remain aligned with
-    ``target_state``. ``target_group_data`` and ``group`` describe the whole batch, so they are
+    ``target_state``. ``target_group_data`` describes the whole batch, one row, so it is
     not sliced; ``n_obs`` becomes the target's new row count.
     """
     source_fields = (
@@ -88,7 +88,7 @@ def subscript_step_data(
         "target_dataset",
         "target_row",
     )
-    batch_fields = ("target_group_data", "group", "n_obs")
+    batch_fields = ("target_group_data", "target_group_key", "n_obs")
 
     # A field on neither side would keep its row order while the rest of the batch
     # is permuted -- wrong rows, no error. Checked only when something is actually

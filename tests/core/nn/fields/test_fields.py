@@ -14,7 +14,6 @@ def _dims(**kwargs) -> DataDimensions:
             "condition_continuous_dims",
             "response_reps_dims",
             "response_continuous_dims",
-            "groups_reps_dims",
             "source_lin_dim",
             "source_quad_dim",
             "target_lin_dim",

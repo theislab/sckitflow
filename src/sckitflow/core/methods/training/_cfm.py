@@ -55,6 +55,7 @@ class CFMTraining(AbstractFlowMethod):
         # ---- Get conditioning data from step data ----
         cond = {
             **get_tensor_dict_from_data(step_data["target_condition_data"]),
+            **get_tensor_dict_from_data(step_data.get("source_condition_data")),
             **get_tensor_dict_from_data(step_data["target_group_data"]),
         }
 

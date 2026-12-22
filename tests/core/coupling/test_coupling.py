@@ -5,6 +5,7 @@ import ot as pot
 import pytest
 import torch
 from pydantic import ValidationError
+from scipy.stats import chisquare
 
 from sckitflow.core.coupling import (
     CouplingConfig,
@@ -20,11 +21,13 @@ from sckitflow.core.coupling import (
     ot_quadratic_coupling,
 )
 from sckitflow.core.coupling._coupling import (
+    _column_cdf,
     _entropic_gromov_wasserstein_log,
+    _row_cdf,
     _sanitize_coupling_matrix,
     _scale_distance_matrix,
     _select_indices,
-    _sinkhorn_unbalanced_log,
+    _sinkhorn_log,
 )
 
 # The coupling functions take their settings without defaults; the configs hold those.
@@ -120,8 +123,93 @@ def test_unbalanced_coupling_matches_pots_float64_plan_on_float32_at_small_reg()
     a = torch.full((256,), 1 / 256, dtype=torch.float64)
     # POT's Sinkhorn-Knopp still solves reg 0.01 in float64, and gives an all-zero plan in float32
     expected = pot.unbalanced.sinkhorn_knopp_unbalanced(a, a, cost, 0.01, 1.0)
-    plan = _sinkhorn_unbalanced_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0)
+    # tight threshold: at 1e-3 the plan is off by 5e-4 of its mass, a few entries by 5%
+    plan = _sinkhorn_log(a.float(), a.float(), cost.float(), reg=0.01, reg_m=1.0, stopThr=1e-6)
     torch.testing.assert_close(plan.double() * 256**2, expected * 256**2, atol=2e-3, rtol=0)
+
+
+def _median_cost(n_src, n_tgt, dtype=torch.float64):
+    gen = torch.Generator().manual_seed(0)
+    source, target = torch.randn(n_src, 10, generator=gen), torch.randn(n_tgt, 10, generator=gen) + 0.5
+    cost = (torch.cdist(source, target) ** 2).to(dtype)
+    return cost / cost.median()
+
+
+@pytest.mark.parametrize("reg", [0.05, 0.01])
+def test_fused_sinkhorn_is_pots_sinkhorn_log(reg):
+    cost = _median_cost(64, 80)  # not square, so the column update reads the transposed copy
+    a, b = torch.full((64,), 1 / 64, dtype=cost.dtype), torch.full((80,), 1 / 80, dtype=cost.dtype)
+    expected = pot.sinkhorn(a, b, cost, reg, method="sinkhorn_log", numItermax=100_000, stopThr=1e-13)
+    plan = _sinkhorn_log(a, b, cost, reg=reg, numItermax=100_000, stopThr=1e-12)
+    torch.testing.assert_close(plan, expected, atol=1e-12, rtol=1e-8)
+    torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-10)
+    torch.testing.assert_close(plan.sum(0), b, atol=0, rtol=1e-10)
+    torch.testing.assert_close((plan * cost).sum(), (expected * cost).sum(), atol=0, rtol=1e-10)
+
+
+def test_fused_sinkhorn_stops_at_its_threshold_on_float32(monkeypatch):
+    import sckitflow.core.coupling._coupling as coupling
+
+    steps = []
+    half_step = coupling._half_step
+    monkeypatch.setattr(coupling, "_half_step", lambda *args: steps.append(1) or half_step(*args))
+    cost = _median_cost(256, 256, torch.float32)
+    a = torch.full((256,), 1 / 256)
+    *_, plan = ot_linear_coupling(
+        source_lin=cost,  # any reps: the cost below is what the solver sees
+        target_lin=cost,
+        cost_fn=lambda *_: cost,
+        method="sinkhorn",
+        scale_cost=1.0,
+        num_iter_max=None,
+        reg=0.05,
+        generator=torch.Generator().manual_seed(0),
+        return_matrix=True,
+    )
+    # POT's float32 `stopThr=1e-9` would run all 1000 iterations; the default 1e-4 stops in a few dozen
+    assert len(steps) < 200
+    # stopped after a row update, so the rows are exact and the columns are within the threshold on average
+    torch.testing.assert_close(plan.sum(1), a, atol=0, rtol=1e-5)
+    assert (plan.sum(0) / a - 1).abs().mean() < 1e-4
+
+
+@pytest.mark.parametrize("method", ["sinkhorn", "unbalanced"])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_fused_solver_promotes_low_precision_inputs(method, dtype, small_tensors):
+    source, target = (x.to(dtype) for x in small_tensors)
+
+    def solve(x, y):
+        return ot_linear_coupling(
+            source_lin=x,
+            target_lin=y,
+            method=method,
+            scale_cost="mean",
+            generator=torch.Generator().manual_seed(0),
+            return_matrix=True,
+            **LIN,
+        )[2]
+
+    torch.testing.assert_close(solve(source, target), solve(source.float(), target.float()))
+
+
+def _large_sinkhorn_plan(reg):
+    n = 8192
+    gen = torch.Generator().manual_seed(0)
+    source, target = (torch.randn(n, 16, generator=gen) for _ in range(2))
+    source[: n // 2] += 0.6
+    target[: n // 2] += 0.6
+    cost = torch.cdist(source, target).square_()
+    cost /= cost.mean()
+    a = torch.full((n,), 1 / n)
+    return _sinkhorn_log(a, a, cost, reg=reg)
+
+
+@pytest.mark.slow
+def test_large_sinkhorn_float32_marginals():
+    plan = _large_sinkhorn_plan(reg=0.01)
+    assert (plan.sum(1) * plan.shape[0] - 1).abs().max() < 1e-2
+    # The solver finishes with a row update, so the residual error is mostly in the columns.
+    assert (plan.sum(0) * plan.shape[1] - 1).abs().max() < 1e-2
 
 
 def _gw_costs():
@@ -276,13 +364,13 @@ def test_ot_quadratic_coupling_invalid_method_raises(quadratic_inputs):
 @pytest.mark.parametrize(
     "spec",
     [
-        {"type": "sckitflow.coupling.independent", "version": 1},
-        {"type": "sckitflow.coupling.pot.exact", "version": 1, "num_iter_max": 50},
-        {"type": "sckitflow.coupling.pot.sinkhorn", "version": 1, "reg": 0.1},
-        {"type": "sckitflow.coupling.pot.partial", "version": 1, "m": 0.5, "num_iter_max": 50},
-        {"type": "sckitflow.coupling.pot.unbalanced", "version": 1, "reg_m": 2.0},
-        {"type": "sckitflow.coupling.pot.gromov_wasserstein", "version": 1, "max_iter": 5},
-        {"type": "sckitflow.coupling.pot.fused_gromov_wasserstein", "version": 1, "alpha": 0.3, "max_iter": 5},
+        {"type": "sckitflow.coupling.independent"},
+        {"type": "sckitflow.coupling.pot.exact", "num_iter_max": 50},
+        {"type": "sckitflow.coupling.pot.sinkhorn", "reg": 0.1},
+        {"type": "sckitflow.coupling.pot.partial", "m": 0.5, "num_iter_max": 50},
+        {"type": "sckitflow.coupling.pot.unbalanced", "reg_m": 2.0},
+        {"type": "sckitflow.coupling.pot.gromov_wasserstein", "max_iter": 5},
+        {"type": "sckitflow.coupling.pot.fused_gromov_wasserstein", "alpha": 0.3, "max_iter": 5},
     ],
 )
 def test_coupling_config_builds_a_match_fn(spec, small_tensors):
@@ -301,10 +389,10 @@ def test_coupling_config_builds_a_match_fn(spec, small_tensors):
 @pytest.mark.parametrize(
     "spec",
     [
-        {"type": "sckitflow.coupling.pot.sinkhorn", "version": 1, "regg": 0.1},
-        {"type": "sckitflow.coupling.pot.exact", "version": 1, "reg": 0.1},
-        {"type": "sckitflow.coupling.pot.sinkhorn", "version": 1, "m": 0.5},
-        {"type": "sckitflow.coupling.pot.gromov_wasserstein", "version": 1, "alpha": 0.3},
+        {"type": "sckitflow.coupling.pot.sinkhorn", "regg": 0.1},
+        {"type": "sckitflow.coupling.pot.exact", "reg": 0.1},
+        {"type": "sckitflow.coupling.pot.sinkhorn", "m": 0.5},
+        {"type": "sckitflow.coupling.pot.gromov_wasserstein", "alpha": 0.3},
     ],
 )
 def test_coupling_config_rejects_settings_its_solver_ignores(spec):
@@ -372,6 +460,49 @@ def test_sampled_pairs_follow_the_plan(plan):
     src, tgt = _select_indices(plan, 40000, generator=torch.Generator().manual_seed(0))
     counts = torch.zeros_like(plan).index_put_((src, tgt), torch.ones_like(src, dtype=plan.dtype), accumulate=True)
     torch.testing.assert_close(counts / counts.sum(), plan, atol=0.008, rtol=0)
+
+
+@pytest.mark.slow
+def test_large_plan_sampling_preserves_pair_probabilities():
+    plan = _large_sinkhorn_plan(reg=0.05)
+    row_cdf = _row_cdf(plan).double()
+    rows = row_cdf.diff(prepend=row_cdf.new_zeros(1)) / row_cdf[-1]
+    total = plan.sum(dtype=torch.float64)
+    # Difference the actual float32 CDFs in double precision, a few rows at a time to bound memory.
+    l1 = 0.0
+    for src in torch.arange(len(plan)).split(256):
+        cdf = _column_cdf(plan, src).double()
+        conditional = cdf.diff(dim=1, prepend=cdf.new_zeros(len(src), 1)) / cdf[:, -1:]
+        l1 += (rows[src, None] * conditional - plan[src].double() / total).abs().sum()
+    assert l1 / 2 < 1e-3
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("mps", marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs MPS")),
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")),
+    ],
+)
+def test_low_precision_sampling_matches_float32(dtype, device):
+    plan = torch.rand(64, 64, generator=torch.Generator().manual_seed(0)).to(device=device, dtype=dtype)
+
+    def sample(p):
+        return _select_indices(p, 4096, generator=torch.Generator(device=device).manual_seed(1))
+
+    torch.testing.assert_close(sample(plan), sample(plan.float()))
+
+
+def test_sampled_pair_counts_fit_nonuniform_plan():
+    gen = torch.Generator().manual_seed(0)
+    plan = torch.rand(64, 64, generator=gen) + 0.5
+    src, tgt = _select_indices(plan, 131072, generator=gen)
+    counts = torch.bincount(src * 64 + tgt, minlength=plan.numel())
+    expected = plan.flatten().double()
+    expected *= len(src) / expected.sum()
+    assert chisquare(counts.numpy(), expected.numpy()).pvalue > 1e-4
 
 
 def test_sampling_takes_plans_past_multinomials_limit():

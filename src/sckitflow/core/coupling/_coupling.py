@@ -15,6 +15,10 @@ from sckitflow.core._types import (
 from sckitflow.core._utils import to_torch_tensor
 
 
+def _at_least_float32(x: torch.Tensor) -> torch.Tensor:
+    return x.to(dtype=torch.promote_types(x.dtype, torch.float32))
+
+
 def _sanitize_coupling_matrix(
     coupling_matrix: torch.Tensor,
     eps: float = 1e-8,
@@ -98,6 +102,10 @@ def _select_indices(
     corresponding source and target indices. Drawing without replacement would not follow the plan: each draw
     renormalizes the remaining mass, pulling pair frequencies toward uniform.
 
+    As in ott-jax's ``sample_joint``, inverse CDF sampling avoids ``torch.multinomial``'s limit of 2**24
+    categories. Drawing a row and then a column keeps small probabilities that a single float32 cumulative
+    sum over a large flattened plan would round away.
+
     :param coupling_matrix: Optimal transport coupling matrix encoding
         matching probabilities between source and target samples.
     :type coupling_matrix: class:`torch.Tensor`
@@ -118,44 +126,68 @@ def _select_indices(
 
         The two arrays have identical length equal to ``size``.
     """
-    # checking for numerical errors in the coupling matrix
-    coupling_matrix = _sanitize_coupling_matrix(coupling_matrix=coupling_matrix)
+    # Promote before the uniform fallback, whose entries can underflow in float16.
+    plan = _sanitize_coupling_matrix(_at_least_float32(coupling_matrix))
+    row_cdf = _row_cdf(plan)
+    u = torch.rand(size, generator=generator, device=plan.device, dtype=row_cdf.dtype) * row_cdf[-1]
+    src = torch.searchsorted(row_cdf, u, right=True).clamp_(max=plan.shape[0] - 1)
 
-    # inverse CDF over the flattened plan, as ott-jax's `sample_joint`: on the plan's device, any plan size
-    # (`torch.multinomial` stops at 2**24 categories, a 4096 x 4096 plan)
-    cdf = coupling_matrix.flatten().cumsum(0)
-    u = torch.rand(size, generator=generator, device=cdf.device, dtype=cdf.dtype) * cdf[-1]
-    choices = torch.searchsorted(cdf, u, right=True).clamp_(max=cdf.numel() - 1)
-    return choices // coupling_matrix.shape[1], choices % coupling_matrix.shape[1]
+    col_cdf = _column_cdf(plan, src)
+    v = torch.rand(size, 1, generator=generator, device=plan.device, dtype=col_cdf.dtype) * col_cdf[:, -1:]
+    tgt = torch.searchsorted(col_cdf, v, right=True).squeeze(1).clamp_(max=plan.shape[1] - 1)
+    return src, tgt
 
 
-def _sinkhorn_unbalanced_log(
+def _row_cdf(plan: torch.Tensor) -> torch.Tensor:
+    return plan.sum(1).cumsum(0)
+
+
+def _column_cdf(plan: torch.Tensor, src: torch.Tensor) -> torch.Tensor:
+    # Advanced indexing copies the rows, so reuse that buffer for the CDF.
+    return plan[src].cumsum_(1)
+
+
+# TODO(POT): contribute upstream to `ot.bregman.sinkhorn_log`, then call it again instead of this loop: (1) a dtype-aware
+#  default `stopThr`, as 1e-9 is never reached in float32 and every solve runs to `numItermax`; (2) a convergence
+#  check from the change of the potentials, without building the n x m plan every 10th iteration; (3) an optional
+#  fused logsumexp in the backend (here `torch.compile` of `_half_step`).
+@torch.compile(dynamic=False)
+def _half_step(h: torch.Tensor, C: torch.Tensor, log_w: torch.Tensor, reg: float, fi: float) -> torch.Tensor:
+    """One log-domain Sinkhorn update of the potential on the rows of ``C``, fused into one pass over ``C``."""
+    return reg * (log_w - fi * torch.logsumexp((h[None, :] - C) / reg, dim=1))
+
+
+def _sinkhorn_log(
     a: torch.Tensor,
     b: torch.Tensor,
     M: torch.Tensor,
     *,
     reg: float,
-    reg_m: float,
+    reg_m: float = float("inf"),
     numItermax: int = 1000,
-    stopThr: float = 1e-6,
+    stopThr: float = 1e-4,
 ) -> torch.Tensor:
-    """POT's ``sinkhorn_knopp_unbalanced`` (KL, reference ``a b^T``) in the log domain.
+    """Log-domain Sinkhorn, balanced (``reg_m=inf``, POT's ``sinkhorn_log``) or unbalanced (KL, reference ``a b^T``).
 
-    It does not underflow at small ``reg``. ``stopThr`` bounds the change of the log scalings.
+    Each half-step is one fused, compiled reduction over the rows of ``M`` or of a contiguous copy of ``M.T``, and
+    the plan is built once, at the end. Every 10th iteration it stops once the mean of ``|exp((f - f_new) / reg) -
+    1|`` over the rows is below ``stopThr``: for a balanced solve that is the mean relative error of the row
+    marginals, for an unbalanced one the relative change of the row scaling.
     """
-    # POT up to 0.9.8dev has no log-domain unbalanced solver; switch to it once it has one
     fi = 1.0 if reg_m == float("inf") else reg_m / (reg_m + reg)
+    reg, M = float(reg), M.contiguous()
+    MT = M.T.contiguous()  # so the column update also reduces over rows
+    # the unbalanced reference measure `a b^T`, folded into the potentials so both solves share `_half_step`
     log_a, log_b = a.log(), b.log()
-    log_k = -M / reg + log_a[:, None] + log_b[None, :]
-    f, g = torch.zeros_like(a), torch.zeros_like(b)
-    for _ in range(numItermax):
-        f_new = fi * (log_a - torch.logsumexp(log_k + g[None, :], 1))
-        g_new = fi * (log_b - torch.logsumexp(log_k + f_new[:, None], 0))
-        err = 0.5 * ((f_new - f).abs().max() + (g_new - g).abs().max())
-        f, g = f_new, g_new
-        if err < stopThr:
+    f, g = reg * log_a, reg * log_b
+    for i in range(numItermax):
+        f_new = _half_step(g, M, log_a, reg, fi)
+        converged = i % 10 == 9 and ((f - f_new) / reg).expm1().abs().mean() < stopThr  # syncs every 10th only
+        f = f_new
+        if converged:
             break
-    return (f[:, None] + log_k + g[None, :]).exp()
+        g = _half_step(f, MT, log_b, reg, fi)
+    return ((f[:, None] + g[None, :] - M) / reg).exp()
 
 
 def _entropic_gromov_wasserstein_log(
@@ -301,7 +333,9 @@ def ot_linear_coupling(
     """Matches the ``source`` and ``target`` groups and returns the respective indices
     using an optimal transport-based linear coupling.
 
-    The solve is delegated to POT, so the solvers' behaviour and defaults follow the installed POT version.
+    ``"sinkhorn"`` and ``"unbalanced"`` run sckitflow's fused log-domain Sinkhorn in torch; ``"exact"`` and
+    ``"partial"`` delegate the solve to POT, so they follow the installed POT version.
+    The fused solvers use at least float32 for cost normalization, potentials and the returned plan.
 
     :param source: A tensor of values containing the data coming from the source distribution.
     :type source: class:`TensorLike`
@@ -335,10 +369,14 @@ def ot_linear_coupling(
     :param m: Transported mass, used only by ``"partial"``. ``None`` is the solver's default.
     :type m: float, optional
 
-    :param num_iter_max: POT's ``numItermax``. ``None`` is the solver's default.
+    :param num_iter_max: Maximum number of iterations (POT's ``numItermax``). ``None`` is the solver's default,
+        1000 for the entropic solvers.
     :type num_iter_max: int, optional
 
-    :param stop_thr: POT's ``stopThr``, not taken by ``"exact"``. ``None`` is the solver's default.
+    :param stop_thr: For ``"sinkhorn"`` and ``"unbalanced"``: the mean relative error of the row marginals at which
+        the solve stops (for ``"unbalanced"``, the relative change of the row scaling), checked every 10th
+        iteration. ``None`` is 1e-4, which float32 reaches, unlike POT's ``1e-9``. For ``"partial"``: POT's
+        ``stopThr``, ``None`` its default. Not taken by ``"exact"``.
     :type stop_thr: float, optional
 
     Returns
@@ -352,7 +390,6 @@ def ot_linear_coupling(
     """  # noqa
     if source_lin is None or target_lin is None:
         raise ValueError("Linear coupling requires linear source and target representations, None found.")
-    cost_fn = cost_fn or (lambda source, target: torch.cdist(source, target) ** 2)
 
     # moving arrays to torch tensors
     source_lin = to_torch_tensor(source_lin)
@@ -361,8 +398,16 @@ def ot_linear_coupling(
     # flattening tensors
     source_lin = torch.flatten(source_lin, start_dim=1)
     target_lin = torch.flatten(target_lin, start_dim=1)
-    # computing cost matrix
-    distance_matrix = cost_fn(source_lin, target_lin)
+    fused = method in ("sinkhorn", "unbalanced")
+    if cost_fn is None:
+        if fused:
+            source_lin, target_lin = _at_least_float32(source_lin), _at_least_float32(target_lin)
+        distance_matrix = torch.cdist(source_lin, target_lin) ** 2
+    else:
+        distance_matrix = cost_fn(source_lin, target_lin)
+    if fused:
+        # Normalize and construct the marginals in the solver's working precision.
+        distance_matrix = _at_least_float32(distance_matrix)
     # normalization of cost
     distance_matrix = _scale_distance_matrix(distance_matrix, scale_method=scale_cost).detach()
     # uniform weights on the cost's device and dtype, so POT's torch backend solves there
@@ -377,8 +422,7 @@ def ot_linear_coupling(
     if method == "exact":
         ot_fn = partial(pot.emd, **opts)
     elif method == "sinkhorn":
-        # log domain, as plain Sinkhorn-Knopp underflows at small `reg` on float32
-        ot_fn = partial(pot.sinkhorn, reg=reg, method="sinkhorn_log", **opts)
+        ot_fn = partial(_sinkhorn_log, reg=reg, **opts)
     elif method == "partial":
         # a tensor `m`, as POT 0.9.7's log-domain partial solver takes `torch.log` of it
         m = None if m is None else distance_matrix.new_tensor(m)
@@ -387,7 +431,8 @@ def ot_linear_coupling(
         if reg_m is None:
             msg = f"{method=} requires `reg_m` to be a `float`, `None` found"
             raise ValueError(msg)
-        ot_fn = partial(_sinkhorn_unbalanced_log, reg=reg, reg_m=reg_m, **opts)
+        # POT up to 0.9.8dev has no log-domain unbalanced solver
+        ot_fn = partial(_sinkhorn_log, reg=reg, reg_m=reg_m, **opts)
     else:
         msg = f"{method=} is not found, please specify a custom `method` in `ot_fn`"
         raise ValueError(msg)

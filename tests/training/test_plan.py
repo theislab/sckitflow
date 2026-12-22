@@ -15,13 +15,24 @@ from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTraining, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, NeuralVelocity, NeuralVelocityConfig
 from sckitflow.core.nn.blocks._time_features import TorchCFMTimeFeaturesConfig
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import OneHotEncoderConfig
 from sckitflow.training import TrainingPlan
 
 DRUGS = ("control", "a", "b", "c")
-GROUPS = {"groups": ("cell_line",), "groups_encoding": {"cell_line": OneHotEncoderConfig(categories=("c1", "c2"))}}
+DRUG = {"target_group_by": ("drug",), "conditions": {"drug": GroupConditionConfig(columns=("drug",), encoding="drug")}}
+# Targets draw controls of their own cell line, which the model sees too.
+GROUPS = {
+    "target_group_by": ("cell_line", "drug"),
+    "match_on": ("cell_line",),
+    "conditions": {
+        "cell_line": GroupConditionConfig(
+            columns=("cell_line",), encoding=OneHotEncoderConfig(categories=("c1", "c2"))
+        ),
+        "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
+    },
+}
 
 
 def _adata() -> AnnData:
@@ -45,11 +56,10 @@ def _dims() -> DataDimensions:
     return DataDimensions(
         state_dim=2,
         feature_names=pd.Index(["g0", "g1"]),
-        condition_reps_dims={"drug": 3},
+        condition_reps_dims={"cell_line": 2, "drug": 3},
         condition_continuous_dims=None,
         response_reps_dims=None,
         response_continuous_dims=None,
-        groups_reps_dims={"cell_line": 2},
         source_lin_dim=None,
         source_quad_dim=None,
         target_lin_dim=None,
@@ -63,12 +73,7 @@ def dims() -> DataDimensions:
 
 
 def _datamodule(adata: AnnData, **dm_kwargs) -> FlowDataModule:
-    dm = DataManagerConfig(
-        target_sample_rep=A.X,
-        categorical_conditions={"drug": ("drug",)},
-        categorical_reps={"drug": "drug"},
-        **dm_kwargs,
-    ).build()
+    dm = DataManagerConfig(target_sample_rep=A.X, **{**DRUG, **dm_kwargs}).build()
     return FlowDataModule.from_adata(adata, dm, n_train_steps=10, batch_size=8)
 
 
@@ -182,7 +187,7 @@ def test_same_seed_same_weights(dims):
 def paired(dims):
     """A datamodule with `control` registered as the drug's control value."""
     adata = _adata()
-    return _datamodule(adata, **GROUPS, control_values_dict={"drug": "control"}), adata
+    return _datamodule(adata, **GROUPS, source={"drug": "control"}), adata
 
 
 def test_predict_adata_unconditional():
@@ -222,21 +227,25 @@ def test_predict_adata_max_per_group(paired, dims):
 
 
 @pytest.mark.parametrize(
-    ("registered", "control_values_dict", "expected_drugs"),
+    ("registered", "control", "expected_drugs"),
     [
         ({"drug": "control"}, None, {"a", "b", "c"}),
         ({"drug": "control"}, {}, set(DRUGS)),
         (None, {"drug": "control"}, {"a", "b", "c"}),
-        (None, {"drug": "nonexistent"}, set(DRUGS)),
     ],
 )
-def test_predict_adata_control_values(registered, control_values_dict, expected_drugs, dims):
+def test_predict_adata_control(registered, control, expected_drugs, dims):
     adata = _adata()
-    dmod = _datamodule(adata, **GROUPS, control_values_dict=registered)
-    pred = predict_adata(
-        dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, control_values_dict=control_values_dict
-    )
+    dmod = _datamodule(adata, **GROUPS, source=registered)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, source=control)
     assert set(pred.obs["drug"]) == expected_drugs
+
+
+def test_missing_prediction_source_raises(dims):
+    adata = _adata()
+    dmod = _datamodule(adata, **GROUPS)
+    with pytest.raises(ValueError, match="No eligible source"):
+        predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata, source={"drug": "nonexistent"})
 
 
 @pytest.mark.parametrize("training", [True, False])
@@ -350,8 +359,9 @@ def test_validation_scores_every_sample(dims):
     dmod = _datamodule(_adata(), split_by="split")
     dmod.setup("fit")
     batch = next(iter(dmod.val_dataloader()[0]))
-    plan.validation_step(batch, 0)
+    out = plan.validation_step(batch, 0)
     (preds,) = plan.metrics[plan._val_names[0]]["spy"].preds
+    assert out["preds"] is preds and out["source_index"] is None
     assert preds.shape == (16 * batch["target_state"].shape[0], 2)
     assert 0.5 < preds.var().item() < 2
 
@@ -403,8 +413,8 @@ def test_predict_adata_batched_from_noise(paired, dims):
     """Without a source the noise is sized by each batch's `n_obs`: one row per cell, each batch its own noise."""
     dmod, adata = paired
     inference = _noise_inference(dims, n_samples=1)
-    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={})
-    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, control_values_dict={}, batch_size=2)
+    whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata, source={})
+    batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, source={}, batch_size=2)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
     # the first batch of a group draws the unsplit run's noise; the rest draw their own
     first = (batched.obs.groupby(["cell_line", "drug"], observed=True).cumcount() < 2).to_numpy()
@@ -417,7 +427,7 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     """A zero velocity field returns its source, so each row's `source_obs_name` is the control it came from."""
     adata = _adata()
     adata = adata[(adata.obs["drug"] != "control") | adata.obs_names.isin(["0", "1", "20", "21"])].copy()
-    dmod = _datamodule(adata, **GROUPS, control_values_dict={"drug": "control"})
+    dmod = _datamodule(adata, **GROUPS, source={"drug": "control"})
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)
@@ -430,66 +440,52 @@ def test_predict_adata_names_source_cells(dims, batch_size):
         assert list(obs["source_obs_name"]) == [controls[cell_line][i % 2] for i in range(5)]
 
 
-def _val_batch(plan_kwargs=None):
-    """A plan whose inference draws three samples per cell, and a batch of its first validation set."""
-    inference = _noise_inference(_dims(), n_samples=3)
-    plan = TrainingPlan(CFMTraining(inference.module, dims=_dims()), inference_method=inference, **(plan_kwargs or {}))
-    dmod = _datamodule(_adata(), **GROUPS, split_by="split", control_values_dict={"drug": "control"})
-    dmod.setup("fit")
-    return plan, dmod
-
-
-def test_validation_step_returns_named_outputs_row_aligned():
-    plan, dmod = _val_batch({"return_outputs": True})
-    batch = next(iter(dmod.val_dataloader()[0]))
-    out = plan.validation_step(batch, 0)
-
-    n = len(batch["target_state"])
-    assert out["val_name"] == plan._val_names[0]
-    assert out["preds"].shape == (3 * n, 2) and out["target"].shape == (n, 2)
-    torch.testing.assert_close(out["source"], batch["source_state"].repeat(3, 1))  # sample-major, as `preds`
-
-
-def test_group_ids_are_the_same_for_a_group_and_apart_between_groups():
-    plan, dmod = _val_batch({"return_outputs": True})
-    ids = {}
-    for batch in dmod.val_dataloader()[0]:
-        ids.setdefault(batch["group"], set()).add(plan.validation_step(batch, 0)["group"])
-    assert len(ids) == 2 and all(len(v) == 1 for v in ids.values())  # (c1, b) and (c2, b): one id each
-    assert len(set.union(*ids.values())) == 2
-    assert all(isinstance(i, int) for i in set.union(*ids.values()))
-
-
-def test_validation_step_predicts_only_when_asked():
-    plan, dmod = _val_batch()
-    assert plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0) is None  # no metrics, outputs not asked for
-
-
-def test_validation_step_refuses_rows_that_are_no_whole_number_of_samples():
-    plan, dmod = _val_batch({"pred_transform": lambda x: x[1:], "return_outputs": True})
-    with pytest.raises(ValueError, match="no whole number of samples"):
-        plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0)
-
-
-def test_test_split_is_tested_not_validated(dims):
+def _paired_validation():
     adata = _adata()
-    dm = _datamodule(adata, **GROUPS, split_by="split", control_values_dict={"drug": "control"}).dm
-    dmod = FlowDataModule.from_adata(adata, dm, test_split="val2", batch_size=8)
-    assert dmod.val_names == ["val1"]
-    assert dmod.state_dict()["test_split"] == "val2"
-    inference = _inference(_module(), dims)
-    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference, val_names=dmod.val_names)
+    adata.obs.loc[adata.obs["drug"] == "control", "split"] = ["train", "val1", "val2", "train", "train"] * 2
+    return _datamodule(adata, **GROUPS, split_by="split", source={"drug": "control"})
+
+
+def test_callback_only_validation(dims):
+    dmod = _paired_validation()
+    inference = _noise_inference(dims, n_samples=3)
+    plan = TrainingPlan(
+        CFMTraining(inference.module, dims=dims),
+        inference_method=inference,
+        return_outputs=True,
+        val_names=dmod.val_names,
+        target_transform=lambda x: x + 1,
+    )
+    seen = set()
 
     class Record(pl.Callback):
-        def __init__(self):
-            self.outputs = []
+        def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
+            seen.add((outputs["val_name"], outputs["group"]))
+            torch.testing.assert_close(outputs["target"], batch["target_state"] + 1)
+            source = batch["source_state"]
+            assert outputs["preds"].shape == (3 * len(source), 2)
+            torch.testing.assert_close(outputs["source_index"], torch.arange(len(source)).repeat(3))
 
-        def on_test_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
-            self.outputs.append((batch["group"], outputs))
+    _trainer(callbacks=[Record()], limit_val_batches=1).validate(plan, datamodule=dmod)
+    assert {(name, drug) for name, (_, drug) in seen} == {("val1", "b"), ("val2", "c")}
 
-    record = Record()
-    _trainer(callbacks=[record]).test(plan, datamodule=dmod)
-    assert {group[1] for group, _ in record.outputs} == {"c"}  # val2 is drug `c`
-    assert {out["val_name"] for _, out in record.outputs} == {"test"}
-    with pytest.raises(ValueError, match="held out of training and validation"):
-        FlowDataModule.from_adata(adata, dm, test_split="val2", val_splits=("val2",))
+
+def test_validation_skips_unused_inference(dims):
+    inference = _noise_inference(dims, n_samples=1)
+    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference)
+    assert plan.validation_step({}, 0) is None
+
+
+def test_reduced_predictions_have_no_source_index(dims):
+    inference = _noise_inference(dims, n_samples=2)
+    plan = TrainingPlan(
+        CFMTraining(inference.module, dims=dims),
+        inference_method=inference,
+        metrics={"spy": _Spy()},
+        pred_transform=lambda x: x.mean(0, keepdim=True),
+    )
+    dmod = _paired_validation()
+    dmod.setup("fit")
+    out = plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0)
+    assert out["source_index"] is None
+    assert out["preds"].shape == (1, 2)

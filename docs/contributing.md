@@ -69,6 +69,14 @@ While the [pre-commit.ci][] is useful, we strongly encourage installing and runn
 Finally, most editors have an _autoformat on save_ feature.
 Consider enabling this option for [ruff][ruff-editors] and [biome][biome-editors].
 
+### PyTorch and Lightning checklist
+
+- Let Lightning place the model and batches. Register non-trainable tensor state with `register_buffer`.
+- Derive new tensors' device and dtype from inputs, e.g. `x.new_zeros(shape)`. Keep indices integral and masks boolean.
+- Let the Trainer manage mixed precision. Promote sensitive calculations only as needed and preserve float64 inputs.
+- Pass a seeded generator on the sampling device. Avoid unnecessary CPU transfers and synchronization in loops.
+- Test values, device, dtype and reproducibility on CPU and available accelerators.
+
 ### Configs that wrap a function
 
 When a config only binds its fields to a function (e.g. the couplings in `sckitflow.core.coupling`),

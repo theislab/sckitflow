@@ -4,9 +4,12 @@ import pickle
 
 import cloudpickle
 import numpy as np
+import pandas as pd
 import pytest
+from anndata import AnnData
 from anndata.acc import A
 
+from sckitflow.data import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
     GroupEncoderConfig,
@@ -27,6 +30,21 @@ ALL_ENCODERS = [
 ]
 
 
+@pytest.mark.parametrize("condition", [GroupConditionConfig, SourceConditionConfig, TargetConditionConfig])
+def test_uns_encoding_round_trip(condition):
+    args = {"columns": A.obs[["drug"]]} if condition is GroupConditionConfig else {"ref": A.obs["drug"]}
+    config = condition(**args, encoding=A.uns["embeddings"])
+    assert config.encoding == "embeddings"
+    assert config.to_spec() == condition(**args, encoding="embeddings").to_spec()
+    assert condition.from_spec(config.to_spec()) == config
+
+
+@pytest.mark.parametrize("ref", [A.uns["nested"]["table"], A.uns["other"].AD.uns["table"]])
+def test_nested_encoding_is_rejected(ref):
+    with pytest.raises(ValueError, match="top-level"):
+        GroupConditionConfig(columns=A.obs[["drug"]], encoding=ref)
+
+
 class TestVocabularyIsExplicit:
     """The categorical encoders take their categories from the config, never from the data."""
 
@@ -35,9 +53,16 @@ class TestVocabularyIsExplicit:
         with pytest.raises(ValueError, match="Field required"):
             encoder()
 
-    def test_datamanager_rejects_string_ids(self) -> None:
-        with pytest.raises(ValueError, match="groups_encoding"):
-            DataManagerConfig(target_sample_rep=A.X, groups=("drug",), groups_encoding={"drug": "one-hot"})
+    def test_datamanager_reads_a_string_as_a_table_not_an_encoder(self) -> None:
+        """A string names an ``.uns`` table, so ``"one-hot"`` never fits a vocabulary from the data."""
+        dm = DataManagerConfig(
+            target_sample_rep=A.X,
+            target_group_by=("drug",),
+            conditions={"drug": GroupConditionConfig(columns=("drug",), encoding="one-hot")},
+        ).build()
+        adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
+        with pytest.raises(KeyError, match=r"no AnnData has \.uns\['one-hot'\]"):
+            dm.get_data_dimensionalities(adata)
 
 
 class TestPortableSpec:
@@ -60,8 +85,8 @@ class TestPortableSpec:
     @pytest.mark.parametrize(
         "spec",
         [
-            {"type": "sckitflow.group_encoder.affine", "version": 1, "scal": 2.0},  # typo'd field
-            {"type": "sckitflow.group_encoder.nope", "version": 1},  # unknown type
+            {"type": "sckitflow.group_encoder.affine", "scal": 2.0},  # typo'd field
+            {"type": "sckitflow.group_encoder.nope"},  # unknown type
         ],
     )
     def test_rejects_bad_spec(self, spec: dict) -> None:
@@ -109,12 +134,17 @@ class TestSerialization:
     def test_datamanager_round_trips(self) -> None:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            groups=("cell_line",),
-            groups_encoding={"cell_line": AffineTransformerConfig(scale=2.0, shift=1.0)},
+            target_group_by=("cell_line",),
+            match_on=("cell_line",),
+            conditions={
+                "cell_line": GroupConditionConfig(
+                    columns=("cell_line",), encoding=AffineTransformerConfig(scale=2.0, shift=1.0)
+                )
+            },
         ).build()
 
         for restored in (pickle.loads(pickle.dumps(dm)), cloudpickle.loads(cloudpickle.dumps(dm))):
-            encoder = restored.groups_data_schema.groups_encoders["cell_line"]
+            encoder = restored.config.conditions["cell_line"].encoding
             assert encoder == AffineTransformerConfig(scale=2.0, shift=1.0)
             # the fitted transformer is rebuilt on demand
             built = encoder.build(GroupEncoderContext(np.arange(3.0)))

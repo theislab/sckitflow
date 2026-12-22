@@ -1,21 +1,130 @@
 # Input data
 
-A run reads one `AnnData`. Its schema, `DataManagerConfig` (`run.data.manager` in a run spec), names where
-everything lives; nothing is inferred from the data.
+A `DataManagerConfig` describes how to read one or more AnnData objects.
+
+Use `source` to identify source cells. Group each side independently and use `match_on`
+to match populations across sides. Only inputs in `conditions` reach the model.
 
 ## Layout
 
 | What | Where | Schema field | Requirement |
 | --- | --- | --- | --- |
 | State | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_sample_rep` | One float matrix, the same width for every cell. |
-| Condition | `A.obs[col]` | `categorical_conditions` | Per condition level, one or more columns. Several columns form a set, e.g. `drug: [drug1, drug2]` for combinations. |
-| Condition embeddings | `A.uns[rep]` | `categorical_reps` | A dict from every value in those columns to a vector, `(d,)` or `(1, d)`, all of one width. Include the control value when it fills an unused slot, e.g. `drug2 == "control"` for a single drug. |
-| Continuous condition covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `continuous_conditions` | Per-cell arrays, keyed by `key` in the batch and in the condition encoder's `continuous_input_layers`. |
-| Groups | `A.obs[col]` | `groups` | Columns controls are matched within, e.g. `cell_line`. |
-| Group embeddings | `A.uns[rep]`, or an encoder | `groups_reps`, `groups_encoding` | Like condition embeddings, or an encoder with an explicit vocabulary. |
+| Populations | `A.obs[col]` | `source_group_by`, `target_group_by` | One group per combination on each side. |
+| Sources | `A.obs[col]` | `source` | A boolean column or a mapping of columns to required values. |
+| Matching | `A.obs[col]` | `match_on` | Include these columns in both groups and require equal values. |
+| Group inputs | Target group columns | `conditions` | `GroupConditionConfig` encodes one set per batch. Slots equal to `empty_value` are omitted. |
+| Per-cell inputs | `A.X`, `A.layers[key]`, `A.obsm[key]` or `A.obs[col]` | `conditions` | `SourceConditionConfig` and `TargetConditionConfig` read arrays directly or encode a categorical column on the selected rows. |
 | Response covariates | `A.X`, `A.layers[key]` or `A.obsm[key]` | `target_continuous_covs` | Continuous, streamed per observation alongside the target, keyed by `key`. |
 | Coupling representations | `A.X`, `A.layers[key]` or `A.obsm[key]` | `rep_lin`, `source_rep_quad`, `target_rep_quad` | What an OT-matched method matches on. Nothing is streamed unless named; a matched method with none raises. |
 | Split | `A.obs[split_by]` | `split_by` | Written before the data reaches a run, e.g. by [flowrun](https://github.com/selmanozleyen/flowrun)'s split step: the split is the experiment's choice, not the model's. A `"split"` column the schema does not declare is an error. |
+
+## Named conditions
+
+Each key in `conditions` names an input to the model. Put the encoding next to the columns it applies to.
+Group conditions and categorical `.obs` columns require an encoder with a fixed vocabulary or the key of
+an `.uns` table mapping each value to a vector.
+Use `A.uns["drug_embedding"]` or the string `"drug_embedding"`. Both save the same key in the spec.
+Arrays already contain the model inputs and take no encoding.
+
+```python
+from anndata.acc import A
+from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
+
+config = DataManagerConfig(
+    target_sample_rep=A.X,
+    target_group_by=A.obs[["drug1", "drug2"]],
+    source={A.obs["drug1"]: "control", A.obs["drug2"]: "control"},
+    match_on=A.obs[["cell_line"]],
+    conditions={
+        "drug": conditions.GroupConditionConfig(
+            columns=A.obs[["drug1", "drug2"]],
+            encoding=A.uns["drug_embedding"],
+            empty_value="control",
+        ),
+        "dose": conditions.TargetConditionConfig(A.obsm["dose"]),
+        "voltage": conditions.SourceConditionConfig(
+            A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
+        ),
+    },
+)
+```
+
+Here `cell_line` affects sampling and matching only. The model receives `drug` once per batch,
+`dose` per target cell and `voltage` per source cell. A row with `drug1="aspirin"` and
+`drug2="control"` contributes a single drug vector. The empty slot needs no embedding.
+
+A source condition requires selected source cells. A categorical column must have a value on every
+row of its own side. For continuous values, use an array such as `A.obsm["dose"]`.
+The manager stores encoded columns on shallow copies under `_sckitflow_<name>` and rejects collisions.
+
+## Two voltages, one target
+
+Suppose the following rows summarize groups of cells in `.obs`. The two control populations
+were measured at different voltages. Both can supply source cells for the same treated population.
+
+| `cell_line` | `drug` | `voltage` | Cells | Role |
+| --- | --- | --- | ---: | --- |
+| A549 | control | v0 | 64 | Source |
+| A549 | control | v1 | 64 | Source |
+| A549 | aspirin | target_panel | 128 | Target |
+
+Here `target_panel` is a placeholder for the target measurement setting. The source encoder
+only reads the first two populations. When grouping by voltage, provide a group label on every row.
+
+### Pool the controls and tell the model each cell's voltage
+
+```python
+from anndata.acc import A
+from sckitflow.data import DataManagerConfig, OneHotEncoderConfig, conditions
+
+pooled = DataManagerConfig(
+    target_sample_rep=A.X,
+    target_group_by=A.obs[["drug"]],
+    source={A.obs["drug"]: "control"},
+    match_on=A.obs[["cell_line"]],
+    conditions={
+        "voltage": conditions.SourceConditionConfig(
+            A.obs["voltage"], encoding=OneHotEncoderConfig(categories=("v0", "v1"))
+        )
+    },
+)
+```
+
+Both voltages belong to one source group, `("A549",)`. A batch can include cells
+from either voltage in any proportion. Each cell keeps its own voltage through matching.
+Omit the `conditions` entry to pool the cells without providing voltage to the model.
+
+### Keep the voltages separate for sampling
+
+```python
+separate = DataManagerConfig(
+    target_sample_rep=A.X,
+    source_group_by=A.obs[["voltage"]],
+    target_group_by=A.obs[["drug"]],
+    source={A.obs["drug"]: "control"},
+    match_on=A.obs[["cell_line"]],
+)
+```
+
+The two control groups both match the target because `match_on` compares only `cell_line`.
+During training, the sampler picks **one eligible source group per batch**. During evaluation,
+the loader pools rows from all eligible groups before subsampling and aligning to the target
+row count. A cap or truncation can leave only one voltage in the result.
+
+This configuration gives the model no voltage condition. Add `conditions=pooled.conditions`
+to keep the groups separate and also supply voltage to the model. Adding `voltage` to
+`match_on` here would leave the target without a matching source.
+
+| Goal | Include voltage in `source_group_by`? | Add a voltage `SourceConditionConfig`? |
+| --- | --- | --- |
+| Pool cells and ignore voltage | No | No |
+| Pool cells and encode voltage per cell | No | Yes |
+| Sample one voltage per training batch | Yes | No |
+| Sample one voltage per training batch and encode it | Yes | Yes |
+
+None of these choices guarantees a 50/50 mix in every batch. That requires a sampler that
+draws a quota from each source group and combines the rows before matching.
 
 ## Naming arrays
 
@@ -27,29 +136,49 @@ reference in Python and, in a YAML or JSON config, its JSON list (`A.to_json`), 
 | `[layers, null]` | `A.X` |
 | `[layers, counts]` | `A.layers["counts"]` |
 | `[obsm, X_pca]` | `A.obsm["X_pca"]` |
+| `[obs, voltage]` | `A.obs["voltage"]` (per-observation conditions only) |
 
-Strings such as `obsm.X_pca` are rejected. Covariates are keyed by their array key, `A.X` by `X`.
+Strings such as `obsm.X_pca` are rejected. Response covariates are keyed by their array key, `A.X` by `X`;
+conditions by their name.
+
+You can omit `version` in YAML. Each component uses its installed schema, including nested conditions and
+encoders. To pin the versions for reproducibility, save the output of `to_spec()`.
 
 ```yaml
 data:
   type: sckitflow.data_manager
-  version: 1
   target_sample_rep: [layers, lognorm]
   rep_lin: [obsm, X_pca]
-  continuous_conditions: [[obsm, dose]]
+  target_group_by: [drug1, drug2]
+  source: {drug1: control, drug2: control}
+  match_on: [cell_line]
+  conditions:
+    drug: {type: sckitflow.condition.group, columns: [drug1, drug2], encoding: drug_embedding, empty_value: control}
+    dose: {type: sckitflow.condition.target, ref: [obsm, dose]}
+    voltage:
+      type: sckitflow.condition.source
+      ref: [obs, voltage]
+      encoding: {type: sckitflow.group_encoder.one_hot, categories: [v0, v1]}
 ```
 
-## Controls
+## Selecting sources
 
-Controls are not passed separately: they are cells of the same `AnnData`, picked out by the schema.
+Use `source=A.obs["is_control"]` to select rows where the boolean column is true.
+Use `A.obs[["drug", "dose"]]` for a list of columns and `A.obs[["drug"]]` for a list of one.
+These arguments accept plain names too. Saved specs and YAML use the column names.
 
-- `control_values_dict` maps a condition level to its control value. A cell is a control when every
-  column of every listed level holds that value (`drug1 == drug2 == "control"`).
-- `matched_pairs` names source and target groups outright instead.
+A mapping selects rows satisfying
+all listed equalities. Other rows are targets. Omit `source` to generate from noise.
+For explicit comparisons, prepare a common comparison column and include it in `match_on`.
 
-A target is matched to controls sharing its `groups` values. The training loader keeps **only the control
-cells in memory**, shared by every split, and streams the rest; the memory cost is the number of controls
-times the state width. Prediction reads them per group.
+`split_by` applies to both sides. Label shared references `all`, including controls that
+previously carried `train` but served every split. Each named split on either side gets
+a loader. With only shared rows, the manager builds one training loader.
+Use `get_eval_loader(adata, split="test")` or `predict_adata(..., split="test")` to
+apply the same selection during prediction. Omitting `split` predicts on the supplied data as a whole.
+
+See [Example experiments](example_experiments.md) for mappings and
+[Disk layout and partitions](disk_layout.md) for streaming options.
 
 ## Several AnnData
 

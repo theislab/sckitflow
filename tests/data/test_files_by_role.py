@@ -5,7 +5,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import DataManagerConfig, FlowDataModule
+from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 
@@ -33,11 +33,15 @@ def _split_files() -> tuple[AnnData, AnnData]:
 def _manager():
     return DataManagerConfig(
         target_sample_rep=A.obsm["X_pca"],
-        categorical_conditions={"drug": ("drug",)},
-        categorical_reps={"drug": "drug"},
-        control_values_dict={"drug": "control"},
-        groups=("cell_line",),
-        groups_encoding={"cell_line": LabelEncoderConfig(classes=("cell_line0", "cell_line1"))},
+        target_group_by=("cell_line", "drug"),
+        source={"drug": "control"},
+        match_on=("cell_line",),
+        conditions={
+            "cell_line": GroupConditionConfig(
+                columns=("cell_line",), encoding=LabelEncoderConfig(classes=("cell_line0", "cell_line1"))
+            ),
+            "drug": GroupConditionConfig(columns=("drug",), encoding="drug"),
+        },
         source_rep_quad=A.obsm["X_src"],
         target_rep_quad=A.obsm["X_tgt"],
     ).build()
@@ -132,3 +136,11 @@ def test_the_linear_term_width_is_checked_with_the_dimensions():
     dm = _manager().config.model_copy(update={"rep_lin": A.obsm["K"]}).build()
     with pytest.raises(ValueError, match=r"`rep_lin` \(A\.obsm\[.K.\]\) has different widths.*quadratic terms alone"):
         dm.get_data_dimensionalities([ctrl, pert])
+
+
+def test_separate_source_layers_require_consistent_marker_order():
+    ctrl, pert = _split_files()
+    manager = DataManagerConfig(source={"drug": "control"}, source_sample_rep=A.X, target_sample_rep=A.X).build()
+    assert manager.get_data_dimensionalities([ctrl, pert[:, :3]]).source_state_dim == ctrl.n_vars
+    with pytest.raises(ValueError, match="source_sample_rep.*different feature names"):
+        manager.get_data_dimensionalities([ctrl[:20], ctrl[20:, ::-1], pert[:, :3]])

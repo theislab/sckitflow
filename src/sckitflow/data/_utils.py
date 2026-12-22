@@ -1,11 +1,11 @@
-import copy
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Annotated, Any
 
 import numpy as np
 import pandas as pd
 from anndata import AnnData
-from anndata.acc import A, LayerAcc, MultiAcc
+from anndata.acc import A, AdRef, LayerAcc, MultiAcc
+from pydantic import BeforeValidator
 from pydantic_core import core_schema
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
 
@@ -17,12 +17,15 @@ __all__ = [
     "get_label_encoder",
     "get_one_hot_encoder",
     "convert_to_categorical_in_place",
-    "with_derived_obs",
     "AnnDataLike",
     "as_adatas",
-    "with_derived_obs_stacked",
     "Rep",
     "RepField",
+    "ObsConditionField",
+    "ObsColumn",
+    "obs_name",
+    "as_column_value",
+    "is_obs_column",
     "rep_key",
 ]
 
@@ -60,6 +63,53 @@ RepField = Annotated[Rep, _RepSchema()]
 """A config field holding a rep: an :mod:`anndata.acc` reference, read from and written to a spec as its JSON list."""
 
 
+def is_obs_column(ref: Any) -> bool:
+    """Whether ``ref`` is an ``.obs`` column, ``A.obs[col]``."""
+    return isinstance(ref, AdRef) and ref.acc == A.obs and isinstance(ref.idx, str)
+
+
+def obs_name(value: str | AdRef) -> str:
+    """Resolve a sampling column to its name, keeping saved specs independent of accessors."""
+    if isinstance(value, str):
+        return value
+    if is_obs_column(value):
+        return value.idx
+    raise ValueError(f"Expected a column name or A.obs[column], got {value!r}.")
+
+
+ObsColumn = Annotated[str, BeforeValidator(obs_name)]
+
+
+def as_column_value(value: Any, dtype: Any) -> Any:
+    """Read a config value as a value of a column with ``dtype``.
+
+    A spec may hold a number column's ``0`` as ``"0"`` or a text column's ``"1"`` as ``1``.
+    """
+    if isinstance(dtype, pd.CategoricalDtype):
+        dtype = dtype.categories.dtype
+    if pd.api.types.is_bool_dtype(dtype):
+        return value
+    if pd.api.types.is_numeric_dtype(dtype):
+        try:
+            return pd.to_numeric(value) if isinstance(value, str) else value
+        except ValueError:
+            return value
+    return str(value)
+
+
+class _ObsConditionSchema(_RepSchema):
+    """A rep, or an ``.obs`` column ``A.obs[col]`` (its JSON list ``[obs, col]``)."""
+
+    @staticmethod
+    def _parse(value: Any) -> Rep | AdRef:
+        ref = A.from_json(list(value)) if isinstance(value, list | tuple) else value
+        return ref if is_obs_column(ref) else _RepSchema._parse(value)
+
+
+ObsConditionField = Annotated[Rep | AdRef, _ObsConditionSchema()]
+"""A per-observation condition: an array rep, used as it is, or an ``.obs`` column, encoded per row."""
+
+
 def rep_key(ref: Rep) -> str:
     """The key a covariate rep goes by in a batch: its array key, ``"X"`` for ``A.X``."""
     return ref.k or "X"
@@ -75,45 +125,6 @@ def as_adatas(data: AnnDataLike) -> list[AnnData]:
     if not adatas:
         raise ValueError("no AnnData given.")
     return adatas
-
-
-def with_derived_obs_stacked(adatas: Sequence[AnnData], cols: Mapping[str, Any]) -> list[AnnData]:
-    """:func:`with_derived_obs` for several files: each column's values run over the stacked observations."""
-    out, start = [], 0
-    for adata in adatas:
-        stop = start + adata.n_obs
-        out.append(with_derived_obs(adata, {name: values[start:stop] for name, values in cols.items()}))
-        start = stop
-    return out
-
-
-def with_derived_obs(adata: AnnData, cols: Mapping[str, Any]) -> AnnData:
-    """A shallow AnnData sharing ``adata``'s arrays but carrying extra ``.obs`` columns.
-
-    For a column sckitflow derives -- a split label, the implicit all-cells group, the pair id behind fixed
-    matching. Such a column has to be in the obs the consumer reads (annbatch reads grouping only from ``.obs``),
-    but it has no business being in the caller's object: writing one there mutates their AnnData, and on a
-    **view** it materializes the whole thing (anndata's "initializing view as actual") -- the copy an
-    out-of-core path exists to avoid. ``adata.copy()`` is worse still: a deep copy of ``X`` to add one column.
-
-    ``copy.copy`` shares ``X`` / ``obsm`` / ``uns`` by reference, and the obs frame is copied *shallowly*:
-    a new frame whose existing columns still point at the original buffers, with the derived ones added to
-    it. Nothing is duplicated but the frame itself -- adding a column to a shallow copy cannot write through
-    to the original, while ``assign`` would deep-copy the columns on a pandas without copy-on-write.
-
-    The result is therefore **read-only by convention** -- add derived columns, read everything else. Nothing
-    enforces it: ``X`` and ``obsm`` are the caller's own arrays, so a write to them lands in ``adata``, and
-    on a pandas without copy-on-write (off by default before 3.0) so can a write to an *existing* obs column.
-    That cannot be prevented without copying the cell data this helper exists to share -- marking the arrays
-    non-writeable would disable writes on the caller's AnnData too, since it is the same array object. (A view
-    still materializes its own subset -- a view's obs is a slice -- but the caller's object stays untouched.)
-    """
-    local = copy.copy(adata)
-    obs = adata.obs.copy(deep=False)
-    for name, values in cols.items():
-        obs[name] = values
-    local.obs = obs
-    return local
 
 
 def get_covariates_encoders_from_dict(

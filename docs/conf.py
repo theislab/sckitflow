@@ -21,6 +21,7 @@ source_repository = urls["Source"]
 
 extensions = [
     "scverse_doc",
+    "sphinx.ext.linkcode",  # `[source]` links, resolved by scverse_doc from `source_repository`
     "scverse_misc.sphinx_ext",
     "sphinxcontrib.bibtex",
     "sphinx_autodoc_typehints",

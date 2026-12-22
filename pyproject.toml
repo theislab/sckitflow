@@ -70,7 +70,7 @@ optional-dependencies.doc = [
   "ipykernel",
   "ipython",
   "pandas",
-  "scverse-doc[full]>=0.5",
+  "scverse-doc[full]>=0.7",
   "scverse-misc[sphinx]>=0.1.8",
   "sphinx-autodoc-typehints",
   "sphinxcontrib-bibtex>=1",

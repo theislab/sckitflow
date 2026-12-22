@@ -52,87 +52,82 @@ def _model(*, noise=True, conditional=False, source=False):
 
 
 class _Reconstruction:
+    def __init__(self, columns=slice(None)):
+        self.columns = columns
+
     def predict(self, step_data, *, generator):
-        return PredictionData(X=step_data["target_state"] + 1)
+        return PredictionData(X=step_data["target_state"][:, self.columns] + 1)
 
 
-def test_generate_noise_and_trajectories():
-    model, _ = _model()
-    pred = model.predict(n_samples=7, batch_size=3)
-    assert pred.shape == (7, 2)
-    assert list(pred.obs.sample_idx) == list(range(7))
+def _respec(model, data=None, **update):
+    """The model with its data spec updated, rebuilt on ``data`` when given."""
+    spec = model.spec.model_copy(update={"data": model.spec.data.model_copy(update=update)})
+    return replace(model, spec=spec) if data is None else spec.build(data)
+
+
+@pytest.mark.parametrize(
+    ("make", "kwargs", "samples", "sources", "columns"),
+    [
+        pytest.param(_model, {"n_samples": 7, "batch_size": 3}, list(range(7)), None, {}, id="noise"),
+        pytest.param(
+            lambda: _model(noise=False), {"n_samples": 2}, [0, 1], None, {}, id="noise_trained_without_source"
+        ),
+        pytest.param(
+            lambda: _model(conditional=True),
+            {"conditions": pd.DataFrame({"drug": ["A", "B"], "dose": [1.0, 2.0]}), "n_samples": 3, "batch_size": 2},
+            [0, 1, 2] * 2,
+            None,
+            {"drug": ["A"] * 3 + ["B"] * 3},
+            id="condition_table",
+        ),
+        pytest.param(
+            lambda: _model(conditional=True),
+            {"cells": True, "conditions": {"dose": 5.0}},
+            [0, 1] * 4,
+            [0, 0, 1, 1, 2, 2, 3, 3],
+            {"drug": ["A", "A", "B", "B"] * 2},
+            id="cells_and_condition",
+        ),
+        pytest.param(
+            lambda: _model(conditional=True),
+            {"cells": True, "n_samples": np.int64(3), "batch_size": np.int64(2)},
+            [0, 1, 2] * 4,
+            np.repeat(range(4), 3),
+            {},
+            id="numpy_counts",
+        ),
+    ],
+)
+def test_output_layout(make, kwargs, samples, sources, columns):
+    model, data = make()
+    before = data.obs.copy()
+    kwargs = dict(kwargs)
+    if kwargs.pop("cells", False):
+        kwargs["adata"] = data
+    pred = model.predict(**kwargs)
+    assert pred.shape == (len(samples), 2)
+    assert list(pred.obs.sample_idx) == samples
+    if sources is None:
+        assert "source_idx" not in pred.obs
+    else:
+        assert list(pred.obs.source_idx) == list(sources)
+    for column, values in columns.items():
+        assert list(pred.obs[column]) == values
+    assert len(np.unique(pred.X, axis=0)) == len(pred)  # every batch draws its own noise
     np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
-    assert not np.array_equal(pred.X[:3], pred.X[3:6])
+    pd.testing.assert_frame_equal(data.obs, before)
 
 
-def test_generate_conditions():
-    model, data = _model(conditional=True)
-    table = pd.DataFrame({"drug": ["A", "B"], "dose": [1.0, 2.0]})
-    pred = model.predict(conditions=table, n_samples=3, batch_size=2)
-    a, b = [model.predict(conditions={"drug": drug, "dose": 1.0}, seed=42) for drug in ("A", "B")]
-    assert not np.array_equal(a.X, b.X)
-    assert list(pred.obs.drug) == ["A"] * 3 + ["B"] * 3
-    assert list(pred.obs.sample_idx) == [0, 1, 2] * 2
-    np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
-    pred = model.predict(data, conditions={"dose": 5.0})
-    assert list(pred.obs.drug) == list(data.obs.drug.repeat(2))
-    assert list(pred.obs.source_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
-    np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
-
-
-def test_source_start():
-    model, data = _model(noise=False, source=True)
+@pytest.mark.parametrize("source", [True, False], ids=["from_cells", "from_noise"])
+def test_flow_starts_where_it_trained(source):
+    model, data = _model(noise=False, source=source)
     data.X[:] = np.arange(8).reshape(4, 2)
-    np.testing.assert_array_equal(model.predict(data).X, data.X)
-    with pytest.raises(ValueError, match="deterministic"):
-        model.predict(data, n_samples=2)
-
-
-def test_noise_model_draws_from_noise_for_input_cells():
-    # Without a source selector the flow trained from noise, so input cells do not seed it.
-    model, data = _model(noise=False)
-    data.X[:] = np.arange(8).reshape(4, 2)
-    pred = model.predict(data, n_samples=2)
-    assert list(pred.obs.source_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
-    assert not np.array_equal(pred.X[::2], data.X)
-    assert model.predict(n_samples=2).n_obs == 2
+    assert np.array_equal(model.predict(data).X, data.X) == source
 
 
 def test_reconstruction():
     model, data = _model()
-    reconstructed = replace(model, inference_method=_Reconstruction())
-    np.testing.assert_array_equal(reconstructed.predict(data, batch_size=2).X, data.X + 1)
-    for kwargs in ({}, {"adata": data, "n_samples": 2}, {"adata": data, "guidance": lambda vf, cells: vf}):
-        with pytest.raises(ValueError, match="Custom reconstruction"):
-            reconstructed.predict(**kwargs)
-
-
-def test_rejects_predictions_of_the_wrong_shape():
-    model, data = _model()
-
-    class Narrow:
-        def predict(self, step_data, *, generator):
-            return PredictionData(X=step_data["target_state"][:, :1])
-
-    with pytest.raises(ValueError, match="Inference returned"):
-        replace(model, inference_method=Narrow()).predict(data)
-
-
-def test_checks_input_state_width():
-    model, data = _model()
-    data.obsm["pca"] = np.zeros((4, 2), dtype=np.float32)
-    cfg = model.spec.data.model_copy(update={"target_sample_rep": A.obsm["pca"]})
-    model = replace(model.spec.model_copy(update={"data": cfg}).build(data), inference_method=_Reconstruction())
-    data.obsm["pca"] = np.zeros((4, 3), dtype=np.float32)
-    with pytest.raises(ValueError, match="Expected 2 input features"):
-        model.predict(data)
-
-
-def test_refuses_a_fixed_latent():
-    model, _ = _model()
-    method = ODEInference(model.module, model.inference_method.config, dims=model.dims, latent=torch.zeros(1, 2))
-    with pytest.raises(ValueError, match="fixed latent"):
-        replace(model, inference_method=method).predict()
+    np.testing.assert_array_equal(_reconstructing(model).predict(data, batch_size=2).X, data.X + 1)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -162,14 +157,6 @@ def test_guided_inverse(device):
     np.testing.assert_array_equal(guided.X[:, 1], plain.X[:, 1])
 
 
-def test_conditions_leave_input_unchanged_and_accept_numpy_counts():
-    model, data = _model(conditional=True)
-    before = data.obs.copy()
-    model.predict(data, conditions={"drug": "B"})
-    pd.testing.assert_frame_equal(data.obs, before)
-    assert model.predict(data, n_samples=np.int64(3), batch_size=np.int64(2)).n_obs == 12
-
-
 def test_conditions_reach_the_field_and_stay_aligned(monkeypatch):
     model, cells = _model(conditional=True)
 
@@ -196,18 +183,6 @@ def test_guidance_error_restores_module_mode():
     assert model.module.training
 
 
-def test_source_transport_requires_input_cells():
-    data = AnnData(np.zeros((4, 2), dtype=np.float32), obs={"drug": ["ctrl", "ctrl", "A", "A"]})
-    model = ModelConfig(
-        data=DataManagerConfig(target_sample_rep=A.X, source={"drug": "ctrl"}),
-        module=NeuralVelocityConfig(),
-        training=CFMTrainingConfig(),
-        inference=ODEInferenceConfig(n_steps=2),
-    ).build(data)
-    with pytest.raises(ValueError, match="input cells"):
-        model.predict()
-
-
 @pytest.mark.parametrize(
     ("kwargs_for", "error", "match"),
     [
@@ -223,11 +198,7 @@ def test_source_transport_requires_input_cells():
         (lambda data: {"conditions": {"drug": "C", "dose": 1.0}}, KeyError, "'C'.*built from"),
         (lambda data: {"adata": data, "conditions": {"drug": ["A", "B", "A", "B"]}}, ValueError, "scalar"),
         (lambda data: {"adata": data, "conditions": {"voltage": 0}}, ValueError, "source-only"),
-        (
-            lambda data: {"adata": AnnData(data.X[:2], obs={"drug": [None, None]})},
-            ValueError,
-            "Missing group",
-        ),
+        (lambda data: {"adata": AnnData(data.X[:2], obs={"drug": [None, None]})}, ValueError, "Missing group"),
     ],
 )
 def test_rejects_invalid_requests(kwargs_for, error, match):
@@ -236,29 +207,76 @@ def test_rejects_invalid_requests(kwargs_for, error, match):
         model.predict(**kwargs_for(data))
 
 
-def test_condition_names_cannot_shadow_prediction_columns():
-    model, data = _model(conditional=True)
-    conditions = {**model.spec.data.conditions, "sample_idx": TargetConditionConfig(A.obsm["dose"])}
-    cfg = model.spec.data.model_copy(update={"conditions": conditions})
-    model = replace(model, spec=model.spec.model_copy(update={"data": cfg}))
-    with pytest.raises(ValueError, match="overlap prediction metadata"):
-        model.predict(data)
+BASES = {"noise": {}, "source": {"noise": False, "source": True}, "conditional": {"conditional": True}}
+DOSE = TargetConditionConfig(A.obsm["dose"])
 
 
-def test_condition_override_is_unambiguous():
-    model, data = _model(conditional=True)
-    conditions = {"group": model.spec.data.conditions["drug"], "drug": TargetConditionConfig(A.obsm["dose"])}
-    cfg = model.spec.data.model_copy(update={"conditions": conditions})
-    model = replace(model, spec=model.spec.model_copy(update={"data": cfg}))
-    with pytest.raises(ValueError, match="Ambiguous"):
-        model.predict(data, conditions={"drug": "A"})
+def _reconstructing(model, columns=slice(None)):
+    return replace(model, inference_method=_Reconstruction(columns))
 
 
-def test_layer_condition_checks_marker_order():
-    model, data = _model(conditional=True)
-    cfg = model.spec.data.model_copy(
-        update={"conditions": {**model.spec.data.conditions, "dose": TargetConditionConfig(A.X)}}
-    )
-    model = model.spec.model_copy(update={"data": cfg}).build(data)
-    with pytest.raises(ValueError, match="feature order"):
-        model.predict(data[:, ::-1])
+def _wider_input(model, data):
+    data.obsm["pca"] = np.zeros((4, 2), dtype=np.float32)
+    model = _reconstructing(_respec(model, data, target_sample_rep=A.obsm["pca"]))
+    data.obsm["pca"] = np.zeros((4, 3), dtype=np.float32)
+    return model, {"adata": data}
+
+
+def _fixed_latent(model, data):
+    method = ODEInference(model.module, model.inference_method.config, dims=model.dims, latent=torch.zeros(1, 2))
+    return replace(model, inference_method=method), {}
+
+
+@pytest.mark.parametrize(
+    ("base", "adjust", "match"),
+    [
+        pytest.param("source", lambda m, d: (m, {}), "starts from input cells", id="source_without_cells"),
+        pytest.param("source", lambda m, d: (m, {"adata": d, "n_samples": 2}), "deterministic", id="draws_from_cells"),
+        pytest.param("noise", lambda m, d: (_reconstructing(m), {}), "Custom reconstruction", id="reconstruct_nothing"),
+        pytest.param(
+            "noise",
+            lambda m, d: (_reconstructing(m), {"adata": d, "n_samples": 2}),
+            "Custom reconstruction",
+            id="reconstruction_draws",
+        ),
+        pytest.param(
+            "noise",
+            lambda m, d: (_reconstructing(m), {"adata": d, "guidance": lambda vf, cells: vf}),
+            "Custom reconstruction",
+            id="reconstruction_guidance",
+        ),
+        pytest.param(
+            "noise", lambda m, d: (_reconstructing(m, slice(1)), {"adata": d}), "Inference returned", id="output_shape"
+        ),
+        pytest.param("noise", _wider_input, "Expected 2 input features", id="input_width"),
+        pytest.param("noise", _fixed_latent, "fixed latent", id="fixed_latent"),
+        pytest.param(
+            "conditional",
+            lambda m, d: (_respec(m, conditions={**m.spec.data.conditions, "sample_idx": DOSE}), {"adata": d}),
+            "overlap prediction metadata",
+            id="reserved_condition_name",
+        ),
+        pytest.param(
+            "conditional",
+            lambda m, d: (
+                _respec(m, conditions={"group": m.spec.data.conditions["drug"], "drug": DOSE}),
+                {"adata": d, "conditions": {"drug": "A"}},
+            ),
+            "Ambiguous",
+            id="ambiguous_condition",
+        ),
+        pytest.param(
+            "conditional",
+            lambda m, d: (
+                _respec(m, d, conditions={**m.spec.data.conditions, "dose": TargetConditionConfig(A.X)}),
+                {"adata": d[:, ::-1]},
+            ),
+            "feature order",
+            id="condition_feature_order",
+        ),
+    ],
+)
+def test_rejects_invalid_models(base, adjust, match):
+    model, kwargs = adjust(*_model(**BASES[base]))
+    with pytest.raises(ValueError, match=match):
+        model.predict(**kwargs)

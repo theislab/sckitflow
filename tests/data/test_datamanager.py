@@ -90,6 +90,7 @@ class TestSplitOwnership:
     def test_no_split_declared_and_none_present_trains_on_everything(self, adata_small: AnnData):
         loaders = _make_manager().get_dataloaders(adata_small, batch_size=8)
         assert set(loaders) == {"train"}
+        assert next(iter(loaders["train"]))["target_state"].shape[0] == 8
 
 
 def _buffer(series: pd.Series) -> np.ndarray:
@@ -101,37 +102,24 @@ def _buffer(series: pd.Series) -> np.ndarray:
     return series.array._codes if isinstance(series.dtype, pd.CategoricalDtype) else series.to_numpy()
 
 
-class TestStreamingLeavesTheCallersDataAlone:
-    """Role selection keeps caller arrays and obs columns intact."""
-
-    def _assert_shares_everything(self, streamed: AnnData, adata: AnnData) -> None:
-        """The streamed adata must be a *shallow* derivative: same arrays, extra obs columns only."""
-        assert streamed is not adata, "a derived column means a new object, not the caller's"
-        assert streamed.X is adata.X
-        for key in adata.obsm:
-            assert streamed.obsm[key] is adata.obsm[key], f"obsm[{key!r}] was copied"
-        for col in adata.obs.columns:
-            assert np.shares_memory(_buffer(adata.obs[col]), _buffer(streamed.obs[col])), f"obs[{col!r}] was copied"
-
-    def test_training_derives_obs_without_copying_or_mutating(self, adata_small: AnnData):
-        adata_small.obsm["X_repr"] = np.zeros((adata_small.n_obs, 3), dtype=np.float32)
-        before = list(adata_small.obs.columns)
-        dm = _make_manager(source={"drug": "control"})
-
-        loaders = dm.get_dataloaders(adata_small, batch_size=8)
-        for loader in loaders.values():
-            next(iter(loader))  # actually stream, so nothing is derived lazily on first read
-            self._assert_shares_everything(loader._adatas[0], adata_small)
-        assert list(adata_small.obs.columns) == before, "the caller's obs gained a column"
-
-    def test_prediction_derives_obs_without_copying_or_mutating(self, adata_small: AnnData):
-        adata_small.obsm["X_repr"] = np.zeros((adata_small.n_obs, 3), dtype=np.float32)
-        before = list(adata_small.obs.columns)
-        el = _make_manager(source={"drug": "control"}).get_eval_loader(adata_small)
-
-        next(iter(el))
-        self._assert_shares_everything(el._adatas[0], adata_small)
-        assert list(adata_small.obs.columns) == before
+@pytest.mark.parametrize("stream", ["train", "predict"])
+def test_streaming_shares_the_callers_data(adata_small: AnnData, stream):
+    """Streamed AnnData may carry merged tables, but X, obsm and obs stay the caller's, with no new columns."""
+    adata_small.obsm["X_repr"] = np.zeros((adata_small.n_obs, 3), dtype=np.float32)
+    before = list(adata_small.obs.columns)
+    dm = _make_manager(source={"drug": "control"})
+    if stream == "train":
+        loader = dm.get_dataloaders(adata_small, batch_size=8)["train"]
+    else:
+        loader = dm.get_eval_loader(adata_small)
+    next(iter(loader))
+    streamed = loader._adatas[0]
+    assert streamed.X is adata_small.X
+    for key in adata_small.obsm:
+        assert streamed.obsm[key] is adata_small.obsm[key], f"obsm[{key!r}] was copied"
+    for col in before:
+        assert np.shares_memory(_buffer(adata_small.obs[col]), _buffer(streamed.obs[col])), f"obs[{col!r}] was copied"
+    assert list(adata_small.obs.columns) == before
 
 
 class TestGetEvalLoader:
@@ -143,9 +131,11 @@ class TestGetEvalLoader:
             obs = obs[obs["drug"] != "control"]
         return obs.drop_duplicates().shape[0]
 
-    def test_paired_predicts_noncontrol_matched_to_controls(self, adata_small: AnnData):
-        dm = _make_manager(source={"drug": "control"})
-        el = dm.get_eval_loader(adata_small)
+    @pytest.mark.parametrize("override", [False, True], ids=["configured", "per_call"])
+    def test_paired_predicts_noncontrol_matched_to_controls(self, adata_small: AnnData, override):
+        source = {"drug": "control"}
+        dm = _make_manager() if override else _make_manager(source=source)
+        el = dm.get_eval_loader(adata_small, source=source if override else None)
 
         assert len(el) == self._n_groups(adata_small, exclude_control=True)
         assert el.group_cols == ("cell_line", "drug")
@@ -213,23 +203,9 @@ class TestGetEvalLoader:
             assert step_data["source_state"] is None and step_data["target_state"] is None
             assert step_data["n_obs"] == counts[leaf] == step_data["target_response_data"]["resp"].shape[0]
 
-    def test_control_override_makes_it_paired(self, adata_small: AnnData):
-        dm = _make_manager()  # instance is unpaired
-        el = dm.get_eval_loader(adata_small, source={"drug": "control"})
-
-        assert len(el) == self._n_groups(adata_small, exclude_control=True)
-        for step_data, leaf in el:
-            assert "control" not in leaf
-            assert step_data["source_state"] is not None
-
 
 class TestUnconditionalStreaming:
-    """A schema with no groups/conditions still trains: one implicit group, no split."""
-
-    def test_split_by_none_yields_a_single_train_loader(self, adata_small: AnnData):
-        loaders = _make_manager().get_dataloaders(adata_small, batch_size=8)
-        assert set(loaders) == {"train"}
-        assert next(iter(loaders["train"]))["target_state"].shape[0] == 8
+    """A schema with no groups or conditions still trains: one implicit group."""
 
     def test_no_covariate_schema_trains_and_predicts(self, adata_small: AnnData):
         ad = adata_small.copy()
@@ -282,41 +258,27 @@ class TestTrainingOnlyCoupling:
         adata.obsm["X_tgt_quad"] = rng.standard_normal((adata.n_obs, 4)).astype("float32")
         return adata
 
-    def test_training_loaders_stream_coupling_no_split(self, adata_small: AnnData):
-        """No-split branch: coupling reaches the loader when the schema declares it."""
-        self._with_coupling_reps(adata_small)
+    @pytest.mark.parametrize("split", [False, True], ids=["no_split", "split"])
+    @pytest.mark.parametrize("lin", [True, False], ids=["lin", "pure_gw"])
+    def test_training_loaders_stream_coupling(self, adata_small: AnnData, split, lin):
+        """Both loader branches carry coupling; without `rep_lin` the linear keys stay None."""
+        ad = self._with_coupling_reps(adata_small)
+        if split:
+            ad = _with_split(ad)
         dm = _make_manager(
             source={"drug": "control"},
-            rep_lin=A.obsm["X_lin"],
-            source_rep_quad=A.obsm["X_src_quad"],
-            target_rep_quad=A.obsm["X_tgt_quad"],
-        )
-        loaders = dm.get_dataloaders(adata_small, batch_size=8)
-        sd = next(iter(loaders["train"]))
-        assert sd["target_coupling_lin"].shape[1] == 5
-        assert sd["source_coupling_lin"].shape[1] == 5
-        assert sd["target_coupling_quad"].shape[1] == 4
-        assert sd["source_coupling_quad"].shape[1] == 3
-
-    def test_training_loaders_stream_coupling_with_a_split(self, adata_small: AnnData):
-        """Split branch: same guarantee, on the path that actually reaches most users.
-
-        Catches a `_loader_schema` / `_training_loader_schema` mix-up in the with-split return, which
-        the no-split test above cannot see.
-        """
-        self._with_coupling_reps(adata_small)
-        ad = _with_split(adata_small)
-        dm = _make_manager(
-            source={"drug": "control"},
-            split_by="split",
-            rep_lin=A.obsm["X_lin"],
+            split_by="split" if split else None,
+            rep_lin=A.obsm["X_lin"] if lin else None,
             source_rep_quad=A.obsm["X_src_quad"],
             target_rep_quad=A.obsm["X_tgt_quad"],
         )
         loaders = dm.get_dataloaders(ad, batch_size=8)
-        assert set(loaders) == {"train", "val"}
+        assert set(loaders) == ({"train", "val"} if split else {"train"})
         sd = next(iter(loaders["train"]))
-        assert sd["target_coupling_lin"].shape[1] == 5
+        for side in ("source", "target"):
+            assert (sd[f"{side}_coupling_lin"] is None) != lin
+            if lin:
+                assert sd[f"{side}_coupling_lin"].shape[1] == 5
         assert sd["target_coupling_quad"].shape[1] == 4
         assert sd["source_coupling_quad"].shape[1] == 3
 
@@ -344,21 +306,6 @@ class TestTrainingOnlyCoupling:
         assert set(dm._loader_schema) < set(dm._training_loader_schema)
         for key, value in dm._loader_schema.items():
             assert dm._training_loader_schema[key] == value
-
-    def test_pure_gw_streams_only_quads(self, adata_small: AnnData):
-        """Without `rep_lin` the linear coupling keys stay None even in training."""
-        self._with_coupling_reps(adata_small)
-        dm = _make_manager(
-            source={"drug": "control"},
-            source_rep_quad=A.obsm["X_src_quad"],
-            target_rep_quad=A.obsm["X_tgt_quad"],
-        )
-        loaders = dm.get_dataloaders(adata_small, batch_size=8)
-        sd = next(iter(loaders["train"]))
-        assert sd["target_coupling_lin"] is None
-        assert sd["source_coupling_lin"] is None
-        assert sd["target_coupling_quad"].shape[1] == 4
-        assert sd["source_coupling_quad"].shape[1] == 3
 
     def test_get_dataloaders_rejects_a_schema_owned_kwarg(self, adata_small: AnnData):
         """One owner per question: the schema owns `coupling_schema`, not the call."""
@@ -544,7 +491,7 @@ class TestControlSlots:
         del ad.uns["drug"]["control"]
         dm = self._manager()
         assert set(dm.get_dataloaders(ad, batch_size=8)) == {"train", "val"}
-        dims = dm.get_data_dimensionalities(ad[:1])  # sized on a control row
+        dims = dm.get_data_dimensionalities(ad[:1])  # a control-only input
         assert dims.condition_reps_dims == {"cell_line": REP_DIM, "drug": REP_DIM}
 
     def test_a_target_value_still_needs_an_entry(self, adata_small: AnnData):

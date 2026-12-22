@@ -10,8 +10,8 @@ eligible rows from one group. Even the shortest eligible run must fit a full chu
 
 Group columns define populations. Partition columns also include the fields that
 select rows, such as role and split. Adding `split_by=A.obs["split"]` to the
-[dose-response example](example_experiments.md#dose-response-by-cell-line) gives
-these columns.
+[dose-response example](example_experiments.md#dose-response-by-cell-line) and building it
+with `dm = config.build()` gives these columns.
 
 ```python
 dm.source_group_cols      # ("cell_line",)

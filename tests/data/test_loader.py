@@ -77,8 +77,8 @@ def _loader(ad, dm, **overrides) -> Loader:
 
 
 class TestLoaderStepDataMapping:
-    def test_weights_select_group_and_label_gid_encoding(self, loader_adata):
-        """target_weights pick the group; its categorical encoding is looked up by gid, one row for the batch."""
+    def test_weights_select_the_group_and_its_encoding(self, loader_adata):
+        """target_weights pick the group; its categorical encoding is one row for the batch."""
         ad = loader_adata
         loader = _loader(ad, _dm())
         batches = list(loader)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 
 import numpy as np
@@ -25,6 +25,7 @@ from sckitflow.data._utils import (
     Rep,
     RepField,
     as_adatas,
+    as_column_value,
     is_obs_column,
     rep_key,
 )
@@ -79,12 +80,14 @@ class _Selection(NamedTuple):
     def loader_args(self, split: str | None, match_on: tuple[str, ...]) -> dict:
         target_weights = self.targets.weights(self.target_keys, split)
         source_weights = self.sources.weights(self.source_keys, split)
+        where = "" if self.targets.split_by is None else f" in split {split!r}"
         if len(target_weights) == 0:
-            raise ValueError(f"No eligible target observations for split {split!r}.")
+            raise ValueError(f"No eligible target observations{where}.")
         if len(self.sources.selector) > 0:
             missing = self.targets.matched(target_weights, match_on) - self.sources.matched(source_weights, match_on)
             if len(missing) > 0:
-                raise ValueError(f"No eligible source for split {split!r} matching {match_on}: {missing}")
+                matching = f" matching {match_on} for {missing}" if len(match_on) > 0 else ""
+                raise ValueError(f"No eligible source observations{where}{matching}.")
         return {
             "target_weights": target_weights,
             "source_weights": source_weights if len(source_weights) > 0 else None,
@@ -157,56 +160,18 @@ class LoaderKwargs(TypedDict, total=False):
     ``{target,source}_dataset``, which one."""
 
 
-class _RepresentationOptions(TypedDict, total=False):
-    """Non-sampling fields accepted by the direct DataManager constructor."""
-
-    target_sample_rep: Rep
-    source_sample_rep: Rep | None
-    conditions: dict[str, GroupConditionConfig | SourceConditionConfig | TargetConditionConfig]
-    target_continuous_covs: Sequence[Rep] | None
-    rep_lin: Rep | None
-    source_rep_quad: Rep | None
-    target_rep_quad: Rep | None
-
-
 class DataManager:
     """Describe how to select populations, stream representations and encode conditions.
 
-    Pass a DataManagerConfig or its keyword arguments. Direct construction defaults to A.X.
+    Built from a :class:`DataManagerConfig`; see it for the options.
     """
 
-    def __init__(
-        self,
-        config: DataManagerConfig | None = None,
-        *,
-        source: Source | None = None,
-        source_group_by: Sequence[str | AdRef] = (),
-        target_group_by: Sequence[str | AdRef] = (),
-        match_on: Sequence[str | AdRef] = (),
-        split_by: str | AdRef | None = None,
-        **kwargs: Unpack[_RepresentationOptions],
-    ) -> None:
-        if config is not None and (
-            len(kwargs)
-            or source is not None
-            or len(source_group_by)
-            or len(target_group_by)
-            or len(match_on)
-            or split_by is not None
-        ):
-            raise TypeError("Pass a config or keyword arguments, not both.")
-        if config is None:
-            kwargs.setdefault("target_sample_rep", A.X)
-            config = DataManagerConfig(
-                source=source,
-                source_group_by=source_group_by,
-                target_group_by=target_group_by,
-                match_on=match_on,
-                split_by=split_by,
-                **kwargs,
-            )
+    def __init__(self, config: DataManagerConfig) -> None:
         self.config = config
         self._split_by = config.split_by
+        values = selector_values(config.source)
+        self._sources = Population(self.source_group_cols, values, self._split_by, is_source=True)
+        self._targets = Population(self.target_group_cols, values, self._split_by, is_source=False)
 
         self._state_data_schema = StateDataSchema(sample_rep=config.target_sample_rep)
         self._coupling_data_schema = CouplingDataSchema(
@@ -236,8 +201,8 @@ class DataManager:
 
         The loaders take this, not a ``DataManager``: what they need is the state rep, the covariates to stream,
         and how to encode a group (the only per-group question left at batch time).
-        Nothing about eligibility -- :meth:`get_dataloaders` / :meth:`get_eval_loader` have
-        already turned those into weights by the time a loader exists.
+        Nothing about eligibility: :meth:`get_dataloaders` and :meth:`get_eval_loader` have
+        already turned it into weights by the time a loader exists.
         """
         return {
             "group_cols": self.target_group_cols,
@@ -320,29 +285,14 @@ class DataManager:
             if isinstance(rep, MultiAcc)
             else layer_names(state, "target_sample_rep")
         )
-        source_names = (
+        if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc):
             layer_names(sources, "source_sample_rep")
-            if sources and isinstance(cfg.source_sample_rep, LayerAcc)
-            else None
-        )
 
         lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
-        group_dims = {}
-        if len(self._groups) > 0:
-            if len(selection.target_keys) > 0:
-                representative = selection.targets.project(selection.target_keys[0])
-                leaf = pd.DataFrame([representative], columns=self.target_group_cols)
-            else:
-                # A source-only input can still supply condition widths at prediction time.
-                leaf = parts[0].obs.iloc[:1].reindex(columns=self.target_group_cols)
-            group_dims = {
-                name: int(condition.encode(name, leaf, parts[0].uns).shape[-1])
-                for name, condition in self._groups.items()
-            }
         return DataDimensions(
             state_dim=state_dim,
             feature_names=names,
-            condition_reps_dims=group_dims,
+            condition_reps_dims={name: c.width(parts[0].uns) for name, c in self._groups.items()},
             condition_continuous_dims={
                 name: width(ref, files, f"conditions[{name!r}]")
                 for side, files in (("target", targets), ("source", sources))
@@ -361,7 +311,6 @@ class DataManager:
             if cfg.target_rep_quad is not None
             else None,
             source_state_dim=source_dim,
-            source_feature_names=source_names,
         )
 
     def _selection(
@@ -375,24 +324,21 @@ class DataManager:
         selector = self.config.source if source is None else normalize_source(source)
         values = selector_values(selector)
         split_by = self._split_by if use_split else None
-        sources = Population(self.source_group_cols, values, split_by, is_source=True)
-        targets = Population(self.target_group_cols, values, split_by, is_source=False)
+        sources = replace(self._sources, selector=values, split_by=split_by)
+        targets = replace(self._targets, selector=values, split_by=split_by)
         adatas = as_adatas(adata)
         source_partitions, target_partitions = [], []
         needs: dict[str, set] = {}
         reads: list[dict[str, np.ndarray]] = [{} for _ in adatas]
         for i, part in enumerate(adatas):
-            for col in values:
+            source_rows = np.full(part.n_obs, len(values) > 0)
+            for col, value in values.items():
                 series = part.obs[col]
                 if series.isna().any():
                     raise ValueError(f"Missing source selector values in {col!r}")
                 if isinstance(selector, str) and not pd.api.types.is_bool_dtype(series):
                     raise TypeError(f"source={selector!r} requires a boolean column.")
-            source_rows = (
-                part.obs.loc[:, list(values)].eq(values).all(axis=1).to_numpy(dtype=bool)
-                if values
-                else np.zeros(part.n_obs, dtype=bool)
-            )
+                source_rows &= (series == as_column_value(value, series.dtype)).to_numpy(dtype=bool)
             source_partitions.append(sources.keys(part, source_rows))
             target_partitions.append(targets.keys(part, ~source_rows))
             for name, (side, condition) in self._columns.items():
@@ -602,16 +548,12 @@ class DataManager:
     @property
     def source_partition_cols(self) -> tuple[str, ...]:
         """Physical source weight keys."""
-        return Population(
-            self.source_group_cols, selector_values(self.config.source), self._split_by, is_source=True
-        ).columns
+        return self._sources.columns
 
     @property
     def target_partition_cols(self) -> tuple[str, ...]:
         """Physical target weight keys."""
-        return Population(
-            self.target_group_cols, selector_values(self.config.source), self._split_by, is_source=False
-        ).columns
+        return self._targets.columns
 
     @property
     def state_data_schema(self) -> StateDataSchema:
@@ -656,7 +598,7 @@ class DataManagerConfig(ComponentConfig):
         return normalize_source(value)
 
     source_group_by: tuple[ObsColumn, ...] = ()
-    """Additional columns separating source groups."""
+    """Additional columns separating source groups. Requires ``source``."""
 
     target_group_by: tuple[ObsColumn, ...] = ()
     """Additional columns separating target groups."""
@@ -673,7 +615,7 @@ class DataManagerConfig(ComponentConfig):
     split_by: ObsColumn | None = None
     """The `.obs` column holding the split labels, written before the data reaches a run (e.g. by a
     pipeline step). Its presence is checked when loaders are built. ``None``
-    means there is no split and every non-control group trains."""
+    means there is no split and every target trains."""
 
     target_continuous_covs: tuple[RepField, ...] | None = None
     """Continuous target (response) covariates, array references keyed by their array key ``k``; carried with the
@@ -703,6 +645,8 @@ class DataManagerConfig(ComponentConfig):
     @model_validator(mode="after")
     def _consistent(self) -> DataManagerConfig:
         cols = [col for c in self.conditions.values() if isinstance(c, GroupConditionConfig) for col in c.columns]
+        if self.source is None and len(self.source_group_by) > 0:
+            raise ValueError("source_group_by requires source; without one every cell is a target.")
         if outside := sorted(set(cols) - set(self.target_group_by) - set(self.match_on)):
             raise ValueError(f"`conditions` reads {outside}, which are not in target_group_by or match_on.")
         if self.split_by is not None and self.split_by in (

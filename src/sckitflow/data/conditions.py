@@ -12,7 +12,7 @@ from modelbinder.registry import ComponentConfig, component
 from pydantic import BeforeValidator, Field, model_validator
 
 from sckitflow.data._group_encoders import GroupEncoderConfig, GroupEncoderContext, OneHotEncoderConfig
-from sckitflow.data._utils import ObsColumn, ObsConditionField, is_obs_column
+from sckitflow.data._utils import ObsColumn, ObsConditionField, as_column_value, is_obs_column
 from sckitflow.data.containers import CategoricalData
 
 __all__ = ["GroupConditionConfig", "SourceConditionConfig", "TargetConditionConfig"]
@@ -52,8 +52,16 @@ class GroupConditionConfig(ComponentConfig):
     empty_value: str | int | float | bool | None = None
 
     def is_empty(self, value: Any) -> bool:
-        """Preserve numeric equality and also let ``"0"`` from a YAML spec match an integer column."""
-        return self.empty_value is not None and (value == self.empty_value or str(value) == str(self.empty_value))
+        """Whether ``value`` is ``empty_value``, read as a value of ``value``'s dtype."""
+        return self.empty_value is not None and value == as_column_value(self.empty_value, np.asarray(value).dtype)
+
+    def width(self, uns: Mapping[str, Any]) -> int:
+        """The width of one encoded slot."""
+        if isinstance(self.encoding, str):
+            return np.asarray(next(iter(uns[self.encoding].values()))).shape[-1]
+        if isinstance(self.encoding, OneHotEncoderConfig):
+            return len(self.encoding.categories)
+        return 1  # label and scalar transforms
 
     def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""
@@ -62,14 +70,7 @@ class GroupConditionConfig(ComponentConfig):
         active = [col for col in self.columns if not self.is_empty(leaf[col].iat[0])]
         if active:
             return _encode(leaf.loc[:, active], name, self.encoding, uns)
-        # Even a group with no active slots needs the feature width for dimension inference.
-        if isinstance(self.encoding, str):
-            width = np.asarray(next(iter(uns[self.encoding].values()))).shape[-1]
-        elif isinstance(self.encoding, OneHotEncoderConfig):
-            width = len(self.encoding.categories)
-        else:
-            width = 1  # label and scalar transforms
-        return np.empty((1, 0, width), dtype=np.float32)
+        return np.empty((1, 0, self.width(uns)), dtype=np.float32)
 
 
 class _ObsConditionConfig(ComponentConfig):

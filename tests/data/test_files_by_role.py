@@ -141,7 +141,6 @@ def test_the_linear_term_width_is_checked_with_the_dimensions():
 def test_separate_source_layers_require_consistent_marker_order():
     ctrl, pert = _split_files()
     manager = DataManagerConfig(source={"drug": "control"}, source_sample_rep=A.X, target_sample_rep=A.X).build()
-    dims = manager.get_data_dimensionalities([ctrl, pert[:, :3]])
-    assert dims.source_feature_names.equals(ctrl.var_names)
+    assert manager.get_data_dimensionalities([ctrl, pert[:, :3]]).source_state_dim == ctrl.n_vars
     with pytest.raises(ValueError, match="source_sample_rep.*different feature names"):
         manager.get_data_dimensionalities([ctrl[:20], ctrl[20:, ::-1], pert[:, :3]])

@@ -1,11 +1,11 @@
 # Example experiments
 
-Use `DataManager` to describe which source populations can supply each target population.
-The examples show sampling arguments only. Configure representations and model inputs separately.
+Use `DataManagerConfig` to describe which source populations can supply each target population.
+The examples show sampling arguments only. Each also needs `target_sample_rep`, and `conditions` for model inputs.
 
 ```python
 from anndata.acc import A
-from sckitflow.data import DataManager
+from sckitflow.data import DataManagerConfig
 ```
 
 - `source` selects cells by a boolean column or a mapping of columns to values.
@@ -21,7 +21,7 @@ from sckitflow.data import DataManager
 Each drug draws from the same pool of untreated cells.
 
 ```python
-dm = DataManager(source={A.obs["drug"]: "DMSO"}, target_group_by=A.obs[["drug"]])
+config = DataManagerConfig(source={A.obs["drug"]: "DMSO"}, target_group_by=A.obs[["drug"]])
 ```
 
 ### Donor-matched cytokines
@@ -30,7 +30,7 @@ In a PBMC experiment, each cytokine draws untreated cells from the same donor.
 Including `donor` in `match_on` also separates the target populations by donor.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["is_control"],
     target_group_by=A.obs[["cytokine"]],
     match_on=A.obs[["donor"]],
@@ -42,7 +42,7 @@ dm = DataManager(
 In ComboSciPlex, each combination defines one target population. All combinations share one control pool.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["is_control"],
     target_group_by=A.obs[["drug_1", "drug_2"]],
 )
@@ -53,7 +53,7 @@ dm = DataManager(
 Separate treated cells by drug and dose. Pool controls within each cell line.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["is_control"],
     target_group_by=A.obs[["drug", "dose"]],
     match_on=A.obs[["cell_line"]],
@@ -65,7 +65,7 @@ dm = DataManager(
 For each zebrafish perturbation, draw controls observed at the same time point.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["is_control"],
     target_group_by=A.obs[["gene_target_1", "gene_target_2"]],
     match_on=A.obs[["timepoint"]],
@@ -78,7 +78,7 @@ Use only the earliest controls as sources. Later controls and perturbed cells ar
 Time now distinguishes targets without restricting the source pool.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["first_t_control"],
     target_group_by=A.obs[["gene_target_1", "gene_target_2", "timepoint"]],
 )
@@ -92,7 +92,7 @@ Map cells measured with a small panel to the distribution measured with a larger
 The panels can contain different cells.
 
 ```python
-dm = DataManager(source={A.obs["panel"]: "small"})
+config = DataManagerConfig(source={A.obs["panel"]: "small"})
 ```
 
 ### Donor-matched RNA to ATAC
@@ -100,7 +100,7 @@ dm = DataManager(source={A.obs["panel"]: "small"})
 Each donor's RNA cells supply that donor's ATAC population.
 
 ```python
-dm = DataManager(source={A.obs["modality"]: "RNA"}, match_on=A.obs[["donor"]])
+config = DataManagerConfig(source={A.obs["modality"]: "RNA"}, match_on=A.obs[["donor"]])
 ```
 
 ### Pooled source batches
@@ -109,7 +109,7 @@ When the small panel spans several acquisition batches, leave `batch` out of the
 One training batch can then contain cells from several acquisitions.
 
 ```python
-dm = DataManager(source={A.obs["panel"]: "small"})
+config = DataManagerConfig(source={A.obs["panel"]: "small"})
 ```
 
 ### Separate source batches
@@ -117,7 +117,7 @@ dm = DataManager(source={A.obs["panel"]: "small"})
 To draw from one acquisition at a time, group only the sources by batch.
 
 ```python
-dm = DataManager(source={A.obs["panel"]: "small"}, source_group_by=A.obs[["batch"]])
+config = DataManagerConfig(source={A.obs["panel"]: "small"}, source_group_by=A.obs[["batch"]])
 ```
 
 ### Separate batches on both sides
@@ -126,7 +126,7 @@ Keep acquisition batches separate within each modality. Any RNA batch can supply
 any ATAC batch from the same donor, even when their batch identifiers differ.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source={A.obs["modality"]: "RNA"},
     source_group_by=A.obs[["rna_batch"]],
     target_group_by=A.obs[["atac_batch"]],
@@ -139,7 +139,7 @@ dm = DataManager(
 When annotations are available on both panels, match cells by donor and cell type.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source={A.obs["panel"]: "small"},
     match_on=A.obs[["donor", "cell_type"]],
 )
@@ -152,7 +152,7 @@ dm = DataManager(
 Each training batch draws from one experimental batch and the common reference atlas.
 
 ```python
-dm = DataManager(source=A.obs["is_source"], source_group_by=A.obs[["batch"]])
+config = DataManagerConfig(source=A.obs["is_source"], source_group_by=A.obs[["batch"]])
 ```
 
 ### Cell-type-preserving batch correction
@@ -161,7 +161,7 @@ Map each experimental batch to the corresponding cell type in the atlas.
 Reference cells of that type form a single pool.
 
 ```python
-dm = DataManager(
+config = DataManagerConfig(
     source=A.obs["is_source"],
     source_group_by=A.obs[["batch"]],
     match_on=A.obs[["cell_type"]],
@@ -175,7 +175,7 @@ dm = DataManager(
 Use all observations as one target population.
 
 ```python
-dm = DataManager()
+config = DataManagerConfig()
 ```
 
 ### Generation by cell type
@@ -183,7 +183,7 @@ dm = DataManager()
 Draw one cell type per batch. To condition the model on cell type, also configure it as a model input.
 
 ```python
-dm = DataManager(target_group_by=A.obs[["cell_type"]])
+config = DataManagerConfig(target_group_by=A.obs[["cell_type"]])
 ```
 
 ## Not yet supported

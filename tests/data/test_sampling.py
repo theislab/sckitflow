@@ -1,4 +1,4 @@
-"""Integration checks for role-specific grouping, splitting and chunked reads."""
+"""Role-specific grouping, splitting and chunked reads."""
 
 import numpy as np
 import pandas as pd
@@ -6,13 +6,19 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import DataManager, DataManagerConfig, GroupConditionConfig, SourceConditionConfig
+from sckitflow.data import DataManagerConfig, GroupConditionConfig, SourceConditionConfig
+from sckitflow.data._group_encoders import OneHotEncoderConfig
 
 
-def cells(**columns):
+def cells(**columns) -> AnnData:
+    """One feature per cell holding its row number, so a streamed row names itself."""
     obs = pd.DataFrame(columns)
     obs.index = obs.index.astype(str)
     return AnnData(np.arange(len(obs), dtype=np.float32)[:, None], obs=obs)
+
+
+def manager(**sampling):
+    return DataManagerConfig(target_sample_rep=A.X, **sampling).build()
 
 
 @pytest.mark.parametrize("shared", ["source", "target", "neither", "both"])
@@ -24,7 +30,7 @@ def test_split_membership_on_both_sides(shared):
         split=(common if shared in ("source", "both") else labels)
         + (common if shared in ("target", "both") else labels),
     )
-    dm = DataManager(source="is_source", split_by="split")
+    dm = manager(source="is_source", split_by="split")
     loaders = dm.get_dataloaders(adata, batch_size=4, return_index=True)
     assert set(loaders) == ({"train"} if shared == "both" else {"train", "test"})
     for name, loader in loaders.items():
@@ -44,13 +50,32 @@ def test_split_membership_on_both_sides(shared):
         assert eligible.iloc[batch["source_state"][:, 0].numpy().astype(int)].all()
 
 
+def test_a_split_only_sources_carry_builds_no_loader():
+    adata = cells(src=[True] * 8 + [False] * 8, split=["train", "test"] * 4 + ["train"] * 8)
+    assert set(manager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)) == {"train"}
+
+
+def test_eval_checks_only_the_requested_split():
+    adata = cells(drug=["a", "a", "b"], split=["all", "train", "test"])
+    dm = manager(target_group_by=["drug"], split_by="split")
+    assert {key for _, key in dm.get_eval_loader(adata, split="test")} == {("a",), ("b",)}
+    with pytest.raises(ValueError, match="Multiple eligible partitions for target"):
+        dm.get_eval_loader(adata, split="train")
+
+
 @pytest.mark.parametrize("memory", [False, True])
 def test_role_specific_files_and_chunks(memory):
     donor = ["a"] * 16 + ["b"] * 16
     src = cells(panel="RNA", donor=donor, run=([1] * 8 + [2] * 8) * 2)
     tgt = cells(panel="ATAC", donor=donor, plate=(["p"] * 8 + ["q"] * 8) * 2)
-    dm = DataManager(source={"panel": "RNA"}, source_group_by=["run"], target_group_by=["plate"], match_on=["donor"])
-    dm = DataManagerConfig.from_spec(dm.config.to_spec()).build()
+    config = DataManagerConfig(
+        target_sample_rep=A.X,
+        source={"panel": "RNA"},
+        source_group_by=["run"],
+        target_group_by=["plate"],
+        match_on=["donor"],
+    )
+    dm = DataManagerConfig.from_spec(config.to_spec()).build()
     assert dm.source_group_cols == ("donor", "run")
     assert dm.target_group_cols == ("donor", "plate")
     assert dm.source_partition_cols == ("panel", "donor", "run")
@@ -73,33 +98,16 @@ def test_role_specific_files_and_chunks(memory):
         assert (batch["source_dataset"] == 0).all() and (batch["target_dataset"] == 1).all()
 
 
-@pytest.mark.parametrize("side", ["source", "target"])
-def test_multiple_eligible_keys(side):
-    adata = cells(src=[True, True, False, False], split=["train"] * 4)
-    adata.obs.loc["0" if side == "source" else "2", "split"] = "all"
-    dm = DataManager(source="src", split_by="split")
-    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
-        dm.get_dataloaders(adata)
-    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
-        dm.get_eval_loader(adata, split="train")
-
-
-def test_boolean_selector_pools_panels():
-    adata = cells(panel=["small", "medium", "large"], src=[True, False, False])
-    with pytest.raises(ValueError, match="Multiple eligible partitions for target"):
-        DataManager(source={"panel": "small"}).get_dataloaders(adata)
-    with pytest.raises(TypeError, match="boolean"):
-        DataManager(source="panel").get_eval_loader(adata)
-    [(batch, _)] = DataManager(source="src").get_eval_loader(adata)
-    assert batch["n_obs"] == 2
-
-
-def test_no_matching_source():
-    adata = cells(src=[True, False], donor=["a", "b"])
-    dm = DataManager(source="src", match_on=["donor"])
-    for build in (dm.get_dataloaders, dm.get_eval_loader):
-        with pytest.raises(ValueError, match="No eligible source"):
-            build(adata)
+def test_a_split_reads_only_its_own_files():
+    parts = [cells(src=[src] * 8, split=[label] * 8) for label in ("train", "test") for src in (True, False)]
+    batch = next(
+        iter(manager(source="src", split_by="split").get_dataloaders(parts, batch_size=4, return_index=True)["test"])
+    )
+    assert (batch["source_dataset"] == 2).all() and (batch["target_dataset"] == 3).all()
+    parts[3].obsm["resp"] = np.ones((8, 1), dtype=np.float32)  # the train targets in parts[1] lack it
+    dm = manager(source="src", split_by="split", target_continuous_covs=(A.obsm["resp"],))
+    [(batch, _)] = dm.get_eval_loader(parts, split="test", require_target_state=False, max_per_group=3)
+    assert batch["n_obs"] == 3
 
 
 def test_repeated_runs_preserve_backed_row_indices(tmp_path):
@@ -110,8 +118,7 @@ def test_repeated_runs_preserve_backed_row_indices(tmp_path):
     disk = zarr.open_array(tmp_path / "data.zarr", mode="w", shape=adata.shape, chunks=(4, 1), dtype="float32")
     disk[:] = adata.X
     adata.X = disk
-    dm = DataManager(source="src", split_by="split")
-    loaders = dm.get_dataloaders(
+    loaders = manager(source="src", split_by="split").get_dataloaders(
         adata, source_in_memory=False, batch_size=4, chunk_size=4, source_chunk_size=2, return_index=True, n_iters=16
     )
     for name, loader in loaders.items():
@@ -125,27 +132,64 @@ def test_repeated_runs_preserve_backed_row_indices(tmp_path):
         assert seen == set(np.flatnonzero(adata.obs.split == name))
 
 
-def test_split_selects_original_files_and_eval_group_size():
-    parts = [cells(src=[src] * 8, split=[label] * 8) for label in ("train", "test") for src in (True, False)]
-    dm = DataManager(source="src", split_by="split")
-    batch = next(iter(dm.get_dataloaders(parts, batch_size=4, return_index=True)["test"]))
-    assert (batch["source_dataset"] == 2).all() and (batch["target_dataset"] == 3).all()
-    [(batch, _)] = dm.get_eval_loader(parts, split="test", require_target_state=False, max_per_group=3)
-    assert batch["n_obs"] == 3
-    with pytest.raises(ValueError, match="Unknown split"):
-        dm.get_eval_loader(parts, split="val")
+@pytest.mark.parametrize(
+    ("obs", "source", "side"),
+    [
+        ({"src": [True, True, False, False], "split": ["all", "train", "train", "train"]}, "src", "source"),
+        ({"src": [True, True, False, False], "split": ["train", "train", "all", "train"]}, "src", "target"),
+        ({"panel": ["small", "medium", "large"]}, {"panel": "small"}, "target"),
+    ],
+    ids=["shared_source", "shared_target", "two_target_panels"],
+)
+def test_one_group_with_several_eligible_keys_is_refused(obs, source, side):
+    split = "train" if "split" in obs else None
+    dm = manager(source=source, split_by="split" if split else None)
+    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
+        dm.get_dataloaders(cells(**obs))
+    with pytest.raises(ValueError, match=f"Multiple eligible partitions for {side}"):
+        dm.get_eval_loader(cells(**obs), split=split)
 
 
-def test_condition_encoding_is_independent_of_role():
-    adata = cells(src=[True, False, False], drug=["vehicle", "vehicle", "treated"])
-    adata.uns["drug"] = {"treated": np.ones(2)}
-    dm = DataManager(
-        source="src",
-        target_group_by=["drug"],
-        conditions={"drug": GroupConditionConfig(columns=["drug"], encoding="drug", empty_value="vehicle")},
-    )
-    sizes = {key: batch["target_group_data"]["drug"].shape[1] for batch, key in dm.get_eval_loader(adata)}
-    assert sizes == {("treated",): 1, ("vehicle",): 0}
+def test_a_boolean_selector_pools_target_panels():
+    adata = cells(panel=["small", "medium", "large"], src=[True, False, False])
+    [(batch, _)] = manager(source="src").get_eval_loader(adata)
+    assert batch["n_obs"] == 2
+
+
+@pytest.mark.parametrize(
+    ("column", "selector", "target"),
+    [
+        ([0] * 4 + [1] * 4, 0, 1),
+        ([0] * 4 + [1] * 4, "0", 1),
+        ([0.0] * 4 + [1.0] * 4, "0", 1.0),
+        (["1"] * 4 + ["2"] * 4, 1, "2"),
+    ],
+)
+def test_a_selector_value_reads_as_the_column_dtype(column, selector, target):
+    [(batch, key)] = manager(source={"dose": selector}, target_group_by=["dose"]).get_eval_loader(cells(dose=column))
+    assert key == (target,)
+    assert batch["n_obs"] == batch["source_state"].shape[0] == 4
+
+
+@pytest.mark.parametrize(
+    ("empty", "value", "empty_value"),
+    [("vehicle", "treated", "vehicle"), (0, 1, 0), (0, 1, "0"), (0.0, 1.0, 0), (0.0, 1.0, "0")],
+)
+def test_an_empty_slot_leaves_the_set_on_targets_too(empty, value, empty_value):
+    """The sources and some targets hold ``empty``; those targets encode as the empty set."""
+    adata = cells(src=[True] * 4 + [False] * 8, dose=[empty] * 8 + [value] * 4)
+    adata.uns["dose"] = {value: np.ones(2)}
+    condition = GroupConditionConfig(columns=["dose"], encoding="dose", empty_value=empty_value)
+    dm = manager(source="src", target_group_by=["dose"], conditions={"dose": condition})
+    sizes = {key: batch["target_group_data"]["dose"].shape[1] for batch, key in dm.get_eval_loader(adata)}
+    assert sizes == {(empty,): 0, (value,): 1}
+
+
+def test_condition_widths_need_no_target_rows():
+    adata = cells(src=[True] * 2, drug=["vehicle"] * 2)
+    condition = GroupConditionConfig(columns=["drug"], encoding=OneHotEncoderConfig(categories=("a", "b")))
+    dm = manager(source="src", target_group_by=["drug"], conditions={"drug": condition})
+    assert dm.get_data_dimensionalities(adata).condition_reps_dims == {"drug": 2}
 
 
 def test_obs_accessors_round_trip_as_column_names():
@@ -157,7 +201,8 @@ def test_obs_accessors_round_trip_as_column_names():
         split=["all"] * 4 + ["train"] * 4,
     )
     adata.uns["drug"] = {"D": np.ones(2)}
-    dm = DataManager(
+    config = DataManagerConfig(
+        target_sample_rep=A.X,
         source=A.obs["is_control"],
         source_group_by=[A.obs["run"]],
         target_group_by=[A.obs["drug"]],
@@ -165,7 +210,7 @@ def test_obs_accessors_round_trip_as_column_names():
         split_by=A.obs["split"],
         conditions={"drug": GroupConditionConfig(columns=[A.obs["drug"]], encoding="drug")},
     )
-    spec = dm.config.to_spec()
+    spec = config.to_spec()
     assert spec["source"] == "is_control"
     assert spec["conditions"]["drug"]["columns"] == ["drug"]
     restored = DataManagerConfig.from_spec(spec).build()
@@ -177,83 +222,80 @@ def test_obs_accessors_round_trip_as_column_names():
         [(batch, key)] = restored.get_eval_loader(adata, source=selector, split="train")
         assert key == ("a", "D")
         assert batch["n_obs"] == 4
-    assert DataManager(source={A.obs["drug"]: "ctrl"}).config.to_spec()["source"] == {"drug": "ctrl"}
+    assert DataManagerConfig(target_sample_rep=A.X, source={A.obs["drug"]: "ctrl"}).to_spec()["source"] == {
+        "drug": "ctrl"
+    }
 
 
 @pytest.mark.parametrize(
-    "kwargs",
-    [{"source": A.var["x"]}, {"source": {A.var["x"]: True}}, {"target_group_by": [A.obsm["x"]]}, {"split_by": A.X}],
-)
-def test_sampling_columns_require_obs(kwargs):
-    with pytest.raises(ValueError, match=r"A\.obs"):
-        DataManager(**kwargs)
-
-
-def test_accessor_must_be_boolean_and_unambiguous():
-    adata = cells(flag=["yes", "no"])
-    with pytest.raises(TypeError, match="boolean"):
-        DataManager(source=A.obs["flag"]).get_eval_loader(adata)
-    with pytest.raises(ValueError, match="same column twice"):
-        DataManager(source={A.obs["flag"]: "yes", "flag": "no"})
-
-
-def test_split_only_sources_carry_builds_no_loader():
-    adata = cells(src=[True] * 8 + [False] * 8, split=["train", "test"] * 4 + ["train"] * 8)
-    assert set(DataManager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)) == {"train"}
-
-
-def test_eval_validates_only_requested_split():
-    adata = cells(drug=["a", "a", "b"], split=["all", "train", "test"])
-    dm = DataManager(target_group_by=["drug"], split_by="split")
-    assert {key for _, key in dm.get_eval_loader(adata, split="test")} == {("a",), ("b",)}
-    with pytest.raises(ValueError, match="Multiple eligible partitions for target"):
-        dm.get_eval_loader(adata, split="train")
-
-
-def test_source_only_dataset_requires_targets():
-    adata = cells(src=[True] * 8, split=["train", "test"] * 4)
-    with pytest.raises(ValueError, match="No eligible target observations"):
-        DataManager(source="src", split_by="split").get_dataloaders(adata, batch_size=4)
-
-
-@pytest.mark.parametrize(("zero", "empty_value"), [(0, 0), (0, "0"), (0.0, 0)])
-def test_empty_value_matches_numeric_or_string(zero, empty_value):
-    adata = cells(src=[True] * 4 + [False] * 8, dose=[zero] * 8 + [1] * 4)
-    adata.uns["dose"] = {1: np.ones(2)}
-    condition = GroupConditionConfig(columns=["dose"], encoding="dose", empty_value=empty_value)
-    dm = DataManager(source="src", target_group_by=["dose"], conditions={"dose": condition})
-    sizes = {key: batch["target_group_data"]["dose"].shape[1] for batch, key in dm.get_eval_loader(adata)}
-    assert sizes == {(0,): 0, (1,): 1}
-
-
-def test_unpaired_loader_ignores_source_chunk_size():
-    adata = cells(drug=["a"] * 8)
-    loader = DataManager().get_dataloaders(adata, batch_size=2, source_chunk_size=4)["train"]
-    assert next(iter(loader))["target_state"].shape == (2, 1)
-
-
-def test_source_chunk_larger_than_batch():
-    adata = cells(src=[True] * 8 + [False] * 8)
-    with pytest.raises(ValueError, match="source_chunk_size=4 exceeds batch_size=2"):
-        DataManager(source="src").get_dataloaders(adata, batch_size=2, source_in_memory=False, source_chunk_size=4)
-
-
-@pytest.mark.parametrize(
-    ("build", "error", "match"),
+    ("sampling", "match"),
     [
-        (lambda a: DataManager(DataManagerConfig(target_sample_rep=A.X), source="src"), TypeError, "not both"),
-        (lambda a: DataManager(source="src", match_on=["split"], split_by="split"), ValueError, "separate"),
-        (lambda a: DataManager(source={"donor": "a"}).get_eval_loader(a), ValueError, "Missing source selector"),
-        (lambda a: DataManager(source="src").get_eval_loader(a, split="train"), ValueError, "requires split_by"),
-        (
-            lambda a: DataManager(conditions={"v": SourceConditionConfig(A.obsm["v"])}).get_eval_loader(a),
-            ValueError,
-            "no source cells",
-        ),
+        ({"source": A.var["x"]}, r"A\.obs"),
+        ({"source": {A.var["x"]: True}}, r"A\.obs"),
+        ({"target_group_by": [A.obsm["x"]]}, r"A\.obs"),
+        ({"split_by": A.X}, r"A\.obs"),
+        ({"source": {A.obs["flag"]: "yes", "flag": "no"}}, "same column twice"),
+        ({"source": "src", "match_on": ["split"], "split_by": "split"}, "separate"),
+        ({"source_group_by": ["run"]}, "source_group_by requires source"),
     ],
 )
-def test_invalid_schema_or_data(build, error, match):
-    adata = cells(src=[True, False], donor=["a", None], split=["train"] * 2)
+def test_an_inconsistent_config_is_refused(sampling, match):
+    with pytest.raises(ValueError, match=match):
+        DataManagerConfig(target_sample_rep=A.X, **sampling)
+
+
+@pytest.mark.parametrize(
+    ("sampling", "error", "match"),
+    [
+        ({"source": {"donor": "a"}}, ValueError, "Missing source selector"),
+        ({"source": "flag"}, TypeError, "boolean"),
+        ({"source": A.obs["flag"]}, TypeError, "boolean"),
+        ({"source": "src", "match_on": ["donor"]}, ValueError, "Missing observation value"),
+        ({"conditions": {"v": SourceConditionConfig(A.obsm["v"])}}, ValueError, "no source cells"),
+    ],
+)
+def test_unusable_selector_data_is_refused(sampling, error, match):
+    adata = cells(src=[True, False], donor=["a", None], flag=["yes", "no"])
     adata.obsm["v"] = np.ones((2, 1), dtype=np.float32)
     with pytest.raises(error, match=match):
-        build(adata)
+        manager(**sampling).get_eval_loader(adata)
+
+
+def test_no_matching_source_is_refused():
+    adata = cells(src=[True, False], donor=["a", "b"])
+    dm = manager(source="src", match_on=["donor"])
+    for build in (dm.get_dataloaders, dm.get_eval_loader):
+        with pytest.raises(ValueError, match=r"No eligible source observations matching \('donor',\) for \{\('b',\)\}"):
+            build(adata)
+
+
+def test_split_selection_errors():
+    sources_only = cells(src=[True] * 4, split=["train", "test"] * 2)
+    dm = manager(source="src", split_by="split")
+    with pytest.raises(ValueError, match="No eligible target observations"):
+        dm.get_dataloaders(sources_only)
+    with pytest.raises(ValueError, match="No eligible target observations"):
+        manager(source="src").get_eval_loader(cells(src=[True] * 4))
+    with pytest.raises(ValueError, match="requires split_by"):
+        manager(source="src").get_eval_loader(sources_only, split="train")
+    with pytest.raises(ValueError, match="Unknown split 'val'"):
+        dm.get_eval_loader(cells(src=[True, False], split=["train"] * 2), split="val")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"chunk_size": 0}, "chunk sizes must be positive"),
+        ({"source_chunk_size": 0}, "chunk sizes must be positive"),
+        ({"source_in_memory": False, "source_chunk_size": 4}, "source_chunk_size=4 exceeds batch_size=2"),
+    ],
+)
+def test_invalid_chunk_sizes_are_refused(kwargs, match):
+    adata = cells(src=[True] * 8 + [False] * 8)
+    with pytest.raises(ValueError, match=match):
+        manager(source="src").get_dataloaders(adata, batch_size=2, **kwargs)
+
+
+def test_an_unpaired_loader_ignores_source_chunk_size():
+    loader = manager().get_dataloaders(cells(drug=["a"] * 8), batch_size=2, source_chunk_size=4)["train"]
+    assert next(iter(loader))["target_state"].shape == (2, 1)

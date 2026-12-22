@@ -20,5 +20,3 @@ class DataDimensions:
     source_state_dim: int | None = None
     """The width of the sources' own state rep (``DataManagerConfig.source_sample_rep``). ``None``: the sources share
     the targets' state, ``state_dim``."""
-    source_feature_names: pd.Index | None = None
-    """Ordered input markers for a separate source layer. Embeddings have no marker axis."""

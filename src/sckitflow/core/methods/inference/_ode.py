@@ -81,14 +81,12 @@ class ODEInference(AbstractFlowMethod):
         """
         source_state = step_data["source_state"]
 
-        # ----- 1. Build conditioning dict -----
         condition_dict = {
             **get_tensor_dict_from_data(step_data["target_condition_data"]),
             **get_tensor_dict_from_data(step_data.get("source_condition_data")),
             **get_tensor_dict_from_data(step_data["target_group_data"]),
         }
 
-        # ----- 2. Prepare latent (noise) -----
         if n_samples is not None and n_samples < 1:
             raise ValueError("n_samples must be positive.")
         if self.latent is None:
@@ -109,14 +107,12 @@ class ODEInference(AbstractFlowMethod):
             # module's device and dtype, matching what the sampler above produces.
             latent = self.latent.to(device=self.device, dtype=self.dtype)
 
-        # ----- 3. Expand conditioning to match latent dimensions -----
         condition_dict, source_expanded = expand_conditioning(
             latent,
             condition_dict,
             source_state,
         )
 
-        # ----- 4. Configure ODE solver -----
         solver_kwargs = dict(self.config.solver_kwargs)
         solver_kwargs.setdefault("method", "euler")
         method = solver_kwargs.pop("method")
@@ -130,7 +126,6 @@ class ODEInference(AbstractFlowMethod):
             device_id=str(latent.device),
         )
 
-        # ----- 5. Integrate -----
         predictions = solver.solve(
             latent,
             time_grid,
@@ -139,7 +134,6 @@ class ODEInference(AbstractFlowMethod):
             velocity_transform=velocity_transform,
         )
 
-        # ----- 6. Aggregate predictions (averaging, reshaping) -----
         X, traj, raw_samples = aggregate_predictions(
             predictions=predictions,
             latent_shape=latent.shape,

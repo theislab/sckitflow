@@ -46,14 +46,7 @@ def _small_cfg() -> ResNetConfig:
     return ResNetConfig(num_resnet_layers=1)
 
 
-# ---------------------------------------------------------------------------
-# Diagnostic — runs unconditionally so import breakage is always visible.
-# ---------------------------------------------------------------------------
-
-
 class TestResNetConditioning:
-    # ---- forward shape matrix -------------------------------------------
-
     @pytest.mark.parametrize("x_shape,t_shape,cond_shape", SHAPE_CASES)
     @pytest.mark.parametrize("with_cond", [True, False])
     def test_forward_shape(self, x_shape, t_shape, cond_shape, with_cond) -> None:
@@ -77,8 +70,6 @@ class TestResNetConditioning:
         # ResNet preserves the state dimensionality by default.
         assert out.shape == x_shape
         assert out.shape[-1] == layer.output_dim
-
-    # ---- dims -----------------------------------------------------------
 
     def test_output_dim(self) -> None:
         layer = ResNetConditioning(
@@ -119,8 +110,6 @@ class TestResNetConditioning:
         )
         assert layer.output_dim == _STATE
 
-    # ---- semantics ------------------------------------------------------
-
     def test_output_depends_on_time(self) -> None:
         torch.manual_seed(0)
         layer = ResNetConditioning(
@@ -147,8 +136,6 @@ class TestResNetConditioning:
         c2 = torch.randn(_BATCH, _COND)
         assert not torch.allclose(layer(t, x, c1), layer(t, x, c2))
 
-    # ---- validation is wired up -----------------------------------------
-
     def test_validates_state_shape(self) -> None:
         layer = ResNetConditioning(
             latent_state_dim=_STATE,
@@ -157,8 +144,6 @@ class TestResNetConditioning:
         )
         with pytest.raises(RuntimeError, match="state"):
             layer(torch.zeros(_BATCH, _TIME), torch.zeros(_BATCH, _STATE + 1))
-
-    # ---- gradients ------------------------------------------------------
 
     def test_gradients_flow(self) -> None:
         layer = ResNetConditioning(

@@ -194,27 +194,22 @@ def concatenate_predictions(preds: Collection[PredictionData]) -> PredictionData
     :raises ValueError: If `preds` is empty, or its elements disagree on which
         optional fields they carry.
     """
-    # ----  Early return if empty collection ----
     if len(preds) == 0:
         raise ValueError("Cannot concatenate empty collection")
 
-    # ---- They must agree on which optional fields they carry ----
     for field in ("raw_samples", "traj"):
         present = {getattr(p, field) is not None for p in preds}
         if len(present) > 1:
             raise ValueError(f"all elements must agree on whether `{field}` is present.")
 
-    # ---- Concatenate X, always on first dimension ----
     X = torch.cat([p.X for p in preds], dim=0)
 
-    # --- Concatenate samples when provided ----
     raw_samples = [p.raw_samples for p in preds if p.raw_samples is not None]
     if raw_samples:
         raw_samples = torch.cat(raw_samples, dim=1)  # assuming [N, B, D] -> concat on B
     else:
         raw_samples = None
 
-    # --- Concatenate trajectory when provided ----
     trajs = [p.traj for p in preds if p.traj is not None]
     if trajs:
         traj = torch.cat(trajs, dim=2)  # assuming [T, N, B, D] -> concat on B

@@ -23,10 +23,6 @@ from sckitflow._predict import (
     predictions_to_adata,
 )
 
-# ============================================================================
-# Fakes
-# ============================================================================
-
 
 @dataclasses.dataclass(frozen=True)
 class FakePredictionData:
@@ -102,11 +98,6 @@ def fake_datamodule(loader, feature_names):
     return dm
 
 
-# ============================================================================
-# _to_numpy
-# ============================================================================
-
-
 class TestToNumpy:
     def test_tensor(self):
         t = torch.tensor([1.0, 2.0, 3.0])
@@ -121,11 +112,6 @@ class TestToNumpy:
         np.testing.assert_array_equal(out, np.array([1, 2, 3]))
 
 
-# ============================================================================
-# _predict_empty
-# ============================================================================
-
-
 class TestPredictEmpty:
     def test_shape_and_var(self):
         dims = MagicMock(feature_names=["a", "b", "c"])
@@ -138,11 +124,6 @@ class TestPredictEmpty:
         adata, raw = _predict_empty(dims, return_raw=True)
         assert adata.shape == (0, 1)
         assert raw is None
-
-
-# ============================================================================
-# _pred_obs_from_leaf
-# ============================================================================
 
 
 class TestPredObsFromLeaf:
@@ -163,11 +144,6 @@ class TestPredObsFromLeaf:
         df = _pred_obs_from_leaf(("a", "b"), ("x", "y"), pred)
         assert list(df["a"]) == ["x", "x"]
         assert list(df["b"]) == ["y", "y"]
-
-
-# ============================================================================
-# _get_pred_traj / _get_pred_raw_samples
-# ============================================================================
 
 
 class TestGetPredTraj:
@@ -217,11 +193,6 @@ class TestGetPredRawSamples:
             _get_pred_raw_samples(pred)
 
 
-# ============================================================================
-# _get_pred_obsm_dict
-# ============================================================================
-
-
 class TestGetPredObsmDict:
     def test_empty(self):
         pred = FakePredictionData(X=torch.zeros(2, 3))
@@ -261,11 +232,6 @@ class TestGetPredObsmDict:
         assert out["y"].shape == (2, 5)
 
 
-# ============================================================================
-# prediction_record + predictions_to_adata
-# ============================================================================
-
-
 class TestPredictionRecord:
     def test_shape_of_record(self):
         step_data = make_step_data(3)
@@ -302,11 +268,6 @@ class TestPredictionsToAdata:
             merge.assert_not_called()
         assert adata.shape == (3, 4)
         assert list(adata.var_names) == ["a", "b", "c", "d"]
-
-
-# ============================================================================
-# predict_adata: the main entry point
-# ============================================================================
 
 
 class TestPredictAdataNoBatching:

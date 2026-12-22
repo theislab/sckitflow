@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -11,7 +12,7 @@ from sckitflow.core._data_utils import (
     get_tensor_dict_from_data,
     prepare_latent_inference,
 )
-from sckitflow.core._types import PredictionData, StepData
+from sckitflow.core._types import PredictionData, StepData, VfFn
 from sckitflow.core.methods._base import AbstractFlowMethod, FlowMethodConfig, InferenceMethodConfig
 from sckitflow.core.methods.inference._utils import aggregate_predictions
 from sckitflow.core.solvers import ODESolver
@@ -59,8 +60,21 @@ class ODEInference(AbstractFlowMethod):
         super().__init__(module, self.config, dims=dims)
         self._latent = latent
 
-    def predict(self, step_data: StepData, *, generator: torch.Generator) -> PredictionData:
+    def predict(
+        self,
+        step_data: StepData,
+        *,
+        generator: torch.Generator,
+        n_samples: int | None = None,
+        n_obs: int | None = None,
+        velocity_transform: Callable[[VfFn], VfFn] | None = None,
+    ) -> PredictionData:
         """Integrates the ODE and returns the aggregated prediction.
+
+        A per-call ``n_samples`` overrides the configured draw count without changing it.
+        ``n_obs`` gives the latent a batch axis of that many rows, e.g. one per input cell of a noise prior;
+        it defaults to ``step_data["n_obs"]`` when there are conditions.
+        ``velocity_transform`` wraps the field after binding the source and conditions.
 
         The latent is drawn at ``dims.state_dim`` on the module's own device and
         dtype. Batch shape is the source's rows when present, else ``step_data["n_obs"]``; an unconditional
@@ -68,14 +82,14 @@ class ODEInference(AbstractFlowMethod):
         """
         source_state = step_data["source_state"]
 
-        # ----- 1. Build conditioning dict -----
         condition_dict = {
             **get_tensor_dict_from_data(step_data["target_condition_data"]),
             **get_tensor_dict_from_data(step_data.get("source_condition_data")),
             **get_tensor_dict_from_data(step_data["target_group_data"]),
         }
 
-        # ----- 2. Prepare latent (noise) -----
+        if n_samples is not None and n_samples < 1:
+            raise ValueError("n_samples must be positive.")
         if self.latent is None:
             latent = prepare_latent_inference(
                 source_state,
@@ -84,24 +98,22 @@ class ODEInference(AbstractFlowMethod):
                 self.dims,
                 device=self.device,
                 dtype=self.dtype,
-                n_samples=self.config.n_samples,
+                n_samples=self.config.n_samples if n_samples is None else n_samples,
                 generate_from_noise=self.generate_from_noise,
                 generator=generator,
-                n_obs=step_data.get("n_obs"),
+                n_obs=n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs"),
             )
         else:
             # The only tensor the method does not draw itself; placed on the
             # module's device and dtype, matching what the sampler above produces.
             latent = self.latent.to(device=self.device, dtype=self.dtype)
 
-        # ----- 3. Expand conditioning to match latent dimensions -----
         condition_dict, source_expanded = expand_conditioning(
             latent,
             condition_dict,
             source_state,
         )
 
-        # ----- 4. Configure ODE solver -----
         solver_kwargs = dict(self.config.solver_kwargs)
         solver_kwargs.setdefault("method", "euler")
         method = solver_kwargs.pop("method")
@@ -115,15 +127,14 @@ class ODEInference(AbstractFlowMethod):
             device_id=str(latent.device),
         )
 
-        # ----- 5. Integrate -----
         predictions = solver.solve(
             latent,
             time_grid,
             solver_kwargs=solver_kwargs,
             return_trajectory=self.config.return_trajectory,
+            velocity_transform=velocity_transform,
         )
 
-        # ----- 6. Aggregate predictions (averaging, reshaping) -----
         X, traj, raw_samples = aggregate_predictions(
             predictions=predictions,
             latent_shape=latent.shape,

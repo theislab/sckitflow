@@ -59,6 +59,8 @@ class _Selection(NamedTuple):
     targets: Population
     source_partitions: list[list[tuple]]
     target_partitions: list[list[tuple]]
+    tables: dict[str, dict]
+    """Merged ``.uns`` embedding tables the schema reads, by key."""
 
     @property
     def roles(self) -> list[tuple[bool, bool]]:
@@ -242,7 +244,13 @@ class DataManager:
         :param adata: The annotated data object(s) which to extract the dimensionalities from.
         :type adata: class: `AnnData | Sequence[AnnData]`
         """
-        selection = self._selection(adata)
+        return self._dimensions(self._selection(adata))
+
+    def get_condition_tables(self, adata: AnnDataLike) -> dict[str, dict]:
+        """The ``.uns`` encoding tables the conditions read, merged across ``adata``, by key."""
+        return self._selection(adata).tables
+
+    def _dimensions(self, selection: _Selection) -> DataDimensions:
         parts, roles = selection.adatas, selection.roles
         cfg = self.config
         own_space = cfg.source_sample_rep is not None
@@ -295,8 +303,11 @@ class DataManager:
             if isinstance(rep, MultiAcc)
             else layer_names(state, "target_sample_rep")
         )
-        if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc):
+        source_names = (
             layer_names(sources, "source_sample_rep")
+            if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc)
+            else None
+        )
 
         lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
         return DataDimensions(
@@ -307,6 +318,12 @@ class DataManager:
                 name: width(ref, files, f"conditions[{name!r}]")
                 for side, files in (("target", targets), ("source", sources))
                 for name, ref in self._obs[side].items()
+            },
+            condition_feature_names={
+                name: layer_names(files, name)
+                for side, files in (("target", targets), ("source", sources))
+                for name, ref in self._obs[side].items()
+                if len(files) > 0 and isinstance(ref, LayerAcc)
             },
             response_reps_dims={},
             response_continuous_dims={
@@ -321,6 +338,7 @@ class DataManager:
             if cfg.target_rep_quad is not None
             else None,
             source_state_dim=source_dim,
+            source_feature_names=source_names,
         )
 
     def _selection(
@@ -415,7 +433,7 @@ class DataManager:
             if encoded:
                 local.obsm = {**part.obsm, **encoded}
             parts.append(local)
-        return _Selection(parts, sources, targets, source_partitions, target_partitions)
+        return _Selection(parts, sources, targets, source_partitions, target_partitions, tables)
 
     def get_required_fields(self) -> list[Rep | AdRef | ItemAcc]:
         """The :mod:`anndata.acc` references this schema reads, ``.uns`` tables included, e.g. for ``boundannbatch.open_adata(path, *refs)``."""

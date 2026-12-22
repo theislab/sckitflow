@@ -343,6 +343,12 @@ class _Spy(torch.nn.Module):
     def update(self, preds, targets):
         self.preds.append(preds)
 
+    def compute(self):
+        return torch.tensor(0.0)
+
+    def reset(self):
+        self.preds = []
+
 
 def _noise_inference(dims: DataDimensions, n_samples: int) -> ODEInference:
     """A zero velocity field generating from noise: every sample is its standard normal noise."""
@@ -359,8 +365,9 @@ def test_validation_scores_every_sample(dims):
     dmod = _datamodule(_adata(), split_by="split")
     dmod.setup("fit")
     batch = next(iter(dmod.val_dataloader()[0]))
-    plan.validation_step(batch, 0)
+    out = plan.validation_step(batch, 0)
     (preds,) = plan.metrics[plan._val_names[0]]["spy"].preds
+    assert out["preds"] is preds and out["source_index"] is None
     assert preds.shape == (16 * batch["target_state"].shape[0], 2)
     assert 0.5 < preds.var().item() < 2
 
@@ -437,3 +444,54 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     controls = {"c1": ["0", "1"], "c2": ["20", "21"]}
     for (cell_line, _), obs in pred.obs.groupby(["cell_line", "drug"], observed=True):
         assert list(obs["source_obs_name"]) == [controls[cell_line][i % 2] for i in range(5)]
+
+
+def _paired_validation():
+    adata = _adata()
+    adata.obs.loc[adata.obs["drug"] == "control", "split"] = ["train", "val1", "val2", "train", "train"] * 2
+    return _datamodule(adata, **GROUPS, split_by="split", source={"drug": "control"})
+
+
+def test_validation_outputs(dims):
+    dmod = _paired_validation()
+    inference = _noise_inference(dims, n_samples=3)
+    plan = TrainingPlan(
+        CFMTraining(inference.module, dims=dims),
+        inference_method=inference,
+        metrics={"spy": _Spy()},
+        val_names=dmod.val_names,
+        target_transform=lambda x: x + 1,
+    )
+    seen = set()
+
+    class Record(pl.Callback):
+        def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
+            seen.add((outputs["val_name"], outputs["group"]))
+            torch.testing.assert_close(outputs["target"], batch["target_state"] + 1)
+            source = batch["source_state"]
+            assert outputs["preds"].shape == (3 * len(source), 2)
+            torch.testing.assert_close(outputs["source_index"], torch.arange(len(source)).repeat(3))
+
+    _trainer(callbacks=[Record()], limit_val_batches=1).validate(plan, datamodule=dmod)
+    assert {(name, drug) for name, (_, drug) in seen} == {("val1", "b"), ("val2", "c")}
+
+
+def test_validation_skips_unused_inference(dims):
+    inference = _noise_inference(dims, n_samples=1)
+    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference)
+    assert plan.validation_step({}, 0) is None
+
+
+def test_reduced_predictions_have_no_source_index(dims):
+    inference = _noise_inference(dims, n_samples=2)
+    plan = TrainingPlan(
+        CFMTraining(inference.module, dims=dims),
+        inference_method=inference,
+        metrics={"spy": _Spy()},
+        pred_transform=lambda x: x.mean(0, keepdim=True),
+    )
+    dmod = _paired_validation()
+    dmod.setup("fit")
+    out = plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0)
+    assert out["source_index"] is None
+    assert out["preds"].shape == (1, 2)

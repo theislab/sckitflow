@@ -10,8 +10,6 @@ import pandas as pd
 import pytest
 import torch
 
-pytest.importorskip("anndata")
-
 import sckitflow._predict as predict_module
 from sckitflow._predict import (
     _get_pred_obsm_dict,
@@ -24,10 +22,6 @@ from sckitflow._predict import (
     prediction_record,
     predictions_to_adata,
 )
-
-# ============================================================================
-# Fakes
-# ============================================================================
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,11 +98,6 @@ def fake_datamodule(loader, feature_names):
     return dm
 
 
-# ============================================================================
-# _to_numpy
-# ============================================================================
-
-
 class TestToNumpy:
     def test_tensor(self):
         t = torch.tensor([1.0, 2.0, 3.0])
@@ -123,11 +112,6 @@ class TestToNumpy:
         np.testing.assert_array_equal(out, np.array([1, 2, 3]))
 
 
-# ============================================================================
-# _predict_empty
-# ============================================================================
-
-
 class TestPredictEmpty:
     def test_shape_and_var(self):
         dims = MagicMock(feature_names=["a", "b", "c"])
@@ -140,11 +124,6 @@ class TestPredictEmpty:
         adata, raw = _predict_empty(dims, return_raw=True)
         assert adata.shape == (0, 1)
         assert raw is None
-
-
-# ============================================================================
-# _pred_obs_from_leaf
-# ============================================================================
 
 
 class TestPredObsFromLeaf:
@@ -165,11 +144,6 @@ class TestPredObsFromLeaf:
         df = _pred_obs_from_leaf(("a", "b"), ("x", "y"), pred)
         assert list(df["a"]) == ["x", "x"]
         assert list(df["b"]) == ["y", "y"]
-
-
-# ============================================================================
-# _get_pred_traj / _get_pred_raw_samples
-# ============================================================================
 
 
 class TestGetPredTraj:
@@ -219,11 +193,6 @@ class TestGetPredRawSamples:
             _get_pred_raw_samples(pred)
 
 
-# ============================================================================
-# _get_pred_obsm_dict
-# ============================================================================
-
-
 class TestGetPredObsmDict:
     def test_empty(self):
         pred = FakePredictionData(X=torch.zeros(2, 3))
@@ -263,11 +232,6 @@ class TestGetPredObsmDict:
         assert out["y"].shape == (2, 5)
 
 
-# ============================================================================
-# prediction_record + predictions_to_adata
-# ============================================================================
-
-
 class TestPredictionRecord:
     def test_shape_of_record(self):
         step_data = make_step_data(3)
@@ -299,19 +263,25 @@ class TestPredictionsToAdata:
             "obs": pd.DataFrame({"g": ["x"] * 3}, index=pd.RangeIndex(3)),
             "obsm": {},
         }
-        with patch.object(
-            predict_module,
-            "concatenate_predictions",
-            side_effect=lambda preds: preds[0],
-        ):
+        with patch.object(predict_module, "concatenate_predictions") as merge:
             adata = predictions_to_adata(dims, records=[record])
+            merge.assert_not_called()
         assert adata.shape == (3, 4)
         assert list(adata.var_names) == ["a", "b", "c", "d"]
 
-
-# ============================================================================
-# predict_adata: the main entry point
-# ============================================================================
+    def test_records_must_share_obsm_keys(self):
+        dims = MagicMock(feature_names=["a"])
+        records = [
+            {
+                "preds_cls": FakePredictionData,
+                "preds_fields": {"X": torch.zeros(1, 1), "raw_samples": None, "traj": None},
+                "obs": pd.DataFrame(index=pd.RangeIndex(1)),
+                "obsm": obsm,
+            }
+            for obsm in ({}, {"cond": np.zeros((1, 1))})
+        ]
+        with pytest.raises(ValueError, match="same observation arrays"):
+            predictions_to_adata(dims, records=records)
 
 
 class TestPredictAdataNoBatching:

@@ -6,7 +6,6 @@ Free functions, not methods: reassembly is a pure transform of
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import fields
 from typing import Any, Literal
 
@@ -14,6 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 from anndata import AnnData
+from lightning.pytorch.utilities import move_data_to_device
 from tqdm import tqdm
 
 from sckitflow._random import PREDICT, generators
@@ -118,48 +118,6 @@ def _get_pred_obsm_dict(
     return obsm_dict
 
 
-def _aggregate_nodes_pred(
-    data_dims: DataDimensions,
-    all_preds: list[PredictionData],
-    all_obs: list[pd.DataFrame],
-    all_obsm: dict[str, list[np.ndarray]],
-    *,
-    return_raw: bool = False,
-    aggregate: Literal["samples", "mean"] = "samples",
-) -> AnnData | tuple[AnnData, PredictionData]:
-    merged_pred = concatenate_predictions(all_preds)
-
-    X_np = _to_numpy(merged_pred.X)
-
-    obs_final = pd.concat(all_obs, axis=0, ignore_index=True)
-
-    obsm_final = {k: np.concatenate(v, axis=0) for k, v in all_obsm.items()}
-
-    samples = obsm_final.get("raw_samples")
-    if aggregate == "samples" and samples is not None and samples.ndim == 3:
-        # one row per (input row, sample), row-major: each input row's samples are adjacent
-        del obsm_final["raw_samples"]
-        n_obs, n_samples = samples.shape[:2]
-        X_np = samples.reshape(n_obs * n_samples, -1)
-        obs_final = obs_final.iloc[np.repeat(np.arange(n_obs), n_samples)].reset_index(drop=True)
-        obs_final[SAMPLE_COL] = np.tile(np.arange(n_samples), n_obs)
-        for key, val in obsm_final.items():
-            if key == "trajectory" and val.ndim == 4:  # (B, T, N, D) -> (B * N, T, D)
-                obsm_final[key] = val.transpose(0, 2, 1, 3).reshape(n_obs * n_samples, val.shape[1], val.shape[3])
-            else:
-                obsm_final[key] = np.repeat(val, n_samples, axis=0)
-    elif aggregate not in ("samples", "mean"):
-        raise ValueError(f"`aggregate` must be 'samples' or 'mean', got {aggregate!r}.")
-    obs_final.index = obs_final.index.astype(str)
-
-    pred_adata = AnnData(X=X_np, obs=obs_final, var=pd.DataFrame(index=data_dims.feature_names), obsm=obsm_final)
-
-    if return_raw:
-        return pred_adata, merged_pred
-
-    return pred_adata
-
-
 def _to_numpy(tensor: Any) -> np.ndarray:
     """Convert a torch tensor (or array-like) to a numpy array."""
     if tensor is None:
@@ -220,20 +178,38 @@ def predictions_to_adata(
     if not records:
         return _predict_empty(data_dims, return_raw)
 
-    all_obsm: dict[str, list[np.ndarray]] = defaultdict(list)
-    for record in records:
-        for key, val in record["obsm"].items():
-            all_obsm[key].append(val)
+    keys = records[0]["obsm"].keys()
+    if any(r["obsm"].keys() != keys for r in records):
+        raise ValueError("Prediction groups must provide the same observation arrays.")
+    obs_final = pd.concat([r["obs"] for r in records], ignore_index=True)
+    obsm_final = {key: np.concatenate([r["obsm"][key] for r in records]) for key in keys}
 
-    return _aggregate_nodes_pred(
-        data_dims,
-        # rebuild the frozen `PredictionData` the predict step had to take apart
-        [r["preds_cls"](**r["preds_fields"]) for r in records],
-        [r["obs"] for r in records],
-        all_obsm,
-        return_raw=return_raw,
-        aggregate=aggregate,
-    )
+    samples = obsm_final.get("raw_samples")
+    if aggregate == "samples" and samples is not None and samples.ndim == 3:
+        # one row per (input row, sample), row-major: each input row's samples are adjacent
+        del obsm_final["raw_samples"]
+        n_obs, n_samples = samples.shape[:2]
+        X_np = samples.reshape(n_obs * n_samples, -1)
+        obs_final = obs_final.iloc[np.repeat(np.arange(n_obs), n_samples)].reset_index(drop=True)
+        obs_final[SAMPLE_COL] = np.tile(np.arange(n_samples), n_obs)
+        for key, val in obsm_final.items():
+            if key == "trajectory" and val.ndim == 4:  # (B, T, N, D) -> (B * N, T, D)
+                obsm_final[key] = val.transpose(0, 2, 1, 3).reshape(n_obs * n_samples, val.shape[1], val.shape[3])
+            else:
+                obsm_final[key] = np.repeat(val, n_samples, axis=0)
+    elif aggregate in ("samples", "mean"):
+        X_np = np.concatenate([_to_numpy(r["preds_fields"]["X"]) for r in records])
+    else:
+        raise ValueError(f"`aggregate` must be 'samples' or 'mean', got {aggregate!r}.")
+    obs_final.index = obs_final.index.astype(str)
+
+    pred_adata = AnnData(X=X_np, obs=obs_final, var=pd.DataFrame(index=data_dims.feature_names), obsm=obsm_final)
+
+    if return_raw:
+        raw = [r["preds_cls"](**r["preds_fields"]) for r in records]
+        return pred_adata, concatenate_predictions(raw)
+
+    return pred_adata
 
 
 @torch.inference_mode()
@@ -255,8 +231,8 @@ def predict_adata(
 ) -> AnnData | tuple[AnnData, PredictionData]:
     """Predicts over ``adata``, one deterministic pass per group, into one `AnnData`.
 
-    Batches are built in the module's dtype. With a built or loaded model, pass
-    ``model.manager, model.dims, model.inference_method``.
+    Batches are read on the CPU in the module's dtype and moved to its device one at a time. With a built or
+    loaded model, pass ``model.manager, model.dims, model.inference_method``.
 
     A plain pass rather than ``Trainer.predict``: predicting needs no loop machinery, and our eval loader
     cannot shard, so multi-device prediction would silently duplicate rows. For a prediction writer or
@@ -293,9 +269,9 @@ def predict_adata(
         raise ValueError(f"batch_size must be positive, got {batch_size}")
 
     param = next(inference_method.module.parameters(), None)
+    device = torch.device("cpu") if param is None else param.device
     loader = manager.get_eval_loader(
         adata,
-        to=None,
         dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
@@ -315,10 +291,11 @@ def predict_adata(
             for j, start in enumerate(range(0, n_obs, step)):
                 rows = torch.arange(start, min(start + step, n_obs))
                 batch = step_data if len(rows) == n_obs else subscript_step_data(step_data, rows, rows)
-                reference = next((t for t in (batch["target_state"], batch["source_state"]) if t is not None), None)
-                generator = generators(seed, PREDICT, j, i, device=None if reference is None else reference.device)
+                batch = move_data_to_device(batch, device)
+                generator = generators(seed, PREDICT, j, i, device=device)
                 preds.append(inference_method.predict(batch, generator=generator, **predict_kwargs))
-            records.append(prediction_record(loader, step_data, leaf, concatenate_predictions(preds)))
+            group = preds[0] if len(preds) == 1 else concatenate_predictions(preds)
+            records.append(prediction_record(loader, step_data, leaf, group))
     finally:
         inference_method.module.train(was_training)
 

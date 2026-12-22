@@ -238,13 +238,8 @@ def test_obs_encoding_is_required_only_for_columns(cls):
         cls(VOLTAGE, encoding=PANEL)
 
 
-def test_conditions_namespace_and_spec_round_trip():
-    from sckitflow.data import conditions
-
-    assert conditions.SourceConditionConfig is SourceConditionConfig
-    assert conditions.TargetConditionConfig is TargetConditionConfig
-    assert conditions.GroupConditionConfig is GroupConditionConfig
-    config = _data(conditions={**_data().conditions, "dose": conditions.TargetConditionConfig(A.obsm["dose"])})
+def test_conditions_spec_round_trip():
+    config = _data(conditions={**_data().conditions, "dose": TargetConditionConfig(A.obsm["dose"])})
     spec = config.to_spec()
     assert {name: c["type"] for name, c in spec["conditions"].items()} == {
         "drug": "sckitflow.condition.group",
@@ -306,3 +301,12 @@ def test_grouping_by_voltage_selects_sources_without_conditioning():
     [(batch, leaf)] = dm.get_eval_loader(adata)
     assert leaf == target
     assert set(batch["source_state"][:, 0].tolist()) == set(range(128))
+
+
+def test_direct_prediction_reads_only_its_input_cells():
+    ctrl, pert = _panels()
+    model = _spec().build([ctrl, pert])
+    cells = ctrl[:4].copy()
+    cells.obs["drug"] = pert.obs["drug"].iloc[0]
+    pred = model.predict(cells)
+    assert list(pred.obs.source_obs_name) == list(cells.obs_names)

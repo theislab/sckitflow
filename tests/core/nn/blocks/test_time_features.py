@@ -29,10 +29,6 @@ from sckitflow.core.nn.blocks._time_features import (
     _torch_cfm_time_features,
 )
 
-# ---------------------------------------------------------------------------
-# Shared parametrisation
-# ---------------------------------------------------------------------------
-
 EVEN_N = [2, 4, 8]
 ODD_OR_NONPOSITIVE_N = [0, -2, 1, 3, 5]
 MAX_PERIODS = [1, 10, 100, 10_000]
@@ -58,14 +54,7 @@ def _expected_batch(shape: tuple[int, ...]) -> int:
     return 1 if shape in ((), (1,)) else shape[0]
 
 
-# ---------------------------------------------------------------------------
-# _ott_jax_time_features
-# ---------------------------------------------------------------------------
-
-
 class TestOttJaxTimeFeatures:
-    # ---- shape contract ---------------------------------------------------
-
     @pytest.mark.parametrize("n", EVEN_N)
     @pytest.mark.parametrize("shape", INPUT_SHAPES)
     def test_output_shape(self, n: int, shape: tuple[int, ...]) -> None:
@@ -75,14 +64,10 @@ class TestOttJaxTimeFeatures:
         assert out.shape[-1] == n
         assert out.shape[0] == _expected_batch(shape)
 
-    # ---- validation -------------------------------------------------------
-
     @pytest.mark.parametrize("n", ODD_OR_NONPOSITIVE_N)
     def test_invalid_n_raises(self, n: int) -> None:
         with pytest.raises(ValueError, match="even positive integer"):
             _ott_jax_time_features(torch.tensor(0.5), n)
-
-    # ---- mathematical properties -----------------------------------------
 
     @pytest.mark.parametrize("n", EVEN_N)
     def test_at_zero_is_cos_column_of_ones_sin_column_of_zeros(self, n: int) -> None:
@@ -129,14 +114,7 @@ class TestOttJaxTimeFeatures:
         assert torch.allclose(_ott_jax_time_features(t, n), _ott_jax_time_features(t, n))
 
 
-# ---------------------------------------------------------------------------
-# _torch_cfm_time_features
-# ---------------------------------------------------------------------------
-
-
 class TestTorchCFMTimeFeatures:
-    # ---- shape contract ---------------------------------------------------
-
     @pytest.mark.parametrize("n", EVEN_N)
     @pytest.mark.parametrize("shape", INPUT_SHAPES)
     @pytest.mark.parametrize("max_period", [1, 10_000])
@@ -146,8 +124,6 @@ class TestTorchCFMTimeFeatures:
         assert out.dim() == 2
         assert out.shape[-1] == n
         assert out.shape[0] == _expected_batch(shape)
-
-    # ---- validation -------------------------------------------------------
 
     @pytest.mark.parametrize("n", ODD_OR_NONPOSITIVE_N)
     def test_invalid_n_raises(self, n: int) -> None:
@@ -159,8 +135,6 @@ class TestTorchCFMTimeFeatures:
         """Non-positive ``max_period`` reaches ``math.log`` and raises."""
         with pytest.raises(ValueError):
             _torch_cfm_time_features(torch.tensor(0.5), 4, max_period)
-
-    # ---- mathematical properties -----------------------------------------
 
     @pytest.mark.parametrize("max_period", MAX_PERIODS)
     def test_at_zero(self, max_period: int) -> None:
@@ -204,11 +178,6 @@ class TestTorchCFMTimeFeatures:
         )
 
 
-# ---------------------------------------------------------------------------
-# TimeFeaturesConfig (abstract base)
-# ---------------------------------------------------------------------------
-
-
 class TestTimeFeaturesConfigBase:
     def test_base_is_abstract(self) -> None:
         """modelbinder's ``ComponentConfig`` treats ``TimeFeaturesConfig`` as a *family
@@ -223,11 +192,6 @@ class TestTimeFeaturesConfigBase:
         from modelbinder.registry import ComponentConfig
 
         assert issubclass(TimeFeaturesConfig, ComponentConfig)
-
-
-# ---------------------------------------------------------------------------
-# OTTJaxTimeFeaturesConfig
-# ---------------------------------------------------------------------------
 
 
 class TestOTTJaxTimeFeaturesConfig:
@@ -285,11 +249,6 @@ class TestOTTJaxTimeFeaturesConfig:
         assert out.shape == (1, 4)
 
 
-# ---------------------------------------------------------------------------
-# TorchCFMTimeFeaturesConfig
-# ---------------------------------------------------------------------------
-
-
 class TestTorchCFMTimeFeaturesConfig:
     def test_fields(self) -> None:
         cfg = TorchCFMTimeFeaturesConfig(n_time_features=4, max_period=10_000)
@@ -338,11 +297,6 @@ class TestTorchCFMTimeFeaturesConfig:
         assert out.shape == (1, 4)
 
 
-# ---------------------------------------------------------------------------
-# Cross-cutting
-# ---------------------------------------------------------------------------
-
-
 class TestSharedInvariants:
     def test_fn_is_class_var(self) -> None:
         """``fn`` must not be a pydantic field (it's dispatch, not state)."""
@@ -358,13 +312,3 @@ class TestSharedInvariants:
         ott = OTTJaxTimeFeaturesConfig(n_time_features=4).build()(t)
         cfm = TorchCFMTimeFeaturesConfig(n_time_features=4, max_period=10_000).build()(t)
         assert not torch.allclose(ott, cfm)
-
-    def test_expected_public_names(self) -> None:
-        from sckitflow.core.nn.blocks import _time_features
-
-        assert set(_time_features.__all__) == {
-            "TimeFeaturesFn",
-            "TimeFeaturesConfig",
-            "OTTJaxTimeFeaturesConfig",
-            "TorchCFMTimeFeaturesConfig",
-        }

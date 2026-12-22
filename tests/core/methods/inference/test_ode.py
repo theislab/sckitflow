@@ -88,7 +88,6 @@ def mocks():
         yield {"prep": prep, "solver_cls": solver_cls, "agg": agg, "expand": expand}
 
 
-# -------------------- Construction and config --------------------
 def test_init_stores_module_config_and_dims(make_inference, dummy_module, dims):
     inference = make_inference(solver_kwargs={"rtol": 1e-5}, return_trajectory=True, n_steps=42, n_samples=7)
 
@@ -122,7 +121,6 @@ def test_placement_tracks_the_module(dummy_module, dims):
     assert inference.dtype is torch.float64
 
 
-# -------------------- Validation --------------------
 def test_generate_from_noise_requires_n_samples():
     with pytest.raises(ValidationError, match="n_samples"):
         ODEInferenceConfig(generate_from_noise=True)
@@ -133,7 +131,6 @@ def test_n_steps_must_be_at_least_two():
         ODEInferenceConfig(n_steps=1)
 
 
-# -------------------- Latent preparation --------------------
 def test_predict_uses_user_supplied_latent(make_inference, step_data, mocks):
     make_inference(latent=torch.randn(5, 4, generator=gen()), n_samples=3).predict(step_data, generator=gen())
 
@@ -173,7 +170,6 @@ def test_predict_does_not_read_target_state(make_inference, mocks):
     inference.predict(batch_without_target, generator=gen())  # no KeyError
 
 
-# -------------------- Solver configuration --------------------
 def test_solver_uses_default_method_when_not_specified(make_inference, step_data, mocks):
     make_inference(latent=torch.zeros(2, 4)).predict(step_data, generator=gen())
     assert mocks["solver_cls"].call_args.kwargs["method"] == "euler"
@@ -213,14 +209,12 @@ def test_time_grid_uses_n_steps_and_latent_properties(make_inference, step_data,
     assert kwargs["dtype"] == latent.dtype
 
 
-# -------------------- Trajectory forwarding --------------------
 def test_return_trajectory_is_forwarded_to_solve_and_aggregate(make_inference, step_data, mocks):
     make_inference(latent=torch.zeros(2, 4), return_trajectory=True).predict(step_data, generator=gen())
     assert mocks["solver_cls"].return_value.solve.call_args.kwargs["return_trajectory"] is True
     assert mocks["agg"].call_args.kwargs["return_trajectory"] is True
 
 
-# -------------------- Outputs and wiring --------------------
 def test_predict_returns_prediction_data_with_expected_fields(make_inference, step_data, mocks):
     X, traj, raw = torch.zeros(2, 4), torch.ones(10, 2, 4), torch.full((2, 4), 2.0)
     mocks["agg"].return_value = (X, traj, raw)
@@ -244,7 +238,6 @@ def test_predict_passes_condition_dict_and_source_to_solver(make_inference, step
     assert solver_kwargs["source"] is source
 
 
-# -------------------- Randomness --------------------
 def test_predict_depends_only_on_generator(make_inference, step_data):
     inference = make_inference(generate_from_noise=True, n_samples=3, n_steps=5)
 
@@ -262,28 +255,35 @@ def test_solver_kwargs_may_set_the_tolerances(make_inference, step_data, dims):
     assert out.X.shape == (step_data["source_state"].shape[0], dims.state_dim)
 
 
-# -------------------- Standalone generation --------------------
-def test_standalone_generation_without_source_or_conditioning(dummy_module, dims):
-    """No source, no conditioning: `n_samples` standalone latents are drawn.
+@pytest.mark.parametrize("override", [None, 3])
+@pytest.mark.parametrize("rows", [None, 8])
+@pytest.mark.parametrize("n_obs", [None, 2])
+def test_standalone_generation_without_source_or_conditioning(dummy_module, dims, override, rows, n_obs):
+    """No source, no conditioning: `n_samples` standalone latents, or `n_samples` per row with `n_obs`.
 
     Uses the real `prepare_latent_inference` so the drawn shape is observable at
-    the solver. Nothing in the batch says how many rows there are, because there
-    are no rows -- the sample count comes from config, the width from `dims`.
+    the solver. The batch's own `n_obs` is ignored without conditions.
     """
     inference = ODEInference(
         dummy_module,
         ODEInferenceConfig(n_steps=4, generate_from_noise=True, n_samples=5),
         dims=dims,
     )
-    batch = {"source_state": None, "target_condition_data": None, "target_group_data": None}
+    batch = {"source_state": None, "target_condition_data": None, "target_group_data": None, "n_obs": rows}
 
     with patch(f"{MODULE}.ODESolver") as solver_cls, patch(f"{MODULE}.aggregate_predictions") as agg:
         solver_cls.return_value.solve.return_value = torch.zeros(5, dims.state_dim)
         agg.return_value = (torch.zeros(5, dims.state_dim), None, None)
-        inference.predict(batch, generator=gen())
+        inference.predict(batch, generator=gen(), n_samples=override, n_obs=n_obs)
 
     drawn = solver_cls.return_value.solve.call_args.args[0]
-    assert drawn.shape == (5, dims.state_dim)
+    samples = 5 if override is None else override
+    assert drawn.shape == ((samples,) if n_obs is None else (samples, n_obs)) + (dims.state_dim,)
+
+
+def test_predict_rejects_nonpositive_n_samples(make_inference, step_data):
+    with pytest.raises(ValueError, match="positive"):
+        make_inference(n_samples=1).predict(step_data, generator=gen(), n_samples=0)
 
 
 def _zeros(shape, *, generator, device=None, dtype=None):

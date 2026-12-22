@@ -88,7 +88,7 @@ def subscript_step_data(
         "target_dataset",
         "target_row",
     )
-    batch_fields = ("target_group_data", "n_obs")
+    batch_fields = ("target_group_data", "target_group_key", "n_obs")
 
     # A field on neither side would keep its row order while the rest of the batch
     # is permuted -- wrong rows, no error. Checked only when something is actually
@@ -164,42 +164,32 @@ def prepare_latent_inference(
 ) -> torch.Tensor:
     """Sizes and draws the inference latent.
 
-    Three axes decide the shape -- ``source`` present, conditioning present,
+    Three axes decide the shape -- ``source`` present, ``n_obs`` present,
     ``n_samples`` present -- plus ``generate_from_noise``, which only matters
     when a source is present:
 
-    ========  ============  ===========  ======  =========================
-    source    conditioning  n_samples    noise   result
-    ========  ============  ===========  ======  =========================
-    yes       any           any          off     ``source`` itself
-    yes       any           yes          on      ``(n_samples, B, D)``
-    yes       any           no           on      ``(B, D)``
-    no        yes           yes          any     ``(n_samples, B, D)``
-    no        yes           no           any     ``(B, D)``
-    no        no            yes          any     ``(n_samples, D)``
-    no        no            no           any     ``(1, D)``
-    ========  ============  ===========  ======  =========================
+    ========  ======  ===========  ======  =========================
+    source    n_obs   n_samples    noise   result
+    ========  ======  ===========  ======  =========================
+    yes       any     any          off     ``source`` itself
+    yes       any     yes          on      ``(n_samples, B, D)``
+    yes       any     no           on      ``(B, D)``
+    no        yes     yes          any     ``(n_samples, B, D)``
+    no        yes     no           any     ``(B, D)``
+    no        no      yes          any     ``(n_samples, D)``
+    no        no      no           any     ``(1, D)``
+    ========  ======  ===========  ======  =========================
 
-    ``B`` is the batch's row count: ``source``'s rows when present, else ``n_obs``. An unconditional batch
-    without a source has no rows to follow and draws standalone samples. ``D`` is ``dims.state_dim``. Device and dtype come
-    from the caller; the batch is never asked for them.
+    ``B`` is ``source``'s rows when present, else ``n_obs``. Conditioning without a source needs ``n_obs``.
+    ``D`` is ``dims.state_dim``. Device and dtype come from the caller; the batch is never asked for them.
     """
     # Short-circuit: paired and not generating -- the source is the latent.
     if source is not None and not generate_from_noise:
         return source
 
-    if source is not None:
-        batch_size = source.shape[0]
-    elif len(condition_dict) == 0:
-        batch_size = None
-    elif n_obs is None:
-        raise ValueError(
-            "Cannot size the latent: the batch has conditions but no source state, and its group encodings are "
-            "one row each, so the number of observations to generate has to come from `step_data['n_obs']`, "
-            "which is None. Batches from sckitflow's loaders set it; set it when building a `StepData` by hand."
-        )
-    else:
-        batch_size = n_obs
+    batch_size = source.shape[0] if source is not None else n_obs
+    if batch_size is None and len(condition_dict) > 0:
+        raise ValueError("Cannot size the latent: conditional generation without a source needs n_obs.")
 
     # Standalone samples: no batch axis, draw `n_samples` (or one).
     if batch_size is None:

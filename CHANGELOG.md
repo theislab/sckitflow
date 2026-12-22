@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `Model.predict` generates individual draws from input cells and requested conditions, with optional velocity guidance for inverse problems. It runs on the model's device.
+- `ODEInference.predict` takes `n_samples`, `n_obs` and `velocity_transform` per call.
+- `DataManager.get_condition_tables` returns the `.uns` encoding tables the conditions read.
+- `TrainingPlan.validation_step` returns a `ValidationOutput` for callbacks whenever it scores metrics.
+
 - `DataManager` exposes each side's group and partition columns. Set `source_in_memory=False` to stream sources with an independent `source_chunk_size`.
 
 - Conditions per observation on either side: `TargetConditionConfig` and `SourceConditionConfig` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow
@@ -28,12 +33,13 @@ and this project adheres to [Semantic Versioning][].
 
 - Sinkhorn and unbalanced Sinkhorn couplings run a fused log-domain loop in torch (`torch.compile`), 55-220x faster than POT's `sinkhorn_log` on a GPU batch of 8192 cells, with the same plan. `stop_thr` is now the mean relative marginal error, `None` meaning 1e-3: POT's float32 default `1e-9` was never reached, so every solve ran to `num_iter_max`.
 - Breaking change to `DataManagerConfig` and prediction. Replace `control` with `source`, and `group_by` with `source_group_by` and `target_group_by`. Use a shared comparison column in `match_on` for explicit mappings previously supplied through `pairs`. Group conditions use `empty_value` to omit inactive slots. Selector and `empty_value` values are read as the column's dtype, so a spec's `"0"` matches a numeric column. Update saved specs before reloading.
+- `predict_adata` moves each batch to the module's device; batches used to stay where the loader built them.
 - `split_by` now applies to both sides. The labels `all` (rows every split uses) and `train` (the split trained on) are reserved. Pass `split` to `get_eval_loader` or `predict_adata` to select a split.
 - Breaking: requires Python 3.13, anndata 0.14 and boundannbatch 0.3
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none
 - The Gromov-Wasserstein couplings (`gromov_wasserstein`, `fused_gromov_wasserstein`) solve their inner Sinkhorn steps in the log domain, so a small `epsilon` such as 0.1 no longer underflows on float32 to a plan that has lost its marginals (POT's warning "Solver failed to produce a transport plan"), which `_sanitize_coupling_matrix` does not catch. POT hard-codes plain Sinkhorn-Knopp there, so sckitflow runs POT's projected-gradient loop itself
-- `sckitflow.trainer` is renamed `sckitflow.training`; importing `sckitflow.trainer` still works but warns
+- `sckitflow.trainer` is renamed `sckitflow.training`
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
 - `Model` is a frozen dataclass rather than a `NamedTuple`, so it no longer unpacks or indexes
 - The group encoder configs are exported from `sckitflow.data`
@@ -56,7 +62,7 @@ and this project adheres to [Semantic Versioning][].
 - `DataManagerConfig.condition_state_key` and `target_categorical_covs_dict` are removed: only the dimensions honoured them, never the loaders, so a model sized with them trained on differently shaped batches
 
 - `DataManagerConfig.sample_rep` is renamed `target_sample_rep`, next to the new `source_sample_rep`; the loaders' `sample_rep` argument likewise
-- The torch stack (`torch`, `lightning`, `pot`, `torchdiffeq`, `torchmetrics`, `torchsde`) is a core dependency: `import sckitflow` always needed it. The `torch` extra is kept, empty, so `sckitflow[torch]` still installs. `cloudpickle` moves to the test extra, and the unused `sckitflow._runtime` is removed
+- The torch stack (`torch`, `lightning`, `pot`, `torchdiffeq`, `torchmetrics`, `torchsde`) is a core dependency: `import sckitflow` always needed it. The `torch` extra is removed. `cloudpickle` moves to the test extra, and the unused `sckitflow._runtime` is removed
 
 - `RunConfig` / `Run` / `save_run` / `load_run` are replaced by `ModelConfig` / `Model` (the data schema, module, training and inference methods) with `Model.save_pretrained` / `Model.from_pretrained` in the Hugging Face Hub layout of `scfit.pretrained` (`config.json` plus `module/model.safetensors`); `from_pretrained` also takes a Hub repo id. How a training run goes (optimizer, seeds, batch size, steps) is the experiment's: `FlowDataModuleConfig` and `OptimizerConfig` are removed. A model reads back under the package versions that saved it
 - `FlowDataModule` holds its `adata` for its whole life: `attach`, `set_predict_data`, `predict_dataloader` and its `control_adata` are removed. `load_from_checkpoint(path, adata)` builds it with the data, and `predict_adata` builds its eval loader per call.

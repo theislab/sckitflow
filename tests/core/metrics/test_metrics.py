@@ -3,8 +3,6 @@ import pytest
 import torch
 from sklearn.metrics import pairwise_distances
 
-pytest.importorskip("torchmetrics")
-
 from sckitflow.core.metrics._metrics import EnergyDistance, MaximumMeanDiscrepancy
 
 

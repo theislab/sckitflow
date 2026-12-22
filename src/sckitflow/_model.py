@@ -23,13 +23,15 @@ model reads back under the package versions that saved it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
 
+from sckitflow._predict_direct import predict_direct
 from sckitflow.core.methods._base import (
     InferenceMethodConfig,
     SupportsInference,
@@ -40,8 +42,11 @@ from sckitflow.core.nn._config import ModuleConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
 
 if TYPE_CHECKING:
+    import pandas as pd
     import torch
+    from anndata import AnnData
 
+    from sckitflow.core._types import VfFn
     from sckitflow.data._dims import DataDimensions
     from sckitflow.data._utils import AnnDataLike
 
@@ -64,6 +69,35 @@ class Model:
     """How the module is trained."""
     inference_method: SupportsInference | None
     """How the module predicts, or ``None`` if the spec has no inference method."""
+
+    _condition_tables: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def predict(
+        self,
+        adata: AnnData | None = None,
+        *,
+        conditions: Mapping[str, Any] | pd.DataFrame | None = None,
+        n_samples: int | None = None,
+        batch_size: int | None = None,
+        seed: int = 0,
+        guidance: Callable[[VfFn, AnnData | None], VfFn] | None = None,
+    ) -> AnnData:
+        """Predict directly from input cells and requested conditions, without selecting training populations.
+
+        :param adata: Input observations in model feature order. Omit for generation from noise.
+        :param conditions: One condition or a table of them, each crossed with all inputs, even when lengths agree.
+            Use group column names and target condition names. Unspecified values come from the input.
+        :param n_samples: Draws per input and condition, or per condition without cells. Defaults to the
+            inference method's count. A deterministic flow from a cell yields a single result.
+        :param batch_size: Maximum input rows per call, or draws per call without cells.
+        :param seed: Reproducible for the same input order, device and batching.
+        :param guidance: Wrap the bound ODE velocity for each batch, given the field and the current
+            input rows (or None). Use ``torch.enable_grad()`` inside the field for local derivatives.
+        :returns: Individual draws in condition, input and sample order. The result is detached.
+        """
+        return predict_direct(
+            self, adata, conditions=conditions, n_samples=n_samples, batch_size=batch_size, seed=seed, guidance=guidance
+        )
 
     def save_pretrained(self, path: str | Path, *, overwrite: bool = False) -> None:
         """Writes the spec and the module's weights to the folder ``path``.
@@ -116,4 +150,5 @@ class ModelConfig(PretrainedConfig):
             module,
             self.training.build(module, dims=dims),
             self.inference.build(module, dims=dims) if self.inference is not None else None,
+            _condition_tables=manager.get_condition_tables(adata),
         )

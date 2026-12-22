@@ -8,7 +8,7 @@ checkpointing -- comes from Lightning. This file only says what one step is.
 import copy
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, TypedDict
 
 import lightning.pytorch as pl
 import torch
@@ -18,7 +18,25 @@ from sckitflow._random import PREDICT, TRAIN, VALIDATE, generators
 from sckitflow.core._types import StepData
 from sckitflow.core.methods._base import SupportsInference, SupportsTraining
 
-__all__ = ["TrainingPlan"]
+__all__ = ["TrainingPlan", "ValidationOutput"]
+
+
+class ValidationOutput(TypedDict):
+    """Validation results for Lightning's ``on_validation_batch_end``.
+
+    ``preds`` contains all draws in sample-major order, with transforms applied as for
+    scoring. ``target`` contains the transformed observations once. ``group`` follows
+    the loader's target group columns. When sources exist, ``source_index`` indexes
+    the batch's source state, row or dataset tensors in prediction order. It is
+    absent (``None``) if the prediction count changes. Transforms must preserve
+    row order for this mapping to apply.
+    """
+
+    val_name: str
+    group: tuple | None
+    preds: torch.Tensor
+    target: torch.Tensor
+    source_index: torch.Tensor | None
 
 
 class TrainingPlan(pl.LightningModule):
@@ -38,11 +56,11 @@ class TrainingPlan(pl.LightningModule):
     :param lr_scheduler: Optional scheduler for that optimizer.
     :param lr_scheduler_interval: ``"step"`` or ``"epoch"``; how often Lightning
         steps the scheduler.
-    :param inference_method: The method used for validation. When `None`, or
-        when no metrics are given, validation produces nothing.
+    :param inference_method: The method used for validation. Without it validation skips prediction.
     :param metrics: ``{name: torchmetrics.Metric}`` scored on every validation
         batch, with one copy per validation set. Registered as submodules, so
-        Lightning moves them.
+        Lightning moves them. Validation predicts only when there are metrics,
+        and callbacks then receive a ``ValidationOutput``.
     :param val_names: Names of the validation sets, positionally matching the
         ``val_dataloaders`` handed to ``lightning.Trainer``. Lightning
         identifies those by index; metrics are logged under a name.
@@ -121,10 +139,10 @@ class TrainingPlan(pl.LightningModule):
             )
         self._fallbacks, self._matched = 0, 0
 
-    def validation_step(self, batch: StepData, batch_idx: int, dataloader_idx: int = 0) -> None:
-        """Scores one validation batch. Metrics aggregate until the epoch ends."""
+    def validation_step(self, batch: StepData, batch_idx: int, dataloader_idx: int = 0) -> ValidationOutput | None:
+        """Share a single prediction between validation metrics and callbacks."""
         if self.inference_method is None or self.metrics is None:
-            return
+            return None
 
         generator = generators(self.seed, VALIDATE, dataloader_idx, batch_idx, device=self.device)
         preds = self.inference_method.predict(batch, generator=generator, **self._predict_kwargs)
@@ -138,9 +156,23 @@ class TrainingPlan(pl.LightningModule):
             targets = self._target_transform(targets)
 
         val_name = self._val_names[dataloader_idx]
-        for metric in self.metrics[val_name].values():
-            metric.update(torch.as_tensor(preds), torch.as_tensor(targets))
-        self._scored.add(val_name)
+        preds, targets = torch.as_tensor(preds), torch.as_tensor(targets)
+        source_index = None
+        if (source := batch.get("source_state")) is not None:
+            draws = 1 if samples is None else samples.shape[0]
+            if preds.ndim > 0 and len(preds) == draws * len(source):
+                source_index = torch.arange(len(source), device=source.device).repeat(draws)
+        if self.metrics is not None:
+            for metric in self.metrics[val_name].values():
+                metric.update(preds, targets)
+            self._scored.add(val_name)
+        return ValidationOutput(
+            val_name=val_name,
+            group=batch.get("target_group_key"),
+            preds=preds,
+            target=targets,
+            source_index=source_index,
+        )
 
     def on_validation_epoch_end(self) -> None:
         scored, self._scored = self._scored, set()

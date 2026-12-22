@@ -5,6 +5,7 @@ import logging
 import anndata as ad
 import lightning as pl
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 from anndata.acc import A
@@ -19,6 +20,7 @@ from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
 
+DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))]
 ENCODER = {"source_encoder": MLPEncoderConfig(mlp=MLPConfig(hidden_dims=(8,)), output_dim=8)}
 
 
@@ -171,3 +173,38 @@ def test_each_side_has_its_own_width_under_one_key():
     dims = dm.get_data_dimensionalities([adata0, adata1])  # and a model can be built on it
     assert (dims.state_dim, dims.source_state_dim) == (d1, d0)
     assert (dims.source_quad_dim, dims.target_quad_dim, dims.source_lin_dim) == (d0 - shared, d1 - shared, shared)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_direct_prediction_crosses_spaces(device):
+    ctrl, pert = _two_spaces()
+    model = _spec().build([ctrl, pert])
+    model.module.to(device).train()
+    cells = ctrl[:2].copy()
+    del cells.obs["drug"]
+    del cells.uns["drug"]
+    drug = pert.obs["drug"].iloc[0]
+    table = pd.DataFrame({"drug": [drug, drug]}, index=["a", "b"])
+    pred = model.predict(cells, conditions=table, n_samples=3, batch_size=1)
+    assert pred.shape == (12, 6)
+    assert list(pred.obs.source_obs_name) == list(cells.obs_names.repeat(3)) * 2
+    assert list(pred.obs.sample_idx) == [0, 1, 2] * 4
+    assert list(pred.obs.condition_id) == ["a"] * 6 + ["b"] * 6
+    assert model.module.training and model.inference_method.config.n_samples == 1
+    assert np.isfinite(pred.X).all()
+    assert not np.array_equal(pred.X[0], pred.X[1])
+    np.testing.assert_array_equal(pred.X, model.predict(cells, conditions=table, n_samples=3, batch_size=1).X)
+    with pytest.raises(ValueError, match="input cells"):
+        model.predict()
+
+
+def test_separate_source_layer_checks_input_marker_order():
+    ctrl, pert = _two_spaces()
+    spec = _spec()
+    data = spec.data.model_copy(update={"source_sample_rep": A.X})
+    model = spec.model_copy(update={"data": data}).build([ctrl, pert])
+    cells = ctrl[:2].copy()
+    cells.obs["drug"] = pert.obs["drug"].iloc[0]
+    assert model.predict(cells).shape == (2, 6)
+    with pytest.raises(ValueError, match="feature order"):
+        model.predict(cells[:, ::-1])

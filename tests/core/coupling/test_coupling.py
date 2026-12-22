@@ -11,11 +11,6 @@ from sckitflow.core.coupling import (
     CouplingConfig,
     FusedGromovWassersteinCouplingConfig,
     GromovWassersteinCouplingConfig,
-)
-
-pytest.importorskip("ot")
-
-from sckitflow.core.coupling import (
     independent_coupling,
     ot_linear_coupling,
     ot_quadratic_coupling,
@@ -43,9 +38,6 @@ def small_tensors():
     return source, target
 
 
-# ===============================================================
-# Tests for independent_coupling
-# ===============================================================
 def test_independent_coupling_returns_indices(small_tensors):
     source, target = small_tensors
     src_idx, tgt_idx = independent_coupling(
@@ -70,9 +62,6 @@ def test_independent_coupling_reproducibility(small_tensors):
     assert all(torch.equal(a, b) for a, b in zip(idx1, idx2, strict=True))
 
 
-# ===============================================================
-# Tests for ot_linear_coupling
-# ===============================================================
 @pytest.mark.parametrize("method", ["exact", "sinkhorn"])
 def test_ot_linear_coupling_basic(method, small_tensors):
     source, target = small_tensors
@@ -293,9 +282,6 @@ def test_ot_linear_coupling_scale_modes(scale_cost, small_tensors):
     assert len(tgt_idx) == dim_out
 
 
-# ===============================================================
-# Tests for ot_quadratic_coupling
-# ===============================================================
 @pytest.fixture
 def quadratic_inputs():
     torch.manual_seed(0)
@@ -358,9 +344,6 @@ def test_ot_quadratic_coupling_invalid_method_raises(quadratic_inputs):
         )
 
 
-# ===============================================================
-# Tests for the coupling configs
-# ===============================================================
 @pytest.mark.parametrize(
     "spec",
     [

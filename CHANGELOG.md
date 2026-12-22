@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- Unconditional ODE prediction and validation count standalone draws per group across batches. Those draws have no corresponding input row and omit row-specific responses.
 - Sinkhorn and unbalanced Sinkhorn couplings run a fused log-domain loop in torch (`torch.compile`), 55-220x faster than POT's `sinkhorn_log` on a GPU batch of 8192 cells, with the same plan. `stop_thr` is now the mean relative marginal error, `None` meaning 1e-3: POT's float32 default `1e-9` was never reached, so every solve ran to `num_iter_max`.
 - Breaking change to `DataManagerConfig` and prediction. Replace `control` with `source`, and `group_by` with `source_group_by` and `target_group_by`. Use a shared comparison column in `match_on` for explicit mappings previously supplied through `pairs`. Group conditions use `empty_value` to omit inactive slots. Selector and `empty_value` values are read as the column's dtype, so a spec's `"0"` matches a numeric column. Update saved specs before reloading.
 - `predict_adata` moves each batch to the module's device; batches used to stay where the loader built them.

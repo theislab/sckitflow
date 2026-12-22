@@ -13,7 +13,7 @@ from typing import Any, TypedDict
 import lightning.pytorch as pl
 import torch
 
-from sckitflow._predict import prediction_record
+from sckitflow._predict import _prediction_batch, prediction_record
 from sckitflow._random import PREDICT, TRAIN, VALIDATE, generators
 from sckitflow.core._types import StepData
 from sckitflow.core.methods._base import SupportsInference, SupportsTraining
@@ -196,6 +196,7 @@ class TrainingPlan(pl.LightningModule):
         if self.inference_method is None:
             raise ValueError("this plan has no inference method: pass one to `TrainingPlan(...)`.")
         step_data, leaf = batch
+        step_data = _prediction_batch(self.inference_method, step_data)
         generator = generators(self.seed, PREDICT, dataloader_idx, batch_idx, device=self.device)
         preds = self.inference_method.predict(step_data, generator=generator, **self._predict_kwargs)
         return prediction_record(self.trainer.predict_dataloaders, step_data, leaf, preds)

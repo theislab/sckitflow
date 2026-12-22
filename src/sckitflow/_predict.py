@@ -17,9 +17,10 @@ from lightning.pytorch.utilities import move_data_to_device
 from tqdm import tqdm
 
 from sckitflow._random import PREDICT, generators
-from sckitflow.core._data_utils import subscript_step_data
-from sckitflow.core._types import PredictionData, StepData, concatenate_predictions
+from sckitflow.core._data_utils import get_tensor_dict_from_data, subscript_step_data
+from sckitflow.core._types import PredictionData, StepData, concatenate_predictions, new_step_data
 from sckitflow.core.methods._base import SupportsInference
+from sckitflow.core.methods.inference._ode import ODEInference
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._manager import DataManager
 from sckitflow.data._sampling import Source
@@ -126,6 +127,17 @@ def _to_numpy(tensor: Any) -> np.ndarray:
     if isinstance(tensor, torch.Tensor):
         return tensor.detach().cpu().numpy()
     return np.array(tensor)
+
+
+def _prediction_batch(method: SupportsInference, batch: StepData) -> StepData:
+    conditions = (batch.get(k) for k in ("target_condition_data", "source_condition_data", "target_group_data"))
+    if (
+        isinstance(method, ODEInference)
+        and batch["source_state"] is None
+        and not any(get_tensor_dict_from_data(c) for c in conditions)
+    ):
+        return new_step_data()
+    return batch
 
 
 def prediction_record(
@@ -256,7 +268,10 @@ def predict_adata(
     :param predict_kwargs: Forwarded to the inference method's ``predict``.
     :param seed: Each group's noise comes from generators derived from it and the group's position,
         keyed as in :meth:`~sckitflow.training.TrainingPlan.predict_step`, so both predict alike.
-    :param batch_size: At most this many observations per ``predict`` call; a larger group is split into
+    :param batch_size: Maximum rows per call. For unconditional ODE generation, this
+        splits the requested draws per group, independent of the dataset size.
+        Standalone draws omit per-observation response metadata.
+        For prediction over observations a larger group is split into
         consecutive batches whose predictions are concatenated back, so the output has the same rows. Bounds
         the forward pass memory. Batch ``j`` of group ``i`` draws its noise from the generators keyed
         ``(j, i)``, so the first batch matches the unsplit run and the rest draw their own. ``None`` predicts
@@ -285,15 +300,33 @@ def predict_adata(
     records = []
     try:
         for i, (step_data, leaf) in enumerate(tqdm(loader, total=len(loader), desc="Predicting")):
-            n_obs = step_data["n_obs"]
-            step = n_obs if batch_size is None else batch_size
+            step_data = _prediction_batch(inference_method, step_data)
+            standalone = isinstance(inference_method, ODEInference) and step_data["n_obs"] is None
+            if standalone:
+                if predict_kwargs.get("n_obs") is not None:
+                    raise ValueError("Standalone draws have no input rows. Pass n_obs to ODEInference.predict.")
+                requested = predict_kwargs.get("n_samples")
+                count = (inference_method.config.n_samples or 1) if requested is None else requested
+                if count < 1:
+                    raise ValueError("n_samples must be positive.")
+                if inference_method.latent is not None:
+                    count = 1  # A fixed latent already contains every draw.
+            else:
+                count = step_data["n_obs"]
+            step = count if batch_size is None else batch_size
             preds = []
-            for j, start in enumerate(range(0, n_obs, step)):
-                rows = torch.arange(start, min(start + step, n_obs))
-                batch = step_data if len(rows) == n_obs else subscript_step_data(step_data, rows, rows)
+            for j, start in enumerate(range(0, count, step)):
+                stop = min(start + step, count)
+                if standalone:
+                    batch = step_data
+                    kwargs = {**predict_kwargs, "n_samples": stop - start}
+                else:
+                    rows = torch.arange(start, stop)
+                    batch = step_data if len(rows) == count else subscript_step_data(step_data, rows, rows)
+                    kwargs = predict_kwargs
                 batch = move_data_to_device(batch, device)
                 generator = generators(seed, PREDICT, j, i, device=device)
-                preds.append(inference_method.predict(batch, generator=generator, **predict_kwargs))
+                preds.append(inference_method.predict(batch, generator=generator, **kwargs))
             group = preds[0] if len(preds) == 1 else concatenate_predictions(preds)
             records.append(prediction_record(loader, step_data, leaf, group))
     finally:

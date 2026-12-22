@@ -10,7 +10,7 @@ import torchmetrics
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow._predict import predict_adata
+from sckitflow._predict import predict_adata, predictions_to_adata
 from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTraining, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, NeuralVelocity, NeuralVelocityConfig
@@ -190,15 +190,37 @@ def paired(dims):
     return _datamodule(adata, **GROUPS, source={"drug": "control"}), adata
 
 
-def test_predict_adata_unconditional():
+@pytest.mark.parametrize("batch_size", [None, 1, 2, 4, 20])
+@pytest.mark.parametrize("override", [None, 5])
+def test_predict_adata_unconditional(batch_size, override, monkeypatch):
     """No groups or conditions: one group of every cell, generated from noise, one row per sample."""
     adata = AnnData(np.random.default_rng(0).standard_normal((20, 2)).astype(np.float32))
     dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep=A.X).build(), batch_size=8)
-    inference = ODEInference(
-        _module(), ODEInferenceConfig(generate_from_noise=True, n_samples=10, n_steps=2), dims=dmod.data_dims
+    config = ODEInferenceConfig(generate_from_noise=True, n_samples=3, n_steps=2, return_trajectory=True)
+    inference = ODEInference(_module(), config, dims=dmod.data_dims)
+    sizes = []
+    forward = inference.module.forward
+
+    def record_size(t, x, **kwargs):
+        sizes.append(len(x))
+        return forward(t, x, **kwargs)
+
+    monkeypatch.setattr(inference.module, "forward", record_size)
+    pred, raw = predict_adata(
+        dmod.dm,
+        dmod.data_dims,
+        inference,
+        adata,
+        batch_size=batch_size,
+        return_raw=True,
+        predict_kwargs={"n_samples": override},
     )
-    pred = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
-    assert pred.n_obs == 10 and pred.n_vars == 2
+    count = override or 3
+    assert pred.shape == raw.X.shape == (count, 2)
+    assert raw.raw_samples is None and raw.traj.shape == (2, 1, count, 2)
+    assert max(sizes) <= (batch_size or count)
+    np.testing.assert_array_equal(pred.X, pred.obsm["trajectory"][:, -1, 0])
+    assert inference.config.n_samples == 3
     assert "source_obs_name" not in pred.obs
 
 
@@ -495,3 +517,31 @@ def test_reduced_predictions_have_no_source_index(dims):
     out = plan.validation_step(next(iter(dmod.val_dataloader()[0])), 0)
     assert out["source_index"] is None
     assert out["preds"].shape == (1, 2)
+
+
+@pytest.mark.parametrize("override", [None, 3])
+def test_unconditional_group_draws_across_apis(override):
+    adata = AnnData(np.ones((8, 2), dtype=np.float32), obsm={"cov": np.arange(8)[:, None]})
+    dm = DataManagerConfig(target_sample_rep=A.X, target_continuous_covs=(A.obsm["cov"],)).build()
+    dims = dm.get_data_dimensionalities(adata)
+    inference = _noise_inference(dims, n_samples=5)
+    kwargs = {"n_samples": override}
+    plan = TrainingPlan(
+        CFMTraining(inference.module, dims=dims),
+        inference_method=inference,
+        metrics={"spy": _Spy()},
+        predict_kwargs=kwargs,
+    )
+    batch, _ = next(iter(dm.get_eval_loader(adata)))
+    assert batch["target_response_data"]
+    plan.validation_step(batch, 0)
+    count = override or 5
+    assert plan.metrics["val"]["spy"].preds[0].shape == (count, 2)
+    records = _trainer().predict(plan, dataloaders=dm.get_eval_loader(adata))
+    trainer_pred = predictions_to_adata(dims, records)
+    for size in (None, 2):
+        pred = predict_adata(dm, dims, inference, adata, batch_size=size, predict_kwargs=kwargs)
+        assert pred.shape == trainer_pred.shape == (count, 2)
+        assert not pred.obsm and not trainer_pred.obsm
+        if size is None:
+            np.testing.assert_array_equal(pred.X, trainer_pred.X)

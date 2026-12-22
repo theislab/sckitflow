@@ -10,8 +10,6 @@ import pandas as pd
 import pytest
 import torch
 
-pytest.importorskip("anndata")
-
 import sckitflow._predict as predict_module
 from sckitflow._predict import (
     _get_pred_obsm_dict,

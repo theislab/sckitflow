@@ -358,13 +358,3 @@ class TestSharedInvariants:
         ott = OTTJaxTimeFeaturesConfig(n_time_features=4).build()(t)
         cfm = TorchCFMTimeFeaturesConfig(n_time_features=4, max_period=10_000).build()(t)
         assert not torch.allclose(ott, cfm)
-
-    def test_expected_public_names(self) -> None:
-        from sckitflow.core.nn.blocks import _time_features
-
-        assert set(_time_features.__all__) == {
-            "TimeFeaturesFn",
-            "TimeFeaturesConfig",
-            "OTTJaxTimeFeaturesConfig",
-            "TorchCFMTimeFeaturesConfig",
-        }

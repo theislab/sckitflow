@@ -1,12 +1,4 @@
-"""Tests for :class:`ResNetConditioning` and :class:`ResNetConditioningConfig`.
-
-The source module currently has a ``SyntaxError`` (bare ``*`` without a
-trailing comma in ``ResNetConditioning.__init__``) which prevents the whole
-``sckitflow.core.nn.conditioning._resnet`` module from being imported. The
-lazy import guard below ensures the test file still collects, and the
-``test_resnet_conditioning_module_importable`` diagnostic fails loudly with
-the underlying exception so a CI run does not silently skip everything.
-"""
+"""Tests for :class:`ResNetConditioning` and :class:`ResNetConditioningConfig`."""
 
 from __future__ import annotations
 

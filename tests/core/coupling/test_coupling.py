@@ -11,11 +11,6 @@ from sckitflow.core.coupling import (
     CouplingConfig,
     FusedGromovWassersteinCouplingConfig,
     GromovWassersteinCouplingConfig,
-)
-
-pytest.importorskip("ot")
-
-from sckitflow.core.coupling import (
     independent_coupling,
     ot_linear_coupling,
     ot_quadratic_coupling,

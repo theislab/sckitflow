@@ -297,8 +297,11 @@ class DataManager:
             if isinstance(rep, MultiAcc)
             else layer_names(state, "target_sample_rep")
         )
-        if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc):
+        source_names = (
             layer_names(sources, "source_sample_rep")
+            if len(sources) > 0 and isinstance(cfg.source_sample_rep, LayerAcc)
+            else None
+        )
 
         lin = width(cfg.rep_lin, list(range(len(parts))), "rep_lin") if cfg.rep_lin is not None else None
         return DataDimensions(
@@ -323,6 +326,7 @@ class DataManager:
             if cfg.target_rep_quad is not None
             else None,
             source_state_dim=source_dim,
+            source_feature_names=source_names,
         )
 
     def _selection(

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- Docs organised by task: Get started, Concepts (the flow matching math, the data model, training and inference), How-to guides, Extending sckitflow with a worked example per extension point, and an API reference grouped the same way. `sckitflow.core.nn.ModuleConfig` is public, as the base for a custom velocity field
 - Explicit `pairs` can assign multiple source groups to one target. Training selects one source group per batch and evaluation pools the eligible source rows before subsampling.
 
 - Conditions per observation on either side: `TargetConditionConfig` and `SourceConditionConfig` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow

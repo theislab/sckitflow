@@ -224,6 +224,31 @@ def test_predict_adata_unconditional(batch_size, override, monkeypatch):
     assert "source_obs_name" not in pred.obs
 
 
+@pytest.mark.parametrize(
+    ("n_samples", "latent", "kwargs", "expected"),
+    [
+        (None, None, {}, 1),
+        (3, torch.zeros(10, 2), {}, 10),
+        (3, None, {"n_samples": 0}, "positive"),
+        (3, None, {"n_obs": 4}, "n_obs"),
+    ],
+)
+def test_predict_adata_standalone_edge_cases(n_samples, latent, kwargs, expected):
+    adata = AnnData(np.zeros((20, 2), dtype=np.float32))
+    dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep=A.X).build(), batch_size=8)
+    config = ODEInferenceConfig(n_samples=n_samples, n_steps=2)
+    inference = ODEInference(_module(), config, dims=dmod.data_dims, latent=latent)
+
+    def run():
+        return predict_adata(dmod.dm, dmod.data_dims, inference, adata, batch_size=2, predict_kwargs=kwargs)
+
+    if isinstance(expected, str):
+        with pytest.raises(ValueError, match=expected):
+            run()
+    else:
+        assert run().n_obs == expected
+
+
 def test_predict_adata_schema(paired, dims):
     dmod, adata = paired
     pred = predict_adata(dmod.dm, dmod.data_dims, _inference(_module(), dims), adata)

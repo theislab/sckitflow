@@ -145,8 +145,7 @@ class TrainingPlan(pl.LightningModule):
             return None
 
         generator = generators(self.seed, VALIDATE, dataloader_idx, batch_idx, device=self.device)
-        inputs = _prediction_batch(self.inference_method, batch)
-        preds = self.inference_method.predict(inputs, generator=generator, **self._predict_kwargs)
+        preds = self.inference_method.predict(batch, generator=generator, **self._predict_kwargs)
         # score every sample, not their mean: the metrics compare distributions, and a mean over samples shrinks one
         samples = getattr(preds, "raw_samples", None)
         preds = getattr(preds, "X", preds) if samples is None else samples.reshape(-1, samples.shape[-1])

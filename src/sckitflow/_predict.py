@@ -303,6 +303,8 @@ def predict_adata(
             step_data = _prediction_batch(inference_method, step_data)
             standalone = isinstance(inference_method, ODEInference) and step_data["n_obs"] is None
             if standalone:
+                if predict_kwargs.get("n_obs") is not None:
+                    raise ValueError("Standalone draws have no input rows. Pass n_obs to ODEInference.predict.")
                 requested = predict_kwargs.get("n_samples")
                 count = (inference_method.config.n_samples or 1) if requested is None else requested
                 if count < 1:

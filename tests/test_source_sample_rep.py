@@ -148,8 +148,10 @@ def test_condition_encoder_reads_the_other_space():
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
     assert model.inference_method.requires_source
-    with pytest.raises(ValueError, match="ignores the cross-space inputs"):
-        _spec(module={}).build([ctrl, pert])
+    unread = SetEncoderConfig(output_dim=8, categorical_input_layers={"drug": LAYER, "cell_line": LAYER})
+    for module in ({}, {"condition_encoder": unread}):
+        with pytest.raises(ValueError, match="ignores the cross-space inputs"):
+            _spec(module=module).build([ctrl, pert])
 
 
 def test_reloading_needs_target_cells(tmp_path):

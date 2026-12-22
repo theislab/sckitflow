@@ -124,6 +124,8 @@ class StepData(TypedDict, total=False):
     source_row: torch.Tensor | None
     target_group_key: tuple | None
     n_obs: int | None
+    # Set by surrogate pairing only: the leading pair axis laid out before ``n_obs``.
+    n_pairs: int | None
 
 
 def new_step_data(**fields: Unpack[StepData]) -> StepData:
@@ -150,6 +152,7 @@ def new_step_data(**fields: Unpack[StepData]) -> StepData:
         "source_row": None,
         "target_group_key": None,
         "n_obs": None,
+        "n_pairs": None,
     }
     data.update(fields)  # type: ignore[typeddict-item]
     return data

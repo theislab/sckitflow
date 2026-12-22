@@ -78,10 +78,8 @@ class CFMTraining(AbstractFlowMethod):
 class CFMTrainingConfig(TrainingMethodConfig):
     """Conditional Flow Matching training.
 
-    Uniform times span [0, 1). Noisy Brownian bridges with zero terminal noise
-    have infinite expected squared target velocity. For a standard Gaussian start,
-    a positive ``GaussianBridgePathConfig.sigma_min`` gives finite endpoint velocities
-    by smoothing the terminal distribution.
+    Under uniform times, a path whose noise slope diverges at an endpoint has
+    infinite expected loss. See the path docs.
     """
 
     time_sampler: TimeSamplerConfig = UniformTimeSamplerConfig()

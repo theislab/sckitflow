@@ -85,7 +85,7 @@ def subscript_step_data(
         "target_dataset",
         "target_row",
     )
-    batch_fields = ("target_group_data", "target_group_key", "n_obs")
+    batch_fields = ("target_group_data", "target_group_key", "n_obs", "n_pairs")
 
     # A field on neither side would keep its row order while the rest of the batch
     # is permuted -- wrong rows, no error. Checked only when something is actually

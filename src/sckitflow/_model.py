@@ -40,13 +40,11 @@ from sckitflow._predict_direct import predict_direct
 from sckitflow.core.methods import (
     FlowConfig,
     InferenceMethodConfig,
-    NoiseSamplerConfig,
     SupportsInference,
     SupportsTraining,
     TrainingMethodConfig,
 )
 from sckitflow.core.nn._config import ModuleConfig
-from sckitflow.core.nn.fields._base import BaseNeuralFieldConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
 from sckitflow.data._sampling import selector_values
 
@@ -158,14 +156,10 @@ class ModelConfig(PretrainedConfig):
         needs_source = flow.requires_source or getattr(module, "requires_source", False)
         if needs_source and not selector_values(self.data.source):
             raise ValueError("This flow requires a source selector in the data configuration.")
-        if (
-            dims.source_state_dim is not None
-            and not needs_source
-            and isinstance(self.flow.initial, NoiseSamplerConfig)
-            and isinstance(self.module, BaseNeuralFieldConfig)
-            and self.module.condition_encoder is None
-        ):
-            raise ValueError("A noise start without a condition encoder ignores the cross-space inputs.")
+        if dims.source_state_dim is not None and not needs_source:
+            raise ValueError(
+                'The field ignores the cross-space inputs. Add a "source_state" input to its condition encoder.'
+            )
         training = self.training.build(module, dims=dims, flow=flow)
         inference = self.inference.build(module, dims=dims, flow=flow) if self.inference is not None else None
         return Model(

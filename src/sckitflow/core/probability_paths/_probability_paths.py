@@ -27,7 +27,8 @@ class _BridgeNoiseMixin:
     r"""Mixin supplying the Brownian-bridge noise schedule :math:`\sigma_t = \sigma \sqrt{t (1 - t)}`.
 
     The standard deviation vanishes at both endpoints and peaks at :math:`t = \tfrac{1}{2}`, so the path is
-    anchored on :math:`\boldsymbol{x}_0` and :math:`\boldsymbol{x}_1` and noisiest in between.
+    anchored on :math:`\boldsymbol{x}_0` and :math:`\boldsymbol{x}_1` and noisiest in between. Its slope diverges
+    at both endpoints, so the expected squared target velocity is infinite under uniform times.
     """
 
     def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:

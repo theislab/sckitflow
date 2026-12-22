@@ -56,20 +56,21 @@ class ODEInference(AbstractFlowMethod):
         :param dims: The shape spec of the data the module was built for. Its
             ``state_dim`` sizes the latent.
         :param latent: Optional initial latent state; when provided, sampling from
-            the noise distribution is skipped. It is moved to the module's device
+            the initial distribution is skipped. It is moved to the module's device
             and dtype. Live, so not part of the config.
         """
         super().__init__(module, dims=dims, flow=flow)
         self.config = config or ODEInferenceConfig()
-        self.resolve_draws(None)
         self._latent = latent
+        # Reject a configured draw count the flow cannot honor here, not on the first batch.
+        self.resolve_draws(None)
 
     def resolve_draws(self, n_samples: int | None) -> int | None:
-        """Resolve draw counts before batching. A deterministic start has no draw axis."""
+        """Resolve draw counts before batching. A deterministic start has no draw axis unless a latent replaces it."""
         if n_samples is not None and n_samples < 1:
             raise ValueError("n_samples must be positive.")
         draws = self.config.n_samples if n_samples is None else n_samples
-        if not self.flow.deterministic:
+        if not self.flow.deterministic or self.latent is not None:
             return draws
         if draws not in (None, 1):
             raise ValueError("A deterministic flow supports one draw per input.")
@@ -102,30 +103,30 @@ class ODEInference(AbstractFlowMethod):
         # Initial states can come from an observed source or a distribution.
         draws = self.resolve_draws(n_samples)
         # Surrogate prediction already lays out pairs along the sample axis (pairs, settings, features).
-        paired = source_state is not None and source_state.ndim == 3
+        n_pairs = step_data.get("n_pairs")
         if self.latent is not None:
             latent = self.latent.to(device=self.device, dtype=self.dtype)
         else:
-            if source_state is not None:
-                rows = source_state.shape[0]
-            else:
-                # An unconditional prior has no inputs to replicate unless the caller gives it rows,
-                # e.g. one draw per input cell with guidance. Conditions default to the batch's rows.
-                rows = n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs")
-            if rows is None and condition_dict:
-                raise ValueError("Conditional generation without sources needs n_obs.")
-            if paired:
+            if n_pairs is not None:
                 if draws not in (None, 1):
-                    raise ValueError("Paired source batches already include a sample axis.")
-                shape = (*source_state.shape[:-1], self.dims.state_dim)
-            elif rows is None:
-                shape = (1 if draws is None else draws, self.dims.state_dim)
+                    raise ValueError("Paired batches already include a sample axis.")
+                shape = (n_pairs, step_data["n_obs"], self.dims.state_dim)
             else:
-                shape = (rows, self.dims.state_dim) if draws is None else (draws, rows, self.dims.state_dim)
+                if source_state is not None:
+                    rows = source_state.shape[0]
+                else:
+                    # An unconditional prior has no inputs to replicate unless the caller gives it rows,
+                    # e.g. one draw per input cell with guidance. Conditions default to the batch's rows.
+                    rows = n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs")
+                if rows is None and condition_dict:
+                    raise ValueError("Conditional generation without sources needs n_obs.")
+                if rows is None:
+                    shape = (1 if draws is None else draws, self.dims.state_dim)
+                else:
+                    shape = (rows, self.dims.state_dim) if draws is None else (draws, rows, self.dims.state_dim)
             latent = self.flow.sample(inputs, shape, device=self.device, dtype=self.dtype, generator=generator)
 
-        # ----- 3. Expand conditioning to match latent dimensions -----
-        if not paired:
+        if n_pairs is None:
             condition_dict = expand_conditioning(latent, condition_dict)
 
         solver_kwargs = dict(self.config.solver_kwargs)

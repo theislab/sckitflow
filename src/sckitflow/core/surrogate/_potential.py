@@ -77,6 +77,7 @@ def _pair_leaf(
         "target_group_data": groups,
         "target_condition_data": {**{k: lay_out(v, tgt_idx) for k, v in extra.items()}, **conds},
         "n_obs": n,
+        "n_pairs": n_pairs,
     }
     return paired, conds
 

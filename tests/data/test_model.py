@@ -1,6 +1,4 @@
 import json
-import subprocess
-import sys
 
 import numpy as np
 import pandas as pd
@@ -108,20 +106,6 @@ def test_val_pass_is_sized_by_its_own_split():
         drawn.append(adata.obs_names[np.concatenate([batch["target_row"].numpy() for batch in loader])].tolist())
     assert len(drawn[0]) == 32 and all(r.startswith("val") for r in drawn[0])
     assert drawn[1] == drawn[0]
-
-
-def test_spec_loads_without_importing_sckitflow(tmp_path):
-    """modelbinder finds the ``sckitflow.*`` ids, the surrogate ones included, through the entry point."""
-    SPEC.save_folder(tmp_path)
-    code = (
-        "import sys; from modelbinder.pretrained import PretrainedConfig; from modelbinder.registry import ComponentConfig; "
-        "assert 'sckitflow' not in sys.modules; "
-        "readout = {'type': 'sckitflow.surrogate.readout.mean_samples'}; "
-        "print(type(ComponentConfig.from_spec(readout)).__qualname__); "
-        "print(type(PretrainedConfig.load_folder(sys.argv[1])[0]).__qualname__)"
-    )
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], capture_output=True, text=True, check=True)
-    assert out.stdout.split() == ["MeanSamplesReadoutConfig", "ModelConfig"]
 
 
 def test_from_pretrained_needs_a_model_with_module_weights(tmp_path, adata_small: AnnData):

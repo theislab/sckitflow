@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 from anndata import AnnData
+from lightning.pytorch.utilities import move_data_to_device
 from tqdm import tqdm
 
 from sckitflow._random import PREDICT, generators
@@ -211,7 +212,7 @@ def predictions_to_adata(
     return pred_adata
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def predict_adata(
     manager: DataManager,
     dims: DataDimensions,
@@ -230,8 +231,8 @@ def predict_adata(
 ) -> AnnData | tuple[AnnData, PredictionData]:
     """Predicts over ``adata``, one deterministic pass per group, into one `AnnData`.
 
-    Batches follow the module's device and dtype. With a built or loaded model, pass
-    ``model.manager, model.dims, model.inference_method``.
+    Batches are read on the CPU in the module's dtype and moved to its device one at a time. With a built or
+    loaded model, pass ``model.manager, model.dims, model.inference_method``.
 
     A plain pass rather than ``Trainer.predict``: predicting needs no loop machinery, and our eval loader
     cannot shard, so multi-device prediction would silently duplicate rows. For a prediction writer or
@@ -268,10 +269,9 @@ def predict_adata(
         raise ValueError(f"batch_size must be positive, got {batch_size}")
 
     param = next(inference_method.module.parameters(), None)
-    device = None if param is None else param.device
+    device = torch.device("cpu") if param is None else param.device
     loader = manager.get_eval_loader(
         adata,
-        device=None if device is None else str(device),
         dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
@@ -289,10 +289,10 @@ def predict_adata(
             step = n_obs if batch_size is None else batch_size
             preds = []
             for j, start in enumerate(range(0, n_obs, step)):
-                rows = torch.arange(start, min(start + step, n_obs), device=device)
+                rows = torch.arange(start, min(start + step, n_obs))
                 batch = step_data if len(rows) == n_obs else subscript_step_data(step_data, rows, rows)
-                reference = next((t for t in (batch["target_state"], batch["source_state"]) if t is not None), None)
-                generator = generators(seed, PREDICT, j, i, device=device if reference is None else reference.device)
+                batch = move_data_to_device(batch, device)
+                generator = generators(seed, PREDICT, j, i, device=device)
                 preds.append(inference_method.predict(batch, generator=generator, **predict_kwargs))
             group = preds[0] if len(preds) == 1 else concatenate_predictions(preds)
             records.append(prediction_record(loader, step_data, leaf, group))

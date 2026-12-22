@@ -1,4 +1,4 @@
-"""Direct prediction from input observations and a design of requested conditions."""
+"""Direct prediction from input observations and a table of requested conditions."""
 
 from __future__ import annotations
 
@@ -23,26 +23,36 @@ from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfi
 if TYPE_CHECKING:
     from sckitflow._model import Model
 
+SOURCE_IDX_COL = "source_idx"
+CONDITION_IDX_COL = "condition_idx"
+CONDITION_ID_COL = "condition_id"
+
 
 def _has_source_encoder(model: Model) -> bool:
     return getattr(model.spec.module, "source_encoder", None) is not None
 
 
-def _design(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:
+def _starts_from_cells(model: Model) -> bool:
+    """Whether the flow integrates from its input cells rather than from noise, as it trained."""
+    method = model.inference_method
+    return isinstance(method, ODEInference) and not method.generate_from_noise and model.spec.data.source is not None
+
+
+def _conditions(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:
     if conditions is None:
         conditions = {}
     if not isinstance(conditions, Mapping | pd.DataFrame):
         raise TypeError("conditions must be a mapping or DataFrame.")
     table = conditions if isinstance(conditions, pd.DataFrame) else pd.DataFrame([conditions])
     if len(table) == 0 or not table.columns.is_unique:
-        raise ValueError("Provide at least one setting and unique condition columns.")
+        raise ValueError("Provide at least one condition and unique condition columns.")
     specs = model.spec.data.conditions
     groups = {col for spec in specs.values() if isinstance(spec, GroupConditionConfig) for col in spec.columns}
     targets = {name for name, spec in specs.items() if isinstance(spec, TargetConditionConfig)}
     if ambiguous := groups & targets & set(table.columns):
         raise ValueError(f"Ambiguous group and target conditions: {ambiguous}.")
     allowed = groups | targets
-    reserved = {SAMPLE_COL, SOURCE_COL, "input_idx", "condition_idx", "condition_id"}
+    reserved = {SAMPLE_COL, SOURCE_COL, SOURCE_IDX_COL, CONDITION_IDX_COL, CONDITION_ID_COL}
     if collisions := allowed & reserved:
         raise ValueError(f"Condition names overlap prediction metadata: {collisions}.")
     if unknown := set(table.columns) - allowed:
@@ -52,18 +62,16 @@ def _design(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -
     return table
 
 
-def _groups(model: Model, adata: AnnData | None, setting: dict):
+def _groups(model: Model, adata: AnnData | None, condition: dict):
     """Only group encodings need homogeneous batches. Keep original positions for reassembly."""
     frame = pd.DataFrame(index=range(1 if adata is None else adata.n_obs))
     for spec in model.spec.data.conditions.values():
         if isinstance(spec, GroupConditionConfig):
             for col in spec.columns:
-                if col in setting:
-                    if not pd.api.types.is_scalar(setting[col]):
-                        raise ValueError(
-                            f"Group condition {col!r} must be scalar. Pass a DataFrame for multiple settings."
-                        )
-                    frame[col] = setting[col]
+                if col in condition:
+                    if not pd.api.types.is_scalar(condition[col]):
+                        raise ValueError(f"Group condition {col!r} must be scalar. Pass a DataFrame for several.")
+                    frame[col] = condition[col]
                 elif adata is not None and col in adata.obs:
                     frame[col] = adata.obs[col].to_numpy()
                 else:
@@ -77,7 +85,7 @@ def _groups(model: Model, adata: AnnData | None, setting: dict):
             yield frame.iloc[rows[:1]], rows
 
 
-def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: dict) -> StepData:
+def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, condition: dict) -> StepData:
     device, dtype = _placement_of(model.module)
     n = 1 if cells is None else cells.n_obs
 
@@ -93,7 +101,7 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
     # A noise prior may receive measurements only via guidance. Their width and even
     # their feature space are independent of the state being generated.
     needs_state = (
-        not flow or not method.generate_from_noise or _has_source_encoder(model) or cfg.source_sample_rep is not None
+        not flow or _starts_from_cells(model) or _has_source_encoder(model) or cfg.source_sample_rep is not None
     )
     if cells is not None and needs_state:
         own_space = flow and cfg.source_sample_rep is not None
@@ -120,14 +128,14 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
         if isinstance(spec, GroupConditionConfig):
             groups[name] = tensor(encode(spec, name, group))
             continue
-        if name in setting and isinstance(spec, TargetConditionConfig):
+        if name in condition and isinstance(spec, TargetConditionConfig):
             if is_obs_column(spec.ref):
-                values = encode(spec, name, pd.Series([setting[name]], name=spec.ref.idx))
+                values = encode(spec, name, pd.Series([condition[name]], name=spec.ref.idx))
             else:
-                values = np.asarray(setting[name]).reshape(1, -1)
+                values = np.asarray(condition[name]).reshape(1, -1)
             value = tensor(values).expand(n, -1)
         elif cells is None:
-            raise ValueError(f"Condition {name!r} requires input cells or an explicit target setting.")
+            raise ValueError(f"Condition {name!r} requires input cells or an explicit target value.")
         elif is_obs_column(spec.ref):
             value = tensor(encode(spec, name, cells.obs[spec.ref.idx]))
         else:
@@ -156,7 +164,7 @@ def predict_direct(
     seed: int,
     guidance: Callable[[VfFn, AnnData | None], VfFn] | None,
 ) -> AnnData:
-    """Run one design row at a time."""
+    """Predict for one row of ``conditions`` at a time."""
     method = model.inference_method
     if method is None:
         raise ValueError("This model has no inference method.")
@@ -171,33 +179,31 @@ def predict_direct(
     if flow and method.latent is not None:
         raise ValueError("For a fixed latent, call inference_method.predict directly.")
     if adata is None and (
-        (flow and not method.generate_from_noise and model.spec.data.source is not None)
-        or model.dims.source_state_dim is not None
-        or _has_source_encoder(model)
+        _starts_from_cells(model) or model.dims.source_state_dim is not None or _has_source_encoder(model)
     ):
         raise ValueError("This model starts from input cells. Pass adata.")
     draws = n_samples
     if draws is None:
         draws = method.config.n_samples if flow and method.config.n_samples is not None else 1
-    if flow and adata is not None and not method.generate_from_noise:
+    if adata is not None and _starts_from_cells(model):
         if n_samples is not None and n_samples > 1:
             raise ValueError("A deterministic flow from input cells produces one draw per cell.")
         draws = 1
-    design = _design(model, conditions)
+    conditions = _conditions(model, conditions)
     device, _ = _placement_of(model.module)
     training = model.module.training
     model.module.eval()
     outputs, metadata, trajectories = [], [], []
     try:
-        for i in range(len(design)):
-            setting = {key: design[key].iat[i] for key in design.columns}
-            for group, rows in _groups(model, adata, setting):
+        for i in range(len(conditions)):
+            condition = {key: conditions[key].iat[i] for key in conditions.columns}
+            for group, rows in _groups(model, adata, condition):
                 count = draws if adata is None else len(rows)
                 size = count if batch_size is None else batch_size
                 for start in range(0, count, size):
                     idx = rows[start : start + size]
                     cells = None if adata is None else adata[idx]
-                    step = _batch(model, cells, group, setting)
+                    step = _batch(model, cells, group, condition)
                     samples = min(size, count - start) if cells is None else draws
                     rng = generators(seed, PREDICT, len(outputs), device=device)
                     if flow:
@@ -207,7 +213,7 @@ def predict_direct(
                             generator=rng,
                             n_samples=samples,
                             velocity_transform=transform,
-                            n_inputs=None if cells is None else len(idx),
+                            n_obs=None if cells is None else len(idx),
                         )
                     else:
                         pred = method.predict(step, generator=rng)
@@ -222,21 +228,20 @@ def predict_direct(
                             traj = traj.transpose(0, 2, 1, 3).reshape(len(x), traj.shape[1], -1)
                         trajectories.append(traj)
                     obs = group.iloc[np.zeros(len(x), dtype=int)].reset_index(drop=True)
-                    for key, value in setting.items():
+                    for key, value in condition.items():
                         obs[key] = [value] * len(x)
-                    obs["condition_idx"] = i
-                    obs["condition_id"] = [design.index[i]] * len(x)
+                    obs[CONDITION_IDX_COL] = i
+                    obs[CONDITION_ID_COL] = [conditions.index[i]] * len(x)
                     if cells is not None:
                         obs[SOURCE_COL] = cells.obs_names.repeat(samples)
-                        obs["input_idx"] = np.repeat(idx, samples)
+                        obs[SOURCE_IDX_COL] = np.repeat(idx, samples)
                     obs[SAMPLE_COL] = np.tile(np.arange(samples), n) + (start if cells is None else 0)
                     metadata.append(obs)
     finally:
-        # Restore the previous train/eval flag even on failure.
         model.module.train(training)
 
     obs = pd.concat(metadata, ignore_index=True)
-    order = obs.sort_values(["condition_idx", "input_idx", SAMPLE_COL]).index if adata is not None else obs.index
+    order = obs.sort_values([CONDITION_IDX_COL, SOURCE_IDX_COL, SAMPLE_COL]).index if adata is not None else obs.index
     obs = obs.loc[order].reset_index(drop=True)
     obs.index = obs.index.astype(str)
     obsm = {"trajectory": np.concatenate(trajectories)[order]} if trajectories else {}

@@ -301,3 +301,12 @@ def test_grouping_by_voltage_selects_sources_without_conditioning():
     [(batch, leaf)] = dm.get_eval_loader(adata)
     assert leaf == target
     assert set(batch["source_state"][:, 0].tolist()) == set(range(128))
+
+
+def test_direct_prediction_reads_only_its_input_cells():
+    ctrl, pert = _panels()
+    model = _spec().build([ctrl, pert])
+    cells = ctrl[:4].copy()
+    cells.obs["drug"] = pert.obs["drug"].iloc[0]
+    pred = model.predict(cells)
+    assert list(pred.obs.source_obs_name) == list(cells.obs_names)

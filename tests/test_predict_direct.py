@@ -8,21 +8,17 @@ import pytest
 import torch
 from anndata import AnnData
 from anndata.acc import A
-from tests.test_obs_conditions import _panels
-from tests.test_obs_conditions import _spec as panel_spec
-from tests.test_source_sample_rep import _spec as two_space_spec
-from tests.test_source_sample_rep import _two_spaces
 
 from sckitflow import ModelConfig
 from sckitflow.core._types import PredictionData
-from sckitflow.core.methods import CFMTrainingConfig, ODEInferenceConfig
+from sckitflow.core.methods import CFMTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.data import DataManagerConfig, GroupConditionConfig, TargetConditionConfig
 
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))]
 
 
-def _model(*, noise=True, conditional=False):
+def _model(*, noise=True, conditional=False, source=False):
     data = AnnData(np.zeros((4, 2), dtype=np.float32))
     data.obs["drug"] = ["A", "B", "A", "B"]
     data.uns["embeddings"] = {"A": np.ones(2), "B": np.zeros(2)}
@@ -38,6 +34,7 @@ def _model(*, noise=True, conditional=False):
     spec = ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.X,
+            source={"drug": "A"} if source else None,
             target_group_by=("drug",) if conditional else (),
             conditions=conditions if conditional else {},
         ),
@@ -54,34 +51,9 @@ def _model(*, noise=True, conditional=False):
     return model, data
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_cross_two_spaces(device):
-    ctrl, pert = _two_spaces()
-    model = two_space_spec().build([ctrl, pert])
-    model.module.to(device).train()
-    cells = ctrl[:2].copy()
-    del cells.obs["drug"]
-    del cells.uns["drug"]
-    drug = pert.obs["drug"].iloc[0]
-    table = pd.DataFrame({"drug": [drug, drug]}, index=["a", "b"])
-    pred = model.predict(cells, conditions=table, n_samples=3, batch_size=1)
-    assert pred.shape == (12, 6)
-    assert list(pred.obs.source_obs_name) == list(cells.obs_names.repeat(3)) * 2
-    assert list(pred.obs.sample_idx) == [0, 1, 2] * 4
-    assert list(pred.obs.condition_id) == ["a"] * 6 + ["b"] * 6
-    assert model.module.training and model.inference_method.config.n_samples == 1
-    assert np.isfinite(pred.X).all()
-    assert not np.array_equal(pred.X[0], pred.X[1])
-    np.testing.assert_array_equal(pred.X, model.predict(cells, conditions=table, n_samples=3, batch_size=1).X)
-
-
-def test_input_only():
-    ctrl, pert = _panels()
-    model = panel_spec().build([ctrl, pert])
-    cells = ctrl[:4].copy()
-    cells.obs["drug"] = pert.obs["drug"].iloc[0]
-    pred = model.predict(cells)
-    assert list(pred.obs.source_obs_name) == list(cells.obs_names)
+class _Reconstruction:
+    def predict(self, step_data, *, generator):
+        return PredictionData(X=step_data["target_state"] + 1)
 
 
 def test_generate_noise_and_trajectories():
@@ -104,31 +76,63 @@ def test_generate_conditions():
     np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
     pred = model.predict(data, conditions={"dose": 5.0})
     assert list(pred.obs.drug) == list(data.obs.drug.repeat(2))
-    assert list(pred.obs.input_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
+    assert list(pred.obs.source_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
     np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
 
 
 def test_source_start():
-    model, data = _model(noise=False)
+    model, data = _model(noise=False, source=True)
     data.X[:] = np.arange(8).reshape(4, 2)
     np.testing.assert_array_equal(model.predict(data).X, data.X)
     with pytest.raises(ValueError, match="deterministic"):
         model.predict(data, n_samples=2)
-    # Without a source selector the flow trained from noise, so it can still draw without inputs.
+
+
+def test_noise_model_draws_from_noise_for_input_cells():
+    # Without a source selector the flow trained from noise, so input cells do not seed it.
+    model, data = _model(noise=False)
+    data.X[:] = np.arange(8).reshape(4, 2)
+    pred = model.predict(data, n_samples=2)
+    assert list(pred.obs.source_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
+    assert not np.array_equal(pred.X[::2], data.X)
     assert model.predict(n_samples=2).n_obs == 2
 
 
 def test_reconstruction():
     model, data = _model()
-
-    class Reconstruction:
-        def predict(self, step_data, *, generator):
-            return PredictionData(X=step_data["target_state"] + 1)
-
-    reconstructed = replace(model, inference_method=Reconstruction())
+    reconstructed = replace(model, inference_method=_Reconstruction())
     np.testing.assert_array_equal(reconstructed.predict(data, batch_size=2).X, data.X + 1)
-    with pytest.raises(ValueError, match="input cells"):
-        reconstructed.predict()
+    for kwargs in ({}, {"adata": data, "n_samples": 2}, {"adata": data, "guidance": lambda vf, cells: vf}):
+        with pytest.raises(ValueError, match="Custom reconstruction"):
+            reconstructed.predict(**kwargs)
+
+
+def test_rejects_predictions_of_the_wrong_shape():
+    model, data = _model()
+
+    class Narrow:
+        def predict(self, step_data, *, generator):
+            return PredictionData(X=step_data["target_state"][:, :1])
+
+    with pytest.raises(ValueError, match="Inference returned"):
+        replace(model, inference_method=Narrow()).predict(data)
+
+
+def test_checks_input_state_width():
+    model, data = _model()
+    data.obsm["pca"] = np.zeros((4, 2), dtype=np.float32)
+    cfg = model.spec.data.model_copy(update={"target_sample_rep": A.obsm["pca"]})
+    model = replace(model.spec.model_copy(update={"data": cfg}).build(data), inference_method=_Reconstruction())
+    data.obsm["pca"] = np.zeros((4, 3), dtype=np.float32)
+    with pytest.raises(ValueError, match="Expected 2 input features"):
+        model.predict(data)
+
+
+def test_refuses_a_fixed_latent():
+    model, _ = _model()
+    method = ODEInference(model.module, model.inference_method.config, dims=model.dims, latent=torch.zeros(1, 2))
+    with pytest.raises(ValueError, match="fixed latent"):
+        replace(model, inference_method=method).predict()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -158,7 +162,7 @@ def test_guided_inverse(device):
     np.testing.assert_array_equal(guided.X[:, 1], plain.X[:, 1])
 
 
-def test_design_leaves_input_unchanged_and_accepts_numpy_counts():
+def test_conditions_leave_input_unchanged_and_accept_numpy_counts():
     model, data = _model(conditional=True)
     before = data.obs.copy()
     model.predict(data, conditions={"drug": "B"})
@@ -204,18 +208,6 @@ def test_source_transport_requires_input_cells():
         model.predict()
 
 
-def test_separate_source_layer_checks_input_marker_order():
-    ctrl, pert = _two_spaces()
-    spec = two_space_spec()
-    data = spec.data.model_copy(update={"source_sample_rep": A.X})
-    model = spec.model_copy(update={"data": data}).build([ctrl, pert])
-    cells = ctrl[:2].copy()
-    cells.obs["drug"] = pert.obs["drug"].iloc[0]
-    assert model.predict(cells).shape == (2, 6)
-    with pytest.raises(ValueError, match="feature order"):
-        model.predict(cells[:, ::-1])
-
-
 @pytest.mark.parametrize(
     ("kwargs_for", "error", "match"),
     [
@@ -223,7 +215,9 @@ def test_separate_source_layer_checks_input_marker_order():
         (lambda data: {"adata": data, "n_samples": 0}, ValueError, "positive"),
         (lambda data: {"adata": data, "n_samples": True}, ValueError, "positive"),
         (lambda data: {"conditions": [("drug", "A")]}, TypeError, "mapping or DataFrame"),
-        (lambda data: {"conditions": pd.DataFrame({"drug": []})}, ValueError, "at least one setting"),
+        (lambda data: {"conditions": pd.DataFrame({"drug": []})}, ValueError, "at least one condition"),
+        (lambda data: {"conditions": {"drug": "A"}}, ValueError, "requires input cells"),
+        (lambda data: {"conditions": {"drug": "A", "dose": [1.0, 2.0]}}, ValueError, "Expected 1 features"),
         (lambda data: {"conditions": {"drug": None, "dose": 1.0}}, ValueError, "Missing values"),
         (lambda data: {"conditions": {"dose": 1.0}}, ValueError, "drug"),
         (lambda data: {"conditions": {"drug": "C", "dose": 1.0}}, KeyError, "'C'.*built from"),
@@ -240,6 +234,15 @@ def test_rejects_invalid_requests(kwargs_for, error, match):
     model, data = _model(conditional=True)
     with pytest.raises(error, match=match):
         model.predict(**kwargs_for(data))
+
+
+def test_condition_names_cannot_shadow_prediction_columns():
+    model, data = _model(conditional=True)
+    conditions = {**model.spec.data.conditions, "sample_idx": TargetConditionConfig(A.obsm["dose"])}
+    cfg = model.spec.data.model_copy(update={"conditions": conditions})
+    model = replace(model, spec=model.spec.model_copy(update={"data": cfg}))
+    with pytest.raises(ValueError, match="overlap prediction metadata"):
+        model.predict(data)
 
 
 def test_condition_override_is_unambiguous():

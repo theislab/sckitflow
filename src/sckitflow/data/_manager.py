@@ -246,6 +246,10 @@ class DataManager:
         """
         return self._dimensions(self._selection(adata))
 
+    def get_condition_tables(self, adata: AnnDataLike) -> dict[str, dict]:
+        """The ``.uns`` encoding tables the conditions read, merged across ``adata``, by key."""
+        return self._selection(adata).tables
+
     def _dimensions(self, selection: _Selection) -> DataDimensions:
         parts, roles = selection.adatas, selection.roles
         cfg = self.config

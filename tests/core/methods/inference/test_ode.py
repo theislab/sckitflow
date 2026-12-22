@@ -255,14 +255,14 @@ def test_solver_kwargs_may_set_the_tolerances(make_inference, step_data, dims):
     assert out.X.shape == (step_data["source_state"].shape[0], dims.state_dim)
 
 
-@pytest.mark.parametrize("override", [None, 5])
+@pytest.mark.parametrize("override", [None, 3])
 @pytest.mark.parametrize("rows", [None, 8])
-def test_standalone_generation_without_source_or_conditioning(dummy_module, dims, override, rows):
-    """No source, no conditioning: `n_samples` standalone latents are drawn.
+@pytest.mark.parametrize("n_obs", [None, 2])
+def test_standalone_generation_without_source_or_conditioning(dummy_module, dims, override, rows, n_obs):
+    """No source, no conditioning: `n_samples` standalone latents, or `n_samples` per row with `n_obs`.
 
     Uses the real `prepare_latent_inference` so the drawn shape is observable at
-    the solver. Nothing in the batch says how many rows there are, because there
-    are no rows -- the sample count comes from config, the width from `dims`.
+    the solver. The batch's own `n_obs` is ignored without conditions.
     """
     inference = ODEInference(
         dummy_module,
@@ -274,10 +274,16 @@ def test_standalone_generation_without_source_or_conditioning(dummy_module, dims
     with patch(f"{MODULE}.ODESolver") as solver_cls, patch(f"{MODULE}.aggregate_predictions") as agg:
         solver_cls.return_value.solve.return_value = torch.zeros(5, dims.state_dim)
         agg.return_value = (torch.zeros(5, dims.state_dim), None, None)
-        inference.predict(batch, generator=gen(), n_samples=override)
+        inference.predict(batch, generator=gen(), n_samples=override, n_obs=n_obs)
 
     drawn = solver_cls.return_value.solve.call_args.args[0]
-    assert drawn.shape == (5, dims.state_dim)
+    samples = 5 if override is None else override
+    assert drawn.shape == ((samples,) if n_obs is None else (samples, n_obs)) + (dims.state_dim,)
+
+
+def test_predict_rejects_nonpositive_n_samples(make_inference, step_data):
+    with pytest.raises(ValueError, match="positive"):
+        make_inference(n_samples=1).predict(step_data, generator=gen(), n_samples=0)
 
 
 def _zeros(shape, *, generator, device=None, dtype=None):

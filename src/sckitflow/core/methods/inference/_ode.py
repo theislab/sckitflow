@@ -66,13 +66,14 @@ class ODEInference(AbstractFlowMethod):
         *,
         generator: torch.Generator,
         n_samples: int | None = None,
-        n_inputs: int | None = None,
+        n_obs: int | None = None,
         velocity_transform: Callable[[VfFn], VfFn] | None = None,
     ) -> PredictionData:
         """Integrates the ODE and returns the aggregated prediction.
 
         A per-call ``n_samples`` overrides the configured draw count without changing it.
-        ``n_inputs`` supplies a row count for unconditional draws per inverse observation.
+        ``n_obs`` gives the latent a batch axis of that many rows, e.g. one per input cell of a noise prior;
+        it defaults to ``step_data["n_obs"]`` when there are conditions.
         ``velocity_transform`` wraps the field after binding the source and conditions.
 
         The latent is drawn at ``dims.state_dim`` on the module's own device and
@@ -100,7 +101,7 @@ class ODEInference(AbstractFlowMethod):
                 n_samples=self.config.n_samples if n_samples is None else n_samples,
                 generate_from_noise=self.generate_from_noise,
                 generator=generator,
-                n_obs=step_data.get("n_obs") if condition_dict else n_inputs,
+                n_obs=n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs"),
             )
         else:
             # The only tensor the method does not draw itself; placed on the

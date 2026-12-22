@@ -85,9 +85,9 @@ class Model:
         """Predict directly from input cells and requested conditions, without selecting training populations.
 
         :param adata: Input observations in model feature order. Omit for generation from noise.
-        :param conditions: One setting or a table crossed with all inputs, even when lengths agree.
+        :param conditions: One condition or a table of them, each crossed with all inputs, even when lengths agree.
             Use group column names and target condition names. Unspecified values come from the input.
-        :param n_samples: Draws per input and setting, or per setting without cells. Defaults to the
+        :param n_samples: Draws per input and condition, or per condition without cells. Defaults to the
             inference method's count. A deterministic flow from a cell yields a single result.
         :param batch_size: Maximum input rows per call, or draws per call without cells.
         :param seed: Reproducible for the same input order, device and batching.
@@ -141,8 +141,7 @@ class ModelConfig(PretrainedConfig):
     def build(self, adata: AnnDataLike) -> Model:
         """The model, its module sized by ``adata`` under :attr:`data`."""
         manager = self.data.build()
-        selection = manager._selection(adata)
-        dims = manager._dimensions(selection)
+        dims = manager.get_data_dimensionalities(adata)
         module = self.module.build(dims)
         return Model(
             self,
@@ -151,5 +150,5 @@ class ModelConfig(PretrainedConfig):
             module,
             self.training.build(module, dims=dims),
             self.inference.build(module, dims=dims) if self.inference is not None else None,
-            _condition_tables=selection.tables,
+            _condition_tables=manager.get_condition_tables(adata),
         )

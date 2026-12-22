@@ -269,6 +269,20 @@ class TestPredictionsToAdata:
         assert adata.shape == (3, 4)
         assert list(adata.var_names) == ["a", "b", "c", "d"]
 
+    def test_records_must_share_obsm_keys(self):
+        dims = MagicMock(feature_names=["a"])
+        records = [
+            {
+                "preds_cls": FakePredictionData,
+                "preds_fields": {"X": torch.zeros(1, 1), "raw_samples": None, "traj": None},
+                "obs": pd.DataFrame(index=pd.RangeIndex(1)),
+                "obsm": obsm,
+            }
+            for obsm in ({}, {"cond": np.zeros((1, 1))})
+        ]
+        with pytest.raises(ValueError, match="same observation arrays"):
+            predictions_to_adata(dims, records=records)
+
 
 class TestPredictAdataNoBatching:
     def test_single_group_single_call(self):

@@ -98,3 +98,10 @@ class TestComputeUt:
         xt = torch.randn(2, 4, dtype=torch.float64)
         # coeff is guarded to 0 => ut collapses to dot_mu_t
         torch.testing.assert_close(path.compute_ut(t, xt, x0, x1), -x0 + x1)
+
+
+@pytest.mark.parametrize("name", ["compute_xt", "compute_ut"])
+def test_custom_state_or_velocity_requires_joint_draw(name):
+    custom = type("CustomPath", (_LinearTestPath,), {name: lambda *args: None})
+    with pytest.raises(TypeError, match="override sample"):
+        custom(0.0)

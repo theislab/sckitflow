@@ -10,6 +10,7 @@ from sckitflow.core.coupling._config import (
     _QuadraticCouplingConfig,
 )
 from sckitflow.core.methods._base import MatchedTrainingMethod, Matcher, TrainingMethodConfig
+from sckitflow.core.methods._flow import Flow
 from sckitflow.data._dims import DataDimensions
 
 __all__ = ["MatchedTrainingConfig"]
@@ -24,10 +25,10 @@ class MatchedTrainingConfig(TrainingMethodConfig):
     coupling: CouplingConfig
     """How source and target are paired, e.g. ``SinkhornCouplingConfig()``."""
 
-    def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> MatchedTrainingMethod:
+    def build(self, module: torch.nn.Module, *, dims: DataDimensions, flow: Flow) -> MatchedTrainingMethod:
         _check_coupling_reps(self.coupling, dims)
         matcher = Matcher(self.coupling.build())
-        return MatchedTrainingMethod(self.method.build(module, dims=dims), matcher)
+        return MatchedTrainingMethod(self.method.build(module, dims=dims, flow=flow), matcher)
 
 
 def _check_coupling_reps(coupling: CouplingConfig, dims: DataDimensions) -> None:

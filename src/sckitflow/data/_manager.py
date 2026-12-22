@@ -615,8 +615,8 @@ class DataManagerConfig(ComponentConfig):
     source_sample_rep: RepField | None = None
     """The sources' own state rep (a reference, as ``target_sample_rep``), e.g. ATAC controls
     flowing into RNA targets. The files holding sources need only it, the files holding targets only
-    ``target_sample_rep``; any width. A flow cannot start from it, so it needs ``generate_from_noise=True`` and a
-    source encoder (as GENOT). ``None``: the sources' state is ``target_sample_rep`` too."""
+    ``target_sample_rep``; any width. For conditional generation, use a noise initial distribution and
+    include ``source_state`` in the continuous condition inputs. ``None``: the sources' state is ``target_sample_rep`` too."""
 
     source: str | dict[str, SourceValue] | None = None
     """Boolean column (e.g. ``A.obs["is_control"]``) or equality selector. Remaining cells are targets."""
@@ -674,6 +674,8 @@ class DataManagerConfig(ComponentConfig):
 
     @model_validator(mode="after")
     def _consistent(self) -> DataManagerConfig:
+        if "source_state" in self.conditions:
+            raise ValueError("source_state is reserved for the source representation.")
         cols = [col for c in self.conditions.values() if isinstance(c, GroupConditionConfig) for col in c.columns]
         if self.source is None and len(self.source_group_by) > 0:
             raise ValueError("source_group_by requires source; without one every cell is a target.")

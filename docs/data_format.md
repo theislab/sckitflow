@@ -69,8 +69,8 @@ were measured at different voltages. Both can supply source cells for the same t
 | A549 | control | v1 | 64 | Source |
 | A549 | aspirin | target_panel | 128 | Target |
 
-Here `target_panel` is a placeholder for the target measurement setting. The source encoder
-only reads the first two populations. When grouping by voltage, provide a group label on every row.
+Here `target_panel` is a placeholder for the target measurement setting. Only the first two populations
+serve as sources. When grouping by voltage, provide a group label on every row.
 
 ### Pool the controls and tell the model each cell's voltage
 
@@ -191,7 +191,9 @@ entry. A store only needs the representations of the cells it holds: the target 
 targets and the source side the stores holding sources, so e.g. `source_rep_quad` can live only with the controls. The
 sources may even have their own state rep, e.g. ATAC controls flowing into RNA targets: name it with
 `source_sample_rep` (it cannot be told from the data, since two reps may have the same width). The files holding
-sources then need only that rep, the files holding targets only `target_sample_rep`. A flow cannot start from it, so it
-needs `generate_from_noise=True` and a source encoder (`NeuralVelocityConfig.source_encoder`), as GENOT does; the matching
-needs a shared `rep_lin` or the quadratic terms alone. A saved model reloads with data
+sources then need only that rep, the files holding targets only `target_sample_rep`. For conditional generation, use a noise sampler as
+`flow.initial` and include `"source_state"` in the condition encoder's `continuous_input_layers`.
+This reserved name uses the matched source directly. To condition only on the source, leave
+`data.conditions` empty. Grouping and matching still work without those extra model inputs.
+Matching needs a shared `rep_lin` or the quadratic terms alone. A saved model reloads with data
 holding target cells, which fix the targets' state.

@@ -211,11 +211,16 @@ class SetEncoder(torch.nn.Module):
             else:  # an empty set pools to zeros
                 x = condition_dict[next(iter(categorical))]
                 parts.append(x.new_zeros((*x.shape[:-2], pool.output_dim)))
-        if encoded[_CONTINUOUS_LAYERS_KEY]:
-            parts.append(torch.concatenate(tuple(encoded[_CONTINUOUS_LAYERS_KEY].values()), dim=-1))
-        if len(parts) == 2:
-            parts[0] = make_concatenation_possible(parts[0], parts[1], -1)
-        return self._set_encoder[_OUTPUT_LAYER_KEY](torch.concatenate(parts, dim=-1))
+        if continuous := encoded[_CONTINUOUS_LAYERS_KEY]:
+            # Shared settings and per-cell observations can have different batch sizes.
+            values = list(continuous.values())
+            if len(values) > 1:
+                batch = torch.broadcast_shapes(*(v.shape[:-1] for v in values))
+                values = [v.expand(*batch, -1) for v in values]
+            if parts:
+                parts[0] = make_concatenation_possible(parts[0], values[0], -1)
+            parts.extend(values)
+        return self._set_encoder[_OUTPUT_LAYER_KEY](parts[0] if len(parts) == 1 else torch.cat(parts, dim=-1))
 
 
 @component("sckitflow.nn.composite.set_encoder")

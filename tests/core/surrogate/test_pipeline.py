@@ -612,8 +612,14 @@ class TestRealInference:
         [{}, TARGET_GROUP],
         ids=["noise", "noise-groups"],
     )
-    def test_generate_from_noise(self, adata, ystar, groups):
-        from sckitflow.core.methods import ODEInference, ODEInferenceConfig
+    @pytest.mark.parametrize("draws", [None, 1, 2])
+    def test_generate_from_noise(self, adata, ystar, groups, draws):
+        from sckitflow.core.methods import (
+            FlowConfig,
+            IsotropicGaussianNoiseSamplerConfig,
+            ODEInference,
+            ODEInferenceConfig,
+        )
         from sckitflow.core.nn import (
             MLPConfig,
             MLPEncoderConfig,
@@ -642,7 +648,12 @@ class TestRealInference:
                 else None,
             ),
         ).build(dims)
-        inferer = ODEInference(module, ODEInferenceConfig(generate_from_noise=True, n_samples=2, n_steps=2), dims=dims)
+        inferer = ODEInference(
+            module,
+            ODEInferenceConfig(n_samples=draws, n_steps=2),
+            dims=dims,
+            flow=FlowConfig(initial=IsotropicGaussianNoiseSamplerConfig()).build(),
+        )
         potential = mean_mse_surrogate(inferer, ystar, dmod, adata, require_target_state=False)
         cond = {CONT_COV_1: torch.zeros(3, 1, requires_grad=True)}
         out = potential(cond)

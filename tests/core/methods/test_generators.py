@@ -4,8 +4,12 @@ import pytest
 import torch
 
 from sckitflow._random import generators
-from sckitflow._samplers import IsotropicGaussianNoiseSamplerConfig
-from sckitflow.core.methods.training._cfm import CFMTraining, CFMTrainingConfig
+from sckitflow.core.methods import (
+    CFMTrainingConfig,
+    FlowConfig,
+    IsotropicGaussianNoiseSamplerConfig,
+)
+from sckitflow.core.methods.training._cfm import CFMTraining
 from sckitflow.core.probability_paths._config import LinearPathConfig
 from sckitflow.data._dims import DataDimensions
 
@@ -15,7 +19,7 @@ class _Field(torch.nn.Module):
         super().__init__()
         self.linear = torch.nn.Linear(3, 3)
 
-    def forward(self, t, xt, condition_dict=None, source=None):
+    def forward(self, t, xt, condition_dict=None):
         return self.linear(xt)
 
 
@@ -53,9 +57,11 @@ def _loss(method: CFMTraining, seed: int) -> torch.Tensor:
 def test_loss_depends_only_on_the_passed_generator(dims):
     method = CFMTraining(
         _Field(),
-        CFMTrainingConfig(
-            probability_path=LinearPathConfig(sigma=0.1, sampler_cfg=IsotropicGaussianNoiseSamplerConfig())
-        ),
+        CFMTrainingConfig(),
+        flow=FlowConfig(
+            initial=IsotropicGaussianNoiseSamplerConfig(),
+            path=LinearPathConfig(sigma=0.1, sampler_cfg=IsotropicGaussianNoiseSamplerConfig()),
+        ).build(),
         dims=dims,
     )
     first = _loss(method, seed=0)

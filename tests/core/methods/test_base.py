@@ -11,11 +11,11 @@ from sckitflow._samplers import (
     _uniform,
 )
 from sckitflow.core._types import new_step_data
+from sckitflow.core.methods import FlowConfig, InitialDistributionConfig
 from sckitflow.core.methods._base import (
     AbstractFlowMethod,
     AbstractMethod,
     BaseMatcher,
-    FlowMethodConfig,
     MatchedTrainingMethod,
     Matcher,
     SupportsInference,
@@ -23,7 +23,6 @@ from sckitflow.core.methods._base import (
     _placement_of,
 )
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
-from sckitflow.core.probability_paths._config import LinearPathConfig
 from sckitflow.core.probability_paths._probability_paths import LinearPath
 from sckitflow.data._dims import DataDimensions
 
@@ -138,48 +137,17 @@ def test_abstract_method_device_and_dtype_track_the_module(module, dims):
 
 
 # -------------------- AbstractFlowMethod --------------------
-def test_flow_method_defaults(module, dims):
-    method = AbstractFlowMethod(module, CFMTrainingConfig(), dims=dims)
-    assert method.time_sampler is _uniform
-    assert method.noise_sampler is _standard_normal
-    assert method.generate_from_noise is False
-
-
-@pytest.mark.parametrize("generate_from_noise", [False, True])
-def test_flow_method_default_path_is_noiseless_linear(module, dims, generate_from_noise):
-    method = AbstractFlowMethod(module, CFMTrainingConfig(generate_from_noise=generate_from_noise), dims=dims)
-    assert type(method.probability_path) is LinearPath and method.probability_path.sigma == 0.0
-
-
-def test_flow_method_custom_values(module, dims):
-    """Non-default configs are built; the method stores their live objects."""
-    path_cfg = LinearPathConfig(sigma=0.5, sampler_cfg=IsotropicGaussianNoiseSamplerConfig())
-    config = CFMTrainingConfig(
-        probability_path=path_cfg,
-        time_sampler=UniformTimeSamplerConfig(),
-        noise_sampler=IsotropicGaussianNoiseSamplerConfig(),
-        generate_from_noise=True,
-    )
-    method = AbstractFlowMethod(module, config, dims=dims)
-    assert isinstance(method.probability_path, LinearPath)
-    assert method.probability_path.sigma == 0.5
-    assert method.generate_from_noise is True
-
-
-def test_flow_method_accepts_sampler_config(module, dims):
-    """A ``SamplerConfig`` is resolved to its underlying callable on the method."""
-    config = CFMTrainingConfig(
-        time_sampler=UniformTimeSamplerConfig(),
-        noise_sampler=IsotropicGaussianNoiseSamplerConfig(),
-    )
-    method = AbstractFlowMethod(module, config, dims=dims)
-    assert method.time_sampler is _uniform
-    assert method.noise_sampler is _standard_normal
-
-
-def test_flow_method_keeps_dims_by_identity(module, dims):
-    method = AbstractFlowMethod(module, CFMTrainingConfig(), dims=dims)
+def test_flow_method_keeps_flow_and_dims(module, dims):
+    flow = FlowConfig(initial=IsotropicGaussianNoiseSamplerConfig()).build()
+    method = AbstractFlowMethod(module, dims=dims, flow=flow)
     assert method.dims is dims
+    assert method.flow is flow
+    cfm = CFMTrainingConfig().build(module, dims=dims, flow=flow)
+    torch.testing.assert_close(
+        cfm.time_sampler((8,), generator=torch.Generator()), _uniform((8,), generator=torch.Generator())
+    )
+    assert flow.initial is _standard_normal
+    assert isinstance(cfm.probability_path, LinearPath) and cfm.probability_path.sigma == 0.0
 
 
 @pytest.mark.parametrize("sampler", [_uniform, _standard_normal])
@@ -191,10 +159,10 @@ def test_default_samplers_draw_from_generator(sampler):
     assert not torch.equal(a, sampler((5,), generator=torch.Generator().manual_seed(1)))
 
 
-# -------------------- FlowMethodConfig --------------------
+# -------------------- InitialDistributionConfig --------------------
 def test_family_base_config_is_not_buildable():
-    with pytest.raises(pydantic.ValidationError, match="family base"):
-        FlowMethodConfig()
+    with pytest.raises(TypeError, match="abstract"):
+        InitialDistributionConfig()
 
 
 def test_config_rejects_non_sampler():
@@ -217,7 +185,10 @@ def test_config_rejects_raw_callable_sampler():
 def test_config_rejects_live_probability_path():
     """Live ``BasePath`` instances are rejected; only configs are accepted."""
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(probability_path=LinearPath(sigma=0.5, sampler_cfg=IsotropicGaussianNoiseSamplerConfig()))
+        FlowConfig(
+            initial=IsotropicGaussianNoiseSamplerConfig(),
+            path=LinearPath(sigma=0.5, sampler_cfg=IsotropicGaussianNoiseSamplerConfig()),
+        )
 
 
 def test_config_rejects_swapped_samplers():
@@ -225,18 +196,16 @@ def test_config_rejects_swapped_samplers():
     with pytest.raises(pydantic.ValidationError):
         CFMTrainingConfig(time_sampler=IsotropicGaussianNoiseSamplerConfig())
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(noise_sampler=UniformTimeSamplerConfig())
+        FlowConfig(initial=UniformTimeSamplerConfig())
 
 
 def test_config_with_sampler_config_is_portable():
     """A ``SamplerConfig`` serializes cleanly and round-trips."""
     config = CFMTrainingConfig(
         time_sampler=UniformTimeSamplerConfig(),
-        noise_sampler=IsotropicGaussianNoiseSamplerConfig(),
     )
     spec = config.to_spec()
     assert "time_sampler" in spec
-    assert "noise_sampler" in spec
     assert CFMTrainingConfig.from_spec(spec) == config
 
 

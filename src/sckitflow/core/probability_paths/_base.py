@@ -13,9 +13,7 @@ __all__ = ["BasePath"]
 class BasePath(abc.ABC):
     r"""Base class for conditional probability paths :math:`p_t(\boldsymbol{x}_t | \boldsymbol{x}_0, \boldsymbol{x}_1)`.
 
-    A path interpolates between two endpoints :math:`\boldsymbol{x}_0` at
-    :math:`t = 0` and :math:`\boldsymbol{x}_1` at :math:`t = 1` through a
-    time-dependent mean
+    Given an initial sample and a target sample, a path specifies a time-dependent mean
 
     .. math::
 
@@ -38,6 +36,9 @@ class BasePath(abc.ABC):
     machinery (sampling, time-derivatives, velocity field) is shared here.
     """
 
+    uses_initial_noise = False
+    """Whether the initial standard normal supplies all noise, even for positive sigma."""
+
     def __init__(
         self,
         sigma: float,
@@ -45,23 +46,27 @@ class BasePath(abc.ABC):
     ) -> None:
         r"""Initializes the probability path.
 
-        :param sigma: Non-negative scalar noise strength. It scales the
-            time-dependent standard deviation :math:`\sigma_t` of the
-            conditional probability path linearly; a value of :math:`0` yields a
-            deterministic path.
+        :param sigma: Non-negative bridge strength. For paths with additive noise this
+            scales the standard deviation of the independent draw.
 
         :param sampler_cfg: Configuration used to build the noise sampler.
-            Required when ``sigma > 0`` and ignored otherwise.
+            Required for positive additive noise.
 
-        :raises ValueError: If ``sigma`` is negative or not finite, or if ``sigma > 0``
-            is given without a ``sampler_cfg``.
+        :raises ValueError: For invalid strengths or incompatible noise samplers.
         """
         if not (math.isfinite(sigma) and sigma >= 0):
             raise ValueError(f"sigma must be a finite non-negative float, found {sigma=}.")
-        if sigma > 0 and sampler_cfg is None:
+        if self.uses_initial_noise and sampler_cfg is not None:
+            raise ValueError("This path uses the initial noise only. Omit sampler_cfg.")
+        if sigma > 0 and not self.uses_initial_noise and sampler_cfg is None:
             raise ValueError("Positive sigma requires a sampler to be passed")
+        cls = type(self)
+        if cls.sample is BasePath.sample and (
+            cls.compute_xt is not BasePath.compute_xt or cls.compute_ut is not BasePath.compute_ut
+        ):
+            raise TypeError(f"{cls.__name__} must override sample() to define a custom state or velocity for training.")
         self._sigma = sigma
-        self._sampler = sampler_cfg.build() if sigma > 0 else None
+        self._sampler = sampler_cfg.build() if sigma > 0 and sampler_cfg is not None else None
 
     @abc.abstractmethod
     def compute_alpha_t(
@@ -110,6 +115,27 @@ class BasePath(abc.ABC):
         r"""Returns :math:`\sigma_t` and its time-derivative :math:`\dot{\sigma}_t`."""
         return self._value_and_dot(self.compute_sigma_t, t)
 
+    def _mean_and_dot(self, t: torch.Tensor, x0: torch.Tensor, x1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        alpha, da = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_alpha_t_and_dot_alpha_t(t))
+        beta, db = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_beta_t_and_dot_beta_t(t))
+        return alpha * x0 + beta * x1, da * x0 + db * x1
+
+    def _draw_noise(self, x0: torch.Tensor, x1: torch.Tensor, generator: torch.Generator) -> torch.Tensor | None:
+        if self._sampler is None:
+            return None
+        return self._sampler(x1.shape, generator=generator, device=x0.device, dtype=x0.dtype)
+
+    def sample(
+        self, t: torch.Tensor, x0: torch.Tensor, x1: torch.Tensor, *, generator: torch.Generator
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Draw the state and velocity together. Override this method for a custom joint draw."""
+        xt, ut = self._mean_and_dot(t, x0, x1)
+        noise = self._draw_noise(x0, x1, generator)
+        if noise is None:
+            return xt, ut
+        scale, derivative = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_sigma_t_and_dot_sigma_t(t))
+        return xt + scale * noise, ut + derivative * noise
+
     def compute_xt(
         self,
         t: torch.Tensor,
@@ -128,9 +154,7 @@ class BasePath(abc.ABC):
                              + \beta_t \, \boldsymbol{x}_1
                              + \sigma_t \, \boldsymbol{\epsilon},
 
-        where :math:`\boldsymbol{\epsilon}` is drawn from the sampler when
-        ``sigma > 0``. For deterministic paths (``sigma == 0``) the noise
-        term vanishes and the output equals the mean :math:`\mu_t`.
+        The additive term vanishes for paths without a separate noise sampler.
 
         :param t: Time tensor, with values in :math:`[0, 1]`.
 
@@ -145,8 +169,8 @@ class BasePath(abc.ABC):
         alpha_t = broadcast_to_target_shape(self.compute_alpha_t(t), x0.shape)
         beta_t = broadcast_to_target_shape(self.compute_beta_t(t), x0.shape)
         mu_t = alpha_t * x0 + beta_t * x1
-        if self._sigma > 0:
-            noise = self._sampler(x1.shape, generator=generator, device=x0.device, dtype=x0.dtype)
+        noise = self._draw_noise(x0, x1, generator)
+        if noise is not None:
             return mu_t + broadcast_to_target_shape(self.compute_sigma_t(t), x0.shape) * noise
         return mu_t
 
@@ -178,8 +202,8 @@ class BasePath(abc.ABC):
             \dot{\boldsymbol{\mu}}_t = \dot{\alpha}_t \, \boldsymbol{x}_0
                                      + \dot{\beta}_t \, \boldsymbol{x}_1.
 
-        For deterministic paths (``sigma == 0``) the noise term is dropped
-        and the velocity equals :math:`\dot{\boldsymbol{\mu}}_t`.
+        Use :meth:`sample` for training. Reconstructing noise from a rounded
+        state here can lose precision when the noise scale is small.
 
         :param t: Time tensor, with values in :math:`[0, 1]`.
 
@@ -191,28 +215,19 @@ class BasePath(abc.ABC):
 
         :returns: The velocity :math:`\boldsymbol{u}_t`.
         """
-        alpha_t, dot_alpha_t = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_alpha_t_and_dot_alpha_t(t))
-        beta_t, dot_beta_t = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_beta_t_and_dot_beta_t(t))
-
-        # Compute mean and differential.
-        mu_t = alpha_t * x0 + beta_t * x1
-        dot_mu_t = dot_alpha_t * x0 + dot_beta_t * x1
-
+        mu_t, dot_mu_t = self._mean_and_dot(t, x0, x1)
         # Return mean differential for deterministic paths.
-        if self._sigma <= 0:
+        if self._sampler is None:
             return dot_mu_t
 
-        sigma_t, dot_sigma_t = (broadcast_to_target_shape(v, x0.shape) for v in self.compute_sigma_t_and_dot_sigma_t(t))
-
-        # Guard for zero division
-        eps = torch.finfo(sigma_t.dtype).eps
-        safe_sigma_t = torch.where(sigma_t.abs() > eps, sigma_t, torch.ones_like(sigma_t))
-        coeff = torch.where(
-            sigma_t.abs() > eps,
-            dot_sigma_t / safe_sigma_t,
-            torch.zeros_like(sigma_t),
-        )
-        return dot_mu_t + coeff * (xt - mu_t)
+        # The ratio can overflow in half precision even when the final velocity is small.
+        time = t.float() if t.dtype in (torch.float16, torch.bfloat16) else t
+        scale, slope = self.compute_sigma_t_and_dot_sigma_t(time)
+        zero = scale == 0
+        ratio = (slope / scale.masked_fill(zero, 1)).masked_fill(zero, 0)
+        residual = xt - mu_t
+        velocity = dot_mu_t + broadcast_to_target_shape(ratio, x0.shape) * residual
+        return velocity.to(residual.dtype)
 
     @property
     def sigma(self) -> float:

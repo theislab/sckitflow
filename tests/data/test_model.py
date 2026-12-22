@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from tests.data.shared import with_split
 
 from sckitflow import Model, ModelConfig
+from sckitflow.core.methods import FlowConfig, IsotropicGaussianNoiseSamplerConfig
 from sckitflow.core.methods.inference._ode import ODEInferenceConfig
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
@@ -38,6 +39,7 @@ SCHEMA = DataManagerConfig(
 SPEC = ModelConfig(
     data=SCHEMA,
     module=NeuralVelocityConfig(),
+    flow=FlowConfig(initial=IsotropicGaussianNoiseSamplerConfig()),
     training=CFMTrainingConfig(),
     inference=ODEInferenceConfig(n_steps=5),
 )

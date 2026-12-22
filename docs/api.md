@@ -92,6 +92,11 @@
 .. autosummary::
     :toctree: generated
 
+    core.methods.FlowConfig
+    core.methods.Flow
+    core.methods.FlowInputs
+    core.methods.InitialDistributionConfig
+    core.methods.SourceInitialConfig
     core.methods.CFMTrainingConfig
     core.methods.CFMTraining
     core.methods.MatchedTrainingConfig
@@ -100,7 +105,6 @@
     core.methods.ODEInference
     core.methods.TrainingMethodConfig
     core.methods.InferenceMethodConfig
-    core.methods.FlowMethodConfig
     core.methods.AbstractMethod
     core.methods.AbstractFlowMethod
     core.methods.SupportsTraining
@@ -223,10 +227,13 @@
     :toctree: generated
 
     core.probability_paths.PathConfig
+    core.probability_paths.AdditiveNoisePathConfig
+    core.probability_paths.GaussianBridgePathConfig
     core.probability_paths.LinearPathConfig
     core.probability_paths.TrigPathConfig
     core.probability_paths.EncDecPathConfig
     core.probability_paths.BasePath
+    core.probability_paths.GaussianBridgePath
     core.probability_paths.LinearPath
     core.probability_paths.TrigPath
     core.probability_paths.EncDecPath

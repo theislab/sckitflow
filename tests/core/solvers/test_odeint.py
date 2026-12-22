@@ -18,8 +18,8 @@ class PolyTimeVF:
     def __init__(self) -> None:
         self.last_get_vf_fn_kwargs: dict[str, Any] | None = None
 
-    def get_vf_fn(self, condition_dict=None, source=None):
-        self.last_get_vf_fn_kwargs = {"condition_dict": condition_dict, "source": source}
+    def get_vf_fn(self, condition_dict=None):
+        self.last_get_vf_fn_kwargs = {"condition_dict": condition_dict}
 
         def f(t: Tensor, y: Tensor) -> Tensor:
             return 3.0 * (t**2) * torch.ones_like(y)
@@ -31,7 +31,7 @@ class PolyTimeVF:
 class ConstantVF:
     a: torch.nn.Parameter
 
-    def get_vf_fn(self, condition_dict=None, source=None):
+    def get_vf_fn(self, condition_dict=None):
         a = self.a
 
         def f(t: Tensor, y: Tensor) -> Tensor:
@@ -81,9 +81,9 @@ def test_solve_returns_trajectory_shape_dtype(poly_vf: PolyTimeVF, y0: Tensor, t
     assert traj.dtype == y0.dtype
 
 
-def test_condition_and_source_forwarded(poly_vf: PolyTimeVF, y0: Tensor, t01: Tensor) -> None:
+def test_conditions_forwarded(poly_vf: PolyTimeVF, y0: Tensor, t01: Tensor) -> None:
     cond = {"foo": torch.ones(1, 2)}
-    solver = ODESolver(dynamics=poly_vf, method="euler", device_id="cpu", condition_dict=cond, source=y0)
+    solver = ODESolver(dynamics=poly_vf, method="euler", device_id="cpu", condition_dict=cond)
 
     _ = solver.solve(
         source=y0,
@@ -95,7 +95,6 @@ def test_condition_and_source_forwarded(poly_vf: PolyTimeVF, y0: Tensor, t01: Te
 
     assert poly_vf.last_get_vf_fn_kwargs is not None
     assert poly_vf.last_get_vf_fn_kwargs["condition_dict"] is cond
-    assert poly_vf.last_get_vf_fn_kwargs["source"] is y0
 
 
 _METHODS = [

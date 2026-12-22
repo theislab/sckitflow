@@ -13,7 +13,7 @@ from typing import Any, TypedDict
 import lightning.pytorch as pl
 import torch
 
-from sckitflow._predict import prediction_record
+from sckitflow._predict import _prediction_batch, prediction_record
 from sckitflow._random import PREDICT, TRAIN, VALIDATE, generators
 from sckitflow.core._types import StepData
 from sckitflow.core.methods._base import SupportsInference, SupportsTraining
@@ -46,7 +46,8 @@ class TrainingPlan(pl.LightningModule):
 
     .. code-block:: python
 
-        plan = TrainingPlan(CFMTraining(module=module), torch.optim.Adam(module.parameters()))
+        flow = FlowConfig(initial=IsotropicGaussianNoiseSamplerConfig()).build()
+        plan = TrainingPlan(CFMTraining(module, dims=dims, flow=flow), torch.optim.Adam(module.parameters()))
         pl.Trainer(max_steps=1000).fit(plan, train_loader)
 
     :param training_method: The method whose `compute_loss` is one training step.
@@ -145,7 +146,8 @@ class TrainingPlan(pl.LightningModule):
             return None
 
         generator = generators(self.seed, VALIDATE, dataloader_idx, batch_idx, device=self.device)
-        preds = self.inference_method.predict(batch, generator=generator, **self._predict_kwargs)
+        inputs = _prediction_batch(self.inference_method, batch)
+        preds = self.inference_method.predict(inputs, generator=generator, **self._predict_kwargs)
         # score every sample, not their mean: the metrics compare distributions, and a mean over samples shrinks one
         samples = getattr(preds, "raw_samples", None)
         preds = getattr(preds, "X", preds) if samples is None else samples.reshape(-1, samples.shape[-1])
@@ -196,6 +198,7 @@ class TrainingPlan(pl.LightningModule):
         if self.inference_method is None:
             raise ValueError("this plan has no inference method: pass one to `TrainingPlan(...)`.")
         step_data, leaf = batch
+        step_data = _prediction_batch(self.inference_method, step_data)
         generator = generators(self.seed, PREDICT, dataloader_idx, batch_idx, device=self.device)
         preds = self.inference_method.predict(step_data, generator=generator, **self._predict_kwargs)
         return prediction_record(self.trainer.predict_dataloaders, step_data, leaf, preds)

@@ -37,7 +37,8 @@ class FlowDataModule(pl.LightningDataModule):
         ).build()
         dmod = FlowDataModule.from_adata(adata, dm)
         module = NeuralVelocityConfig().build(dmod.data_dims)
-        plan = TrainingPlan(CFMTraining(module, dims=dmod.data_dims), torch.optim.Adam(module.parameters()))
+        flow = FlowConfig(initial=SourceInitialConfig()).build()
+        plan = TrainingPlan(CFMTraining(module, dims=dmod.data_dims, flow=flow), torch.optim.Adam(module.parameters()))
         pl.Trainer(max_steps=1000).fit(plan, datamodule=dmod)
 
     The schema rides along in the Lightning checkpoint: `state_dict` is written

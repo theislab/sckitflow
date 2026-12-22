@@ -5,16 +5,20 @@ from abc import abstractmethod
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field, model_validator
 
-from sckitflow._samplers import NoiseSamplerConfig
+from sckitflow._samplers import IsotropicGaussianNoiseSamplerConfig, NoiseSamplerConfig
 from sckitflow.core.probability_paths._base import BasePath
 from sckitflow.core.probability_paths._probability_paths import (
+    DEFAULT_SIGMA_MIN,
     EncDecPath,
+    GaussianBridgePath,
     LinearPath,
     TrigPath,
 )
 
 __all__ = [
     "PathConfig",
+    "AdditiveNoisePathConfig",
+    "GaussianBridgePathConfig",
     "LinearPathConfig",
     "TrigPathConfig",
     "EncDecPathConfig",
@@ -24,20 +28,42 @@ __all__ = [
 class PathConfig(ComponentConfig):
     r"""Family base for probability path configurations.
 
-    Holds the parameters shared by every probability path — the noise strength :math:`\sigma` and an optional
-    noise-sampler configuration. Each member builds its own path.
-
-    Concrete members are registered under ``sckitflow.probability_path.*`` keys through :func:`modelbinder.registry.component`. A
-    :class:`PathConfig` on its own is a *family base* and is rejected at construction time; instantiate a
-    concrete member instead.
-
-    :param sigma: Finite non-negative scalar noise strength of the path, scaling its standard deviation
-        :math:`\sigma_t`.
-
-    :param sampler_cfg: Noise-sampler configuration. Required when ``sigma > 0``.
+    Each registered path defines how its non-negative noise strength is used.
     """
 
     sigma: float = Field(default=0.0, ge=0)
+
+    def validate_initial(self, initial: ComponentConfig) -> None:
+        """Check any assumptions the path makes about its initial law."""
+
+    @abstractmethod
+    def build(self) -> BasePath:
+        """Build the configured path."""
+
+
+@component("sckitflow.probability_path.gaussian_bridge")
+class GaussianBridgePathConfig(PathConfig):
+    """Use a single standard Gaussian draw.
+
+    The default ``sigma_min=0.01`` smooths the target with Gaussian noise of
+    standard deviation 0.01 per coordinate, even when ``sigma=0``. Set
+    ``sigma_min=0`` for the exact target.
+    """
+
+    sigma: float = Field(ge=0)
+    sigma_min: float = Field(default=DEFAULT_SIGMA_MIN, ge=0, allow_inf_nan=False)
+
+    def validate_initial(self, initial: ComponentConfig) -> None:
+        if type(initial) is not IsotropicGaussianNoiseSamplerConfig:
+            raise ValueError("GaussianBridgePath requires an independent standard Gaussian initial distribution.")
+
+    def build(self) -> GaussianBridgePath:
+        return GaussianBridgePath(self.sigma, sigma_min=self.sigma_min)
+
+
+class AdditiveNoisePathConfig(PathConfig):
+    """Paths with an independent noise draw whenever sigma is positive."""
+
     sampler_cfg: NoiseSamplerConfig | None = None
 
     @model_validator(mode="after")
@@ -46,13 +72,9 @@ class PathConfig(ComponentConfig):
             raise ValueError("Positive sigma requires a sampler_cfg.")
         return self
 
-    @abstractmethod
-    def build(self) -> BasePath:
-        r"""Builds the probability path described by this config."""
-
 
 @component("sckitflow.probability_path.linear")
-class LinearPathConfig(PathConfig):
+class LinearPathConfig(AdditiveNoisePathConfig):
     r"""Config for :class:`~sckitflow.core.probability_paths.LinearPath`.
 
     Registered under ``sckitflow.probability_path.linear``. The built path interpolates linearly between
@@ -64,7 +86,7 @@ class LinearPathConfig(PathConfig):
 
 
 @component("sckitflow.probability_path.trig")
-class TrigPathConfig(PathConfig):
+class TrigPathConfig(AdditiveNoisePathConfig):
     r"""Config for :class:`~sckitflow.core.probability_paths.TrigPath`.
 
     Registered under ``sckitflow.probability_path.trig``. The built path uses :math:`\cos`/:math:`\sin` interpolation with a
@@ -76,7 +98,7 @@ class TrigPathConfig(PathConfig):
 
 
 @component("sckitflow.probability_path.enc_dec")
-class EncDecPathConfig(PathConfig):
+class EncDecPathConfig(AdditiveNoisePathConfig):
     r"""Config for :class:`~sckitflow.core.probability_paths.EncDecPath`.
 
     Registered under ``sckitflow.probability_path.enc_dec``. The built path uses the piecewise :math:`\cos^2(\pi t)`

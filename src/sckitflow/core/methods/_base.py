@@ -1,8 +1,7 @@
 """Core method abstractions and shared implementation.
 
 The two structural contracts (``SupportsTraining`` / ``SupportsInference``), their config families,
-and the shared ``AbstractFlowMethod`` that stores a module, its shape spec, its probability path and
-its time / noise samplers.
+and the shared ``AbstractFlowMethod`` that stores a module, its shape spec and the shared flow.
 """
 
 import abc
@@ -12,17 +11,10 @@ from typing import Any, Protocol, runtime_checkable
 import torch
 from modelbinder.registry import ComponentConfig
 
-from sckitflow._samplers import (
-    IsotropicGaussianNoiseSamplerConfig,
-    NoiseSamplerConfig,
-    TimeSamplerConfig,
-    UniformTimeSamplerConfig,
-)
 from sckitflow.core._data_utils import subscript_step_data
-from sckitflow.core._types import MatchFn, PredictionData, SamplerFn, StepData
+from sckitflow.core._types import MatchFn, PredictionData, StepData
 from sckitflow.core.coupling._coupling import degenerate_plan
-from sckitflow.core.probability_paths._base import BasePath
-from sckitflow.core.probability_paths._config import LinearPathConfig, PathConfig
+from sckitflow.core.methods._flow import Flow, FlowInputs, SourceInitialConfig
 from sckitflow.data._dims import DataDimensions
 
 __all__ = [
@@ -32,7 +24,6 @@ __all__ = [
     # Code reuse for implementations -- not contracts.
     "AbstractMethod",
     "AbstractFlowMethod",
-    "FlowMethodConfig",
     # Config families
     "TrainingMethodConfig",
     "InferenceMethodConfig",
@@ -76,7 +67,7 @@ class SupportsInference(Protocol):
 class TrainingMethodConfig(ComponentConfig):
     """Family base for anything that configures a training method."""
 
-    def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsTraining:
+    def build(self, module: torch.nn.Module, *, dims: DataDimensions, flow: Flow) -> SupportsTraining:
         """The training method around ``module``, for the given data shape."""
         raise NotImplementedError
 
@@ -84,7 +75,7 @@ class TrainingMethodConfig(ComponentConfig):
 class InferenceMethodConfig(ComponentConfig):
     """Family base for anything that configures an inference method."""
 
-    def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsInference:
+    def build(self, module: torch.nn.Module, *, dims: DataDimensions, flow: Flow) -> SupportsInference:
         """The inference method around ``module``, for the given data shape."""
         raise NotImplementedError
 
@@ -154,72 +145,26 @@ class AbstractMethod:
         return _placement_of(self.module)[1]
 
 
-class FlowMethodConfig(ComponentConfig):
-    """The flow configuration every flow method shares; each method's config extends it.
-
-    Only configs are accepted, never live objects or raw callables, so ``Model.save_pretrained`` can
-    write the spec and ``Model.from_pretrained`` rebuilds the same method from it.
-    """
-
-    probability_path: PathConfig | None = None
-    """A probability-path config. ``None`` uses a noiseless ``LinearPathConfig``, which interpolates
-    linearly from the noise or the source to the target."""
-
-    time_sampler: TimeSamplerConfig | None = None
-    """A time-sampler config. ``None`` uses ``UniformTimeSamplerConfig``."""
-
-    noise_sampler: NoiseSamplerConfig | None = None
-    """A noise-sampler config. ``None`` uses ``IsotropicGaussianNoiseSamplerConfig``."""
-
-    generate_from_noise: bool = False
-    """Interpolate from noise even when source states are present; the source is then extra conditioning."""
-
-
 class AbstractFlowMethod(AbstractMethod):
-    """Adds the flow configuration that flow trainers and flow predictors share.
+    """A method bound to the model's flow and neural field."""
 
-    Its settings come from one config object, an `FlowMethodConfig` or a
-    subclass of it. A training and an inference method given the same module and
-    flow settings share the path, samplers and module. The data shape comes from
-    `dims`; it is not carried on the config, because it is a property of the run's
-    data, not of the flow settings.
-    """
-
-    def __init__(self, module: torch.nn.Module, config: FlowMethodConfig, *, dims: DataDimensions) -> None:
-        """Builds the path and samplers from ``config``.
-
-        :param module: An initialized neural module the method builds upon.
-        :param config: The flow settings, the method's own config.
-        :param dims: The shape spec of the data the module was built for.
-        """
+    def __init__(self, module: torch.nn.Module, *, dims: DataDimensions, flow: Flow) -> None:
         super().__init__(module, dims=dims)
-        self._probability_path = (config.probability_path or LinearPathConfig()).build()
-        self._time_sampler = (config.time_sampler or UniformTimeSamplerConfig()).build()
-        self._noise_sampler = (config.noise_sampler or IsotropicGaussianNoiseSamplerConfig()).build()
-        self._generate_from_noise = config.generate_from_noise
-        if dims.source_state_dim is not None and not self._generate_from_noise:
-            raise ValueError(
-                f"The sources have their own state rep (`source_sample_rep`, {dims.source_state_dim} features; the "
-                f"targets' has {dims.state_dim}), so the flow cannot start from them (`generate_from_noise=False`). "
-                "Generate from noise conditioned on the encoded source instead, as GENOT does: set "
-                "`generate_from_noise=True` and give the velocity field a source encoder (`NeuralVelocityConfig.source_encoder`)."
-            )
+        if isinstance(flow.config.initial, SourceInitialConfig) and dims.source_state_dim is not None:
+            raise ValueError("Source initialization needs the same state representation as the target.")
+        self.flow = flow
 
     @property
-    def probability_path(self) -> BasePath:
-        return self._probability_path
+    def requires_source(self) -> bool:
+        return self.flow.requires_source or getattr(self.module, "requires_source", False)
 
-    @property
-    def noise_sampler(self) -> SamplerFn:
-        return self._noise_sampler
-
-    @property
-    def time_sampler(self) -> SamplerFn:
-        return self._time_sampler
-
-    @property
-    def generate_from_noise(self) -> bool:
-        return self._generate_from_noise
+    def field_conditions(self, inputs: FlowInputs) -> dict[str, torch.Tensor]:
+        """Fields declaring ``requires_source=True`` receive the matched observation as ``source_state``."""
+        if not getattr(self.module, "requires_source", False):
+            return inputs.conditions
+        if inputs.source is None:
+            raise ValueError("This field requires source observations.")
+        return {**inputs.conditions, "source_state": inputs.source}
 
 
 # -------------------- Matching --------------------

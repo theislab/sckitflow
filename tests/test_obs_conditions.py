@@ -8,7 +8,14 @@ from anndata.acc import A
 from sckitflow import ModelConfig
 from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import ExactCouplingConfig
-from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Matcher, ODEInferenceConfig
+from sckitflow.core.methods import (
+    CFMTrainingConfig,
+    FlowConfig,
+    MatchedTrainingConfig,
+    Matcher,
+    ODEInferenceConfig,
+    SourceInitialConfig,
+)
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
 from sckitflow.data import (
@@ -74,6 +81,7 @@ def _spec() -> ModelConfig:
                 continuous_input_layers={"voltage": encoder, "panel": encoder},
             )
         ),
+        flow=FlowConfig(initial=SourceInitialConfig()),
         training=MatchedTrainingConfig(method=CFMTrainingConfig(), coupling=ExactCouplingConfig()),
         inference=ODEInferenceConfig(n_samples=1, n_steps=3),
     )

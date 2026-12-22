@@ -38,8 +38,6 @@ class SDESolver(BaseSolver[SDEDynamics]):
     :param condition_dict: (Optional) Encoded conditions passed to :meth:`~sckitflow.core.nn.fields.NeuralVelocity.get_vf_fn`.
     :type condition_dict: class:`MappedTensor | None`
 
-    :param source: (Optional) Source state passed to :meth:`~sckitflow.core.nn.fields.NeuralVelocity.get_vf_fn`.
-    :type source: class:`torch.Tensor | None`
     """
 
     def __init__(
@@ -51,7 +49,6 @@ class SDESolver(BaseSolver[SDEDynamics]):
         method: str | None = None,
         device_id: torch.types.Device = "cpu",
         condition_dict: MappedTensor | None = None,
-        source: Tensor | None = None,
         df_kwargs: dict[str, Any] | None = None,
     ):
         super().__init__(dynamics=dynamics, method=method, device_id=device_id)
@@ -59,7 +56,7 @@ class SDESolver(BaseSolver[SDEDynamics]):
         self._sde_type = torchsde.SDEIto if sde_type == "ito" else torchsde.SDEStratonovich
         self._noise_type = noise_type
 
-        self._drift_fn = dynamics[0].get_vf_fn(condition_dict=condition_dict, source=source)
+        self._drift_fn = dynamics[0].get_vf_fn(condition_dict=condition_dict)
         self._diffusion_fn = self._get_diffusion_fn_wrapper(dynamics[1], df_kwargs)
 
     def solve(

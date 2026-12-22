@@ -4,7 +4,7 @@ import abc
 
 import torch
 
-from sckitflow.core._utils import ensure_2d_tensor_with_singleton_trailing_dim, make_concatenation_possible
+from sckitflow.core._utils import ensure_2d_tensor_with_singleton_trailing_dim
 from sckitflow.core.nn._config import ModuleConfig
 from sckitflow.core.nn.blocks._mlp import MLPConfig, MLPEncoderConfig
 from sckitflow.core.nn.blocks._set_encoder import SetEncoderConfig
@@ -19,7 +19,6 @@ __all__ = ["NeuralFieldMixin", "BaseNeuralFieldConfig"]
 STATE_ENCODER_KEY = "state_encoder"
 CONDITIONING_LAYER_KEY = "conditioning"
 CONDITION_ENCODER_KEY = "condition_encoder"
-SOURCE_ENCODER_KEY = "source_encoder"
 TIME_FEATURES_KEY = "time_features"
 T_ENCODER_KEY = "t_encoder"
 FIELD_DECODER_KEY = "field_decoder"
@@ -38,15 +37,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         # ------------------------------------------------------------------------------------------
         # ---- A. Verify and register attributes + set defaults. -----------------------------------
         # ------------------------------------------------------------------------------------------
-        # Sources in their own state space (``dims.source_state_dim`` set) can only be read through a source
-        # encoder. Sources sharing the targets' state (``None``) may still be encoded, from ``dims.state_dim``.
-        if cfg.source_encoder is None and dims.source_state_dim is not None:
-            raise ValueError(
-                "The data configurations imply source conditioning; please pass the "
-                "``source_encoder`` field to the configuration (modeling source conditioning) "
-                "demands the presence of a source encoder."
-            )
-
         # Regardless of the configurations, we are always going to require a conditioning layer
         # and a field decoder. We initialize these to their defaults when they are not provided.
         conditioning_cfg = ConcatConditioningConfig() if cfg.conditioning is None else cfg.conditioning
@@ -95,32 +85,24 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             latent_time_dim = n_time_features
 
         # ---- B-4 Build condition encoder ----
-        # The field entails two optional sources of conditioning: the actual conditions and the source state.
-        # To determine the latent dimensionality of the conditioning signal, we need the two terms up.
-        latent_condition_dims_to_sum = []
-        # We build the optional condition encoder; condition modeling is only allowed when the configurations
-        # for the set encoder are provided. An unconditional field will be instead modeled otherwise.
-        if cfg.condition_encoder is not None:
-            field_dict[CONDITION_ENCODER_KEY] = cfg.condition_encoder.build(
-                categorical_dims=dims.condition_reps_dims or {},
-                continuous_dims=dims.condition_continuous_dims or {},
+        latent_condition_dim = None
+        self.requires_source = False
+        if encoder := cfg.condition_encoder:
+            continuous = dict(dims.condition_continuous_dims or {})
+            categorical = dims.condition_reps_dims or {}
+            layers = encoder.continuous_input_layers or {}
+            missing = (continuous.keys() - layers.keys()) | (
+                categorical.keys() - (encoder.categorical_input_layers or {}).keys()
             )
-            # We update the list of conditioning signals' dimensionality with the condition encoder's output dimension.
-            latent_condition_dims_to_sum.append(cfg.condition_encoder.output_dim)
+            if missing:
+                raise ValueError(f"No input layer for declared conditions {sorted(missing)}.")
+            self.requires_source = "source_state" in layers
+            if self.requires_source:
+                continuous["source_state"] = dims.source_state_dim or dims.state_dim
+            latent_condition_dim = encoder.output_dim
+            field_dict[CONDITION_ENCODER_KEY] = encoder.build(categorical_dims=categorical, continuous_dims=continuous)
 
-        # ---- B-5 Build source encoder ----
-        # We build the optional source encoder -- this module is needed to enforce source-conditioning, required
-        # in case-control studies when the interpolation occurs between noise and samples from the target distribution.
-        # Source-conditioning always require the definition of the source encoder, and an error is thrown otherwise.
-        if cfg.source_encoder is not None:
-            field_dict[SOURCE_ENCODER_KEY] = cfg.source_encoder.build(dims.source_state_dim or dims.state_dim)
-            # We update the list of conditioning signals' dimensionality with the source encoder's output dimension.
-            latent_condition_dims_to_sum.append(cfg.source_encoder.output_dim)
-
-        # ---- B-6 Build conditioning layer -----
-        # To build the conditioning layer, we first need to evaluate the latent dimensionality of the conditioning
-        # signal. We only pass it when there is at least one conditioning signal, and we set it to ``None`` otherwise.
-        latent_condition_dim = sum(latent_condition_dims_to_sum) or None
+        # ---- B-5 Build conditioning layer ----
         # NOTE: We may need to adapt this building step to accommodate flow map fields: the only required change would
         # be to double the value of ``latent_dim_dim`` before initializing the conditioning layer. One possible
         # way to achieve this, would be to expose the ``h_time_dim`` property from the ``NeuralFieldConfig``, and
@@ -132,7 +114,7 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             latent_condition_dim=latent_condition_dim,
         )
 
-        # ---- B-7 Build field decoder ----
+        # ---- B-6 Build field decoder ----
         # Similarly to the conditioning layer, the field decoder will always be present.
         field_dict[FIELD_DECODER_KEY] = field_decoder_cfg.build(
             field_dict[CONDITIONING_LAYER_KEY].output_dim, dims.state_dim
@@ -164,74 +146,17 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             return None
         return self._field[CONDITION_ENCODER_KEY](condition_dict)
 
-    def _encode_condition(
-        self, cond_dict: dict[str, torch.Tensor] | None = None, source: torch.Tensor | None = None
-    ) -> torch.Tensor | None:
-        # Check from the data side: at least one of the two conditioning
-        # signals must be passed for this function to be correctly called.
-        # If this is not the case, we return ``None``.
-        if cond_dict is None and source is None:
-            return None
-        # Same check, but from the network side: we need at least one of source
-        # or condition encoder to be present.
-        # If this is not the case, we return ``None``.
-        if (CONDITION_ENCODER_KEY not in self._field) and (SOURCE_ENCODER_KEY not in self._field):
-            return None
-
-        # Encode condition data.
-        if CONDITION_ENCODER_KEY in self._field:
-            if cond_dict is None:
-                raise ValueError(
-                    "The field was initialized with a condition encoder, but no condition data was passed to the model."
-                )
-            z_cond = self._field[CONDITION_ENCODER_KEY](cond_dict)
-        else:
-            z_cond = None
-
-        # Encode source state data.
-        if SOURCE_ENCODER_KEY in self._field:
-            if source is None:
-                raise ValueError(
-                    "The field was initialized with a source encoder, but no source state was passed to the model."
-                )
-            z_source = self._field[SOURCE_ENCODER_KEY](source)
-        else:
-            z_source = None
-
-        # First, we need to explicity check that both conditioning signals are not ``None``;
-        # we fail loudly if this is the case.
-        if z_source is None and z_cond is None:
-            return None
-        # Now we handle the returned tensor.
-        # Only condition is provided.
-        # It is sufficient to check whether ``z_source`` is ``None``,
-        # considering the sanity checks performed at the beginning of the function.
-        elif z_source is None:
-            return z_cond
-        # Only source is provided.
-        # The reasoning applies symmetrically here: if ``z_cond`` is ``None``, it will
-        # necessary follow that ``z_source`` is not None.
-        elif z_cond is None:
-            return z_source
-        # Both source and condition provided.
-        # We need to make sure the two data source are concatenable -- the shape
-        # contract might be different between the two.
-        # NOTE: Think about whether this would break when we have continuous condition
-        # data coming from the target distribution.
-        return torch.concatenate((make_concatenation_possible(z_cond, z_source, -1), z_source), dim=-1)
-
     def _encode(
         self,
         t: torch.Tensor,
         x: torch.Tensor,
         *,
         cond_dict: dict[str, torch.Tensor] | None = None,
-        source: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Compose the shared encoder stack → conditioning layer."""
         h_time = self._encode_time(t)
         h_x = self._encode_state(x)
-        h_c = self._encode_condition(cond_dict, source)  # returns None if unconditional
+        h_c = self.encode_condition(cond_dict or {})
         return self._field[CONDITIONING_LAYER_KEY](h_time, h_x, h_c)
 
 
@@ -254,9 +179,7 @@ class BaseNeuralFieldConfig(ModuleConfig):
     """
 
     condition_encoder: SetEncoderConfig | None = None
-    """The configurations for the condition encoder."""
-    source_encoder: MLPEncoderConfig | None = None
-    """The configurations for the source state encoder."""
+    """Use ``continuous_input_layers={"source_state": encoder}`` to condition on the original source."""
 
     time_features: TimeFeaturesConfig | None = None
     time_encoder: MLPEncoderConfig | None = None

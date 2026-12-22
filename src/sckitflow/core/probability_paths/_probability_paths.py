@@ -1,3 +1,5 @@
+import math
+
 import torch
 
 from sckitflow._constants import PI
@@ -5,10 +7,20 @@ from sckitflow._samplers import NoiseSamplerConfig
 from sckitflow.core.probability_paths._base import BasePath
 
 __all__ = [
+    "GaussianBridgePath",
     "LinearPath",
     "TrigPath",
     "EncDecPath",
 ]
+
+
+DEFAULT_SIGMA_MIN = 0.01
+
+
+def _bridge_scale(variance: torch.Tensor) -> torch.Tensor:
+    """Use zero slope at zero variance by convention. Mask before sqrt for autodiff."""
+    zero = variance == 0
+    return torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, variance)))
 
 
 class _BridgeNoiseMixin:
@@ -20,7 +32,44 @@ class _BridgeNoiseMixin:
 
     def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:
         r"""Returns :math:`\sigma_t = \sigma \sqrt{t \, (1 - t)}`."""
-        return self.sigma * torch.sqrt(t * (1 - t))
+        return self.sigma * _bridge_scale(t * (1 - t))
+
+
+class GaussianBridgePath(BasePath):
+    r"""Gaussian path with independent bridge strength and terminal noise.
+
+    For a standard normal :math:`Z` independent of the target :math:`Y`, use
+    :math:`X_t=tY+\sqrt{(1-t+t\sigma_{\min})^2+\sigma^2t(1-t)}Z`.
+    Setting either parameter to zero recovers the corresponding linear or
+    collapsed bridge schedule in Antipov et al. (2026), Table 3. Combining
+    both terms gives a smooth terminal law :math:`Y+\sigma_{\min} Z` when
+    :math:`\sigma_{\min}>0`. With positive bridge strength and zero terminal
+    noise the derivative diverges near t=1, with zero noise slope assigned
+    at the exact endpoint by convention.
+    """
+
+    uses_initial_noise = True
+
+    def __init__(self, sigma: float, *, sigma_min: float = DEFAULT_SIGMA_MIN) -> None:
+        super().__init__(sigma)
+        if not (math.isfinite(sigma_min) and sigma_min >= 0):
+            raise ValueError("sigma_min must be finite and non-negative.")
+        self.sigma_min = sigma_min
+
+    def compute_alpha_t(self, t: torch.Tensor) -> torch.Tensor:
+        # Square small terminal scales and differentiate the root in at least float32.
+        promote = t.dtype in (torch.float16, torch.bfloat16)
+        time = t.float() if promote else t
+        scale = (1 - time) + self.sigma_min * time
+        if self.sigma > 0:
+            scale = _bridge_scale(scale.square() + self.sigma**2 * time * (1 - time))
+        return scale.to(t.dtype) if promote else scale
+
+    def compute_beta_t(self, t: torch.Tensor) -> torch.Tensor:
+        return t
+
+    def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:
+        return torch.zeros_like(t)
 
 
 class LinearPath(_BridgeNoiseMixin, BasePath):
@@ -133,4 +182,5 @@ class EncDecPath(BasePath):
 
     def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:
         r"""Returns :math:`\sigma_t = \sigma \sin^2(\pi t)`."""
-        return self.sigma * torch.sin(PI * t) ** 2
+        # Use sin²(πt) = sin²(π(1-t)) so both anchors evaluate at sin(0) exactly.
+        return self.sigma * torch.sin(PI * torch.where(t <= 0.5, t, 1 - t)) ** 2

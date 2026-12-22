@@ -24,8 +24,6 @@ class ODESolver(BaseSolver[ODEDynamics]):
     :param condition_dict: (Optional) Encoded conditions passed to :meth:`~sckitflow.core.nn.fields.NeuralVelocity.get_vf_fn`.
     :type condition_dict: class:`MappedTensor | None`
 
-    :param source: (Optional) Source state passed to :meth:`~sckitflow.core.nn.fields.NeuralVelocity.get_vf_fn`.
-    :type source: class:`torch.Tensor | None`
     """
 
     def __init__(
@@ -35,11 +33,10 @@ class ODESolver(BaseSolver[ODEDynamics]):
         method: str = "euler",
         device_id: torch.types.Device = "cpu",
         condition_dict: MappedTensor | None = None,
-        source: Tensor | None = None,
     ) -> None:
         super().__init__(dynamics=dynamics, method=method, device_id=device_id)
 
-        self._vf = dynamics.get_vf_fn(condition_dict=condition_dict, source=source)
+        self._vf = dynamics.get_vf_fn(condition_dict=condition_dict)
 
     def solve(
         self,

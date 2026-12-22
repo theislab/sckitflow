@@ -11,7 +11,14 @@ from anndata.acc import A
 
 from sckitflow import ModelConfig
 from sckitflow.core._types import PredictionData
-from sckitflow.core.methods import CFMTrainingConfig, ODEInference, ODEInferenceConfig
+from sckitflow.core.methods import (
+    CFMTrainingConfig,
+    FlowConfig,
+    IsotropicGaussianNoiseSamplerConfig,
+    ODEInference,
+    ODEInferenceConfig,
+    SourceInitialConfig,
+)
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.data import DataManagerConfig, GroupConditionConfig, TargetConditionConfig
 
@@ -34,15 +41,14 @@ def _model(*, noise=True, conditional=False, source=False):
     spec = ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.X,
-            source={"drug": "A"} if source else None,
+            source={"drug": "A"} if source or not noise else None,
             target_group_by=("drug",) if conditional else (),
             conditions=conditions if conditional else {},
         ),
         module=NeuralVelocityConfig(condition_encoder=encoder if conditional else None),
-        training=CFMTrainingConfig(generate_from_noise=noise),
-        inference=ODEInferenceConfig(
-            n_steps=2, n_samples=2 if noise else None, generate_from_noise=noise, return_trajectory=True
-        ),
+        flow=FlowConfig(initial=IsotropicGaussianNoiseSamplerConfig() if noise else SourceInitialConfig()),
+        training=CFMTrainingConfig(),
+        inference=ODEInferenceConfig(n_steps=2, n_samples=2 if noise else None, return_trajectory=True),
     )
     model = spec.build(data)
     if not conditional:
@@ -69,9 +75,6 @@ def _respec(model, data=None, **update):
     ("make", "kwargs", "samples", "sources", "columns"),
     [
         pytest.param(_model, {"n_samples": 7, "batch_size": 3}, list(range(7)), None, {}, id="noise"),
-        pytest.param(
-            lambda: _model(noise=False), {"n_samples": 2}, [0, 1], None, {}, id="noise_trained_without_source"
-        ),
         pytest.param(
             lambda: _model(conditional=True),
             {"conditions": pd.DataFrame({"drug": ["A", "B"], "dose": [1.0, 2.0]}), "n_samples": 3, "batch_size": 2},
@@ -118,11 +121,14 @@ def test_output_layout(make, kwargs, samples, sources, columns):
     pd.testing.assert_frame_equal(data.obs, before)
 
 
-@pytest.mark.parametrize("source", [True, False], ids=["from_cells", "from_noise"])
-def test_flow_starts_where_it_trained(source):
-    model, data = _model(noise=False, source=source)
+def test_source_start():
+    model, data = _model(noise=False)
     data.X[:] = np.arange(8).reshape(4, 2)
-    assert np.array_equal(model.predict(data).X, data.X) == source
+    np.testing.assert_array_equal(model.predict(data).X, data.X)
+    with pytest.raises(ValueError, match="deterministic"):
+        model.predict(data, n_samples=2)
+    with pytest.raises(ValueError, match="requires source observations"):
+        model.predict()
 
 
 def test_reconstruction():
@@ -152,7 +158,7 @@ def test_guided_inverse(device):
 
     # A single Euler step with a zero field projects onto the measured first coordinate.
     guided = model.predict(data, guidance=guide, n_samples=3, batch_size=2)
-    plain = model.predict(data, n_samples=3, batch_size=2)
+    plain = model.predict(data, guidance=lambda field, batch: field, n_samples=3, batch_size=2)
     np.testing.assert_allclose(guided.X[:, 0], np.repeat(np.arange(4), 3), atol=1e-6)
     np.testing.assert_array_equal(guided.X[:, 1], plain.X[:, 1])
 
@@ -160,8 +166,8 @@ def test_guided_inverse(device):
 def test_conditions_reach_the_field_and_stay_aligned(monkeypatch):
     model, cells = _model(conditional=True)
 
-    def bind(*, condition_dict, source):
-        assert source is None
+    def bind(*, condition_dict):
+        assert "source_state" not in condition_dict
         offset = condition_dict["drug"][..., 0, :1] + condition_dict["dose"]
         return lambda t, state: offset.expand_as(state)
 
@@ -223,14 +229,20 @@ def _wider_input(model, data):
 
 
 def _fixed_latent(model, data):
-    method = ODEInference(model.module, model.inference_method.config, dims=model.dims, latent=torch.zeros(1, 2))
+    method = ODEInference(
+        model.module,
+        model.inference_method.config,
+        dims=model.dims,
+        flow=model.inference_method.flow,
+        latent=torch.zeros(1, 2),
+    )
     return replace(model, inference_method=method), {}
 
 
 @pytest.mark.parametrize(
     ("base", "adjust", "match"),
     [
-        pytest.param("source", lambda m, d: (m, {}), "starts from input cells", id="source_without_cells"),
+        pytest.param("source", lambda m, d: (m, {}), "requires source observations", id="source_without_cells"),
         pytest.param("source", lambda m, d: (m, {"adata": d, "n_samples": 2}), "deterministic", id="draws_from_cells"),
         pytest.param("noise", lambda m, d: (_reconstructing(m), {}), "Custom reconstruction", id="reconstruct_nothing"),
         pytest.param(
@@ -280,3 +292,11 @@ def test_rejects_invalid_models(base, adjust, match):
     model, kwargs = adjust(*_model(**BASES[base]))
     with pytest.raises(ValueError, match=match):
         model.predict(**kwargs)
+
+
+def test_explicit_noise_requires_cell_derived_condition():
+    model, data = _model(conditional=True)
+    for settings in ({"drug": "A"}, {"dose": [1.0]}):
+        assert model.predict(data, conditions=settings, n_samples=1).n_obs == data.n_obs
+    with pytest.raises(ValueError, match="does not use input cells"):
+        model.predict(data, conditions={"drug": "A", "dose": [1.0]})

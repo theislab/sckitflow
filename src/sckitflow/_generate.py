@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from numbers import Integral
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -151,7 +152,7 @@ def generate(
     if adata is not None and adata.n_obs == 0:
         raise ValueError("Input cells cannot be empty. Omit adata to generate from noise.")
     for name, value in (("batch_size", batch_size), ("n_samples", n_samples)):
-        if value is not None and (type(value) is not int or value < 1):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, Integral) or value < 1):
             raise ValueError(f"{name} must be a positive integer.")
     flow = isinstance(method, ODEInference)
     if not flow and (adata is None or guidance is not None or n_samples not in (None, 1)):
@@ -159,9 +160,11 @@ def generate(
     if flow and method.latent is not None:
         raise ValueError("For a fixed latent, call inference_method.predict directly.")
     if adata is None and (
-        model.dims.source_state_dim is not None or getattr(model.spec.module, "source_encoder", None) is not None
+        (flow and not method.generate_from_noise)
+        or model.dims.source_state_dim is not None
+        or getattr(model.spec.module, "source_encoder", None) is not None
     ):
-        raise ValueError("This model needs input cells for its source encoder.")
+        raise ValueError("This model starts from input cells. Pass adata.")
     draws = n_samples
     if draws is None:
         draws = method.config.n_samples if flow and method.config.n_samples is not None else 1

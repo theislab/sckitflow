@@ -112,6 +112,8 @@ def test_source_start():
     np.testing.assert_array_equal(model.predict(data).X, data.X)
     with pytest.raises(ValueError, match="deterministic"):
         model.predict(data, n_samples=2)
+    with pytest.raises(ValueError, match="input cells"):
+        model.predict()
 
 
 def test_reconstruction():
@@ -165,6 +167,9 @@ def test_design_does_not_change_input_and_rejects_ambiguous_values():
         model.predict(data, conditions={"drug": ["A", "B", "A", "B"]})
     with pytest.raises(ValueError, match="positive"):
         model.predict(data, n_samples=0)
+    with pytest.raises(ValueError, match="positive"):
+        model.predict(data, n_samples=True)
+    assert model.predict(data, n_samples=np.int64(3), batch_size=np.int64(2)).n_obs == 12
 
 
 def test_conditions_reach_the_field_and_stay_aligned(monkeypatch):

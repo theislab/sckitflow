@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
 import numpy as np
 import pandas as pd
+from anndata.acc import ItemAcc
 from modelbinder.registry import ComponentConfig, component
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from sckitflow.data._group_encoders import GroupEncoderConfig, GroupEncoderContext, OneHotEncoderConfig
-from sckitflow.data._utils import ObsConditionField, is_obs_column
+from sckitflow.data._utils import ObsColumn, ObsConditionField, as_column_value, is_obs_column
 from sckitflow.data.containers import CategoricalData
 
 __all__ = ["GroupConditionConfig", "SourceConditionConfig", "TargetConditionConfig"]
@@ -30,37 +31,53 @@ def _encode(frame: pd.DataFrame, name: str, encoding: str | GroupEncoderConfig, 
     return data.extract_reps().mapping[name]
 
 
+def _encoding_key(value: Any) -> Any:
+    if isinstance(value, ItemAcc):
+        if value.scope is not None or len(value.path) != 1:
+            raise ValueError(f"Expected a top-level A.uns[key] for encoding, got {value!r}.")
+        return value.path[0]
+    return value
+
+
+_Encoding = Annotated[str, BeforeValidator(_encoding_key)] | GroupEncoderConfig
+
+
 @component("sckitflow.condition.group")
 class GroupConditionConfig(ComponentConfig):
-    """One set per batch. Each column belongs to group_by. The encoding is an .uns key or an encoder."""
+    """One set per batch. Each column belongs to a target group. The encoding is A.uns[key], a string key or an encoder."""
 
-    columns: tuple[str, ...] = Field(min_length=1)
-    encoding: str | GroupEncoderConfig
+    columns: tuple[ObsColumn, ...] = Field(min_length=1)
+    encoding: _Encoding
 
-    def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any], control: Mapping[str, str]) -> np.ndarray:
+    empty_value: str | int | float | bool | None = None
+
+    def is_empty(self, value: Any) -> bool:
+        """Whether ``value`` is ``empty_value``, read as a value of ``value``'s dtype."""
+        return self.empty_value is not None and value == as_column_value(self.empty_value, np.asarray(value).dtype)
+
+    def width(self, uns: Mapping[str, Any]) -> int:
+        """The width of one encoded slot."""
+        if isinstance(self.encoding, str):
+            return np.asarray(next(iter(uns[self.encoding].values()))).shape[-1]
+        if isinstance(self.encoding, OneHotEncoderConfig):
+            return len(self.encoding.categories)
+        return 1  # label and scalar transforms
+
+    def encode(self, name: str, leaf: pd.DataFrame, uns: Mapping[str, Any]) -> np.ndarray:
         """Omit empty control slots before looking up or fitting any categories."""
         if len(leaf) != 1:
             raise ValueError(f"Expected one representative row for {name!r}, got {len(leaf)}.")
-        active = [col for col in self.columns if str(leaf[col].iat[0]) != control.get(col)]
+        active = [col for col in self.columns if not self.is_empty(leaf[col].iat[0])]
         if active:
             return _encode(leaf.loc[:, active], name, self.encoding, uns)
-        # Even a group with no active slots needs the feature width for dimension inference.
-        if isinstance(self.encoding, str):
-            width = np.asarray(next(iter(uns[self.encoding].values()))).shape[-1]
-        elif isinstance(self.encoding, OneHotEncoderConfig):
-            width = len(self.encoding.categories)
-        else:
-            width = 1  # label and scalar transforms
-        return np.empty((1, 0, width), dtype=np.float32)
+        return np.empty((1, 0, self.width(uns)), dtype=np.float32)
 
 
 class _ObsConditionConfig(ComponentConfig):
     ref: ObsConditionField
-    encoding: str | GroupEncoderConfig | None = None
+    encoding: _Encoding | None = None
 
-    def __init__(
-        self, ref: ObsConditionField, *, encoding: str | GroupEncoderConfig | None = None, **kwargs: Any
-    ) -> None:
+    def __init__(self, ref: ObsConditionField, *, encoding: _Encoding | ItemAcc | None = None, **kwargs: Any) -> None:
         super().__init__(ref=ref, encoding=encoding, **kwargs)
 
     @model_validator(mode="after")

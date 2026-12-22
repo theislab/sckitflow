@@ -9,7 +9,7 @@ import pytest
 from anndata import AnnData
 from anndata.acc import A
 
-from sckitflow.data import GroupConditionConfig
+from sckitflow.data import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import (
     AffineTransformerConfig,
     GroupEncoderConfig,
@@ -30,6 +30,21 @@ ALL_ENCODERS = [
 ]
 
 
+@pytest.mark.parametrize("condition", [GroupConditionConfig, SourceConditionConfig, TargetConditionConfig])
+def test_uns_encoding_round_trip(condition):
+    args = {"columns": A.obs[["drug"]]} if condition is GroupConditionConfig else {"ref": A.obs["drug"]}
+    config = condition(**args, encoding=A.uns["embeddings"])
+    assert config.encoding == "embeddings"
+    assert config.to_spec() == condition(**args, encoding="embeddings").to_spec()
+    assert condition.from_spec(config.to_spec()) == config
+
+
+@pytest.mark.parametrize("ref", [A.uns["nested"]["table"], A.uns["other"].AD.uns["table"]])
+def test_nested_encoding_is_rejected(ref):
+    with pytest.raises(ValueError, match="top-level"):
+        GroupConditionConfig(columns=A.obs[["drug"]], encoding=ref)
+
+
 class TestVocabularyIsExplicit:
     """The categorical encoders take their categories from the config, never from the data."""
 
@@ -42,7 +57,7 @@ class TestVocabularyIsExplicit:
         """A string names an ``.uns`` table, so ``"one-hot"`` never fits a vocabulary from the data."""
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            group_by=("drug",),
+            target_group_by=("drug",),
             conditions={"drug": GroupConditionConfig(columns=("drug",), encoding="one-hot")},
         ).build()
         adata = AnnData(np.zeros((2, 1), dtype=np.float32), obs=pd.DataFrame({"drug": ["a", "b"]}, index=["0", "1"]))
@@ -119,7 +134,7 @@ class TestSerialization:
     def test_datamanager_round_trips(self) -> None:
         dm = DataManagerConfig(
             target_sample_rep=A.X,
-            group_by=("cell_line",),
+            target_group_by=("cell_line",),
             match_on=("cell_line",),
             conditions={
                 "cell_line": GroupConditionConfig(

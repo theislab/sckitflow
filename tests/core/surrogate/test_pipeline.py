@@ -29,12 +29,12 @@ SOURCE_SPLIT_LABELS = LabelEncoderConfig(classes=tuple(f"source_split{i}" for i 
 
 # Old `groups` were fed to the model, so each group column is also a group condition of its own.
 TARGET_GROUP = {
-    "group_by": ("target",),
+    "target_group_by": ("target",),
     "match_on": ("target",),
     "conditions": {"target": GroupConditionConfig(columns=("target",), encoding=TARGET_LABELS)},
 }
 SPLIT_AND_DRUG = {
-    "group_by": ("source_split", "drugA", "drugB"),
+    "target_group_by": ("source_split", "drugA", "drugB"),
     "match_on": ("source_split",),
     "conditions": {
         "source_split": GroupConditionConfig(columns=("source_split",), encoding=SOURCE_SPLIT_LABELS),
@@ -130,21 +130,19 @@ def build_datamodule(
     adata,
     *,
     target_sample_rep=A.X,
-    group_by=(),
+    target_group_by=(),
     match_on=(),
     conditions=None,
     cell_conditions=None,
-    control=None,
-    pairs=None,
+    source=None,
     batch_size=64,
 ) -> FlowDataModule:
     config = DataManagerConfig(
         target_sample_rep=target_sample_rep,
-        group_by=group_by,
+        target_group_by=target_group_by,
         match_on=match_on,
         conditions=(conditions or {}) | (cell_conditions or {}),
-        control=control,
-        pairs=pairs,
+        source=source,
     ).build()
     return FlowDataModule.from_adata(adata, config, n_train_steps=1, batch_size=batch_size)
 
@@ -355,7 +353,7 @@ class TestWithControls:
             cond_dict_single,
             ystar,
             **SPLIT_AND_DRUG,
-            control={"drugA": "control", "drugB": "control"},
+            source={"drugA": "control", "drugB": "control"},
             cell_conditions={CONT_COV_1: TargetConditionConfig(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
@@ -368,7 +366,7 @@ class TestWithControls:
             ystar,
             n_samples=4,
             **SPLIT_AND_DRUG,
-            control={"drugA": "control", "drugB": "control"},
+            source={"drugA": "control", "drugB": "control"},
             cell_conditions={CONT_COV_1: TargetConditionConfig(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict_single)
@@ -381,7 +379,7 @@ class TestWithControls:
             cond_dict,
             ystar,
             **SPLIT_AND_DRUG,
-            control={"drugA": "control", "drugB": "control"},
+            source={"drugA": "control", "drugB": "control"},
             cell_conditions={CONT_COV_1: TargetConditionConfig(A.obsm[CONT_COV_1])},
         )
         out = potential(cond_dict)

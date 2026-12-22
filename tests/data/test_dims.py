@@ -35,8 +35,8 @@ def test_the_dimensions_read_shapes_not_data():
     dims = (
         DataManagerConfig(
             target_sample_rep=A.obsm["X_pca"],
-            group_by=("cell_line", "drug"),
-            control={"drug": "control"},
+            target_group_by=("cell_line", "drug"),
+            source={"drug": "control"},
             match_on=("cell_line",),
             conditions={
                 "cell_line": GroupConditionConfig(

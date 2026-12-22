@@ -7,6 +7,8 @@
 :maxdepth: 1
 
 data_format.md
+example_experiments.md
+disk_layout.md
 notebooks/try_cfm_toy
 notebooks/try_custom_ae
 notebooks/data_preparation

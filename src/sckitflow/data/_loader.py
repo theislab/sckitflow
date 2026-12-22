@@ -1,19 +1,15 @@
 r"""annbatch batch to ``StepData`` adapters: :class:`Loader` (training) and :class:`EvalLoader` (prediction).
 
-Selection is entirely annbatch-native: one AnnData is streamed and the split + perturbed/control choice is
-expressed as annbatch **weights** over annbatch's own leaf factorization (weight 0 == excluded, ``in_memory``
-materializes only the selected observations). No Python-side masking or copying of subsets.
+Each side reads only the files containing its eligible cells. Partition weights select the rows within
+those files. The target drives batching and the optional source is matched to it.
 
-* the **primary** stream is the target/perturbed population -- controls get weight 0;
-* the **control** link is the source population -- the *same* adata weighted so only controls are nonzero,
-  held in memory by annbatch;
 * **continuous** covariates ride as *aligned reps* (per-obs arrays, ``A.obsm[k]`` or ``A.layers[k]``);
 * **categorical** condition/group encodings are computed per group at batch time (cached), keyed off the
   group the batch belongs to, as one row ``(1, c, d)``.
 
 :class:`Loader` samples a stochastic per-batch schedule for training (one group per ``__next__``).
 :class:`EvalLoader` walks every group once, deterministically, for prediction -- yielding ``(StepData,
-leaf)`` where ``leaf`` is the group's ``group_by`` value tuple, enough to rebuild the output ``obs``
+target_group_key)`` where the key holds the target grouping values, enough to rebuild the output ``obs``
 without any ``ann_df`` / container round-trip.
 """
 
@@ -21,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 import numpy as np
 import pandas as pd
@@ -75,8 +71,11 @@ _STEP_DATA_KEYS = (
     "n_obs",
 )
 
-_PRIMARY = "primary"
-_CONTROL = "control"
+Side = Literal["source", "target"]
+
+# boundannbatch returns target batches under its reserved primary stream key.
+_TARGET_STREAM = "primary"
+_SOURCE_STREAM = "source"
 
 # Coupling terms
 _TARGET_LIN_TERM = "target_coupling_lin"
@@ -89,10 +88,9 @@ def _tile_index(n_source: int, batch_size: int) -> np.ndarray:
     """Row index aligning ``n_source`` source rows to ``batch_size``: sliced when longer, tiled when shorter."""
     if n_source == 0:
         raise ValueError(
-            "a group was matched to zero control observations, so there is no source to flow from. Check that "
-            "every group value present in the primary also has controls (matching is on the `match_on` "
-            "columns, or on the pair id under `pairs`), or predict unpaired by passing "
-            "`control={}`."
+            "a group was matched to zero source observations, so there is no source to flow from. Check that "
+            "every group value present in the targets also has sources (matching is on the `match_on` "
+            "columns), or predict unpaired by passing `source={}`."
         )
     return np.arange(batch_size) % n_source
 
@@ -152,16 +150,15 @@ class _StepDataBridge:
         response_covs: Collection[Rep] = (),
         target_obs_conditions: Mapping[str, Rep] | None = None,
         source_obs_conditions: Mapping[str, Rep] | None = None,
-        pair_key: str | None = None,
-        control: Mapping[str, str] | None = None,
+        source_partition_cols: Sequence[str] | None = None,
+        target_partition_cols: Sequence[str] | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
         assert_device: bool = True,
     ) -> None:
         # What answers the *per-group* question at batch time; everything else
         # the schema declares is read once here, into the locs and columns below.
-        self._group_conditions = dict(group_conditions or {})
-        self._control = {col: str(v) for col, v in (control or {}).items()}
+        self._target_group_conditions = dict(group_conditions or {})
         self._match_on = tuple(match_on)
         self._dtype = dtype
         # Compared by device *type* ("cuda" vs "cuda:0"), matching the module's own device.
@@ -171,14 +168,15 @@ class _StepDataBridge:
         self._target_state_loc = target_sample_rep
         # The sources' state: their own rep when the schema gives them one, else the targets'.
         self._source_state_loc = source_sample_rep if source_sample_rep is not None else target_sample_rep
-        self._group_cols: tuple[str, ...] = tuple(group_cols)
-        # Append the shared id for a target and its eligible sources, then remove it in _strip.
-        self._pair_cols: tuple[str, ...] = (pair_key,) if pair_key is not None else ()
+        self._target_group_cols: tuple[str, ...] = tuple(group_cols)
+        self._source_partition_cols = tuple(source_partition_cols if source_partition_cols is not None else group_cols)
+        self._target_partition_cols = tuple(target_partition_cols if target_partition_cols is not None else group_cols)
+        self._target_group_positions = tuple(self._target_partition_cols.index(c) for c in group_cols)
         adatas = as_adatas(adata)
         # Per-obs covariates ride as aligned reps, {StepData dict key: reference}: a condition by its name (two may
         # share an array), a response covariate by its array key.
         self._target_obs_locs: dict[str, Rep] = dict(target_obs_conditions or {})
-        self._resp_cont_locs: dict[str, Rep] = {rep_key(r): r for r in response_covs}
+        self._target_response_locs: dict[str, Rep] = {rep_key(r): r for r in response_covs}
         self._source_obs_locs: dict[str, Rep] = dict(source_obs_conditions or {})
 
         # Handle coupling terms and construct coupling locs dictionary
@@ -191,7 +189,7 @@ class _StepDataBridge:
             (self._target_state_loc, "target_sample_rep"),
             (self._source_state_loc, "source_sample_rep" if source_sample_rep is not None else "target_sample_rep"),
             *((loc, f"conditions[{key!r}]") for key, loc in self._target_obs_locs.items()),
-            *((loc, "response covariates") for loc in self._resp_cont_locs.values()),
+            *((loc, "response covariates") for loc in self._target_response_locs.values()),
             *((loc, f"conditions[{key!r}]") for key, loc in self._source_obs_locs.items()),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._source_terms.items()),
             *((loc, _COUPLING_FIELD[t]) for t, loc in self._target_terms.items()),
@@ -199,32 +197,9 @@ class _StepDataBridge:
             if field not in self._rep_fields.setdefault(loc, []):
                 self._rep_fields[loc].append(field)
 
-        # One O(N) drop_duplicates gives the group combos (no per-obs logic). Encoding a group needs only its values
-        # and the `.uns` tables, so it is deferred to batch time (cached), keyed by the group's id. An unconditional
-        # schema (no groups, no conditions) has one group of every cell, ``()``, which annbatch streams as is.
-        uniq = obs_columns(adatas, self._group_cols).drop_duplicates()
-        self._leaves: list[tuple] = list(map(tuple, uniq.to_numpy())) if self._group_cols else [()]
-        self._leaf_to_gid: dict[tuple, int] = {leaf: i for i, leaf in enumerate(self._leaves)}
         self._adatas = adatas
         self._uns = adatas[0].uns  # the tables groups are encoded from; the same in every AnnData
-        self._encode_cache: dict[int, dict[str, Any]] = {}
-
-    @cached_property
-    def _leaf_size(self) -> dict[tuple, int]:
-        """Observations per group -- a full-obs groupby, so it is paid on first use rather than at construction.
-
-        Only :class:`EvalLoader` ever asks (to size a metadata-only batch): training reads its row count off
-        the delivered tensor. Computing it eagerly meant every training loader -- one per split -- swept the
-        whole obs for a number it never read.
-
-        ``groupby(sort=False)`` and the ``drop_duplicates`` behind :attr:`_leaves` both order by first
-        appearance, so the counts zip straight onto the leaves (``strict`` makes a divergence loud).
-        """
-        sub = obs_columns(self._adatas, self._group_cols)
-        if not self._group_cols:
-            return {(): len(sub)}
-        sizes = sub.groupby(list(self._group_cols), observed=True, sort=False).size()
-        return {leaf: int(n) for leaf, n in zip(self._leaves, sizes.to_numpy(), strict=True)}
+        self._target_group_cache: dict[tuple, dict[str, Any]] = {}
 
     def _conform(self, tensor: Any, *, streamed: bool = True) -> Any:
         """Cast one tensor to the configured ``dtype`` and assert its ``device`` -- the single place both apply.
@@ -251,14 +226,9 @@ class _StepDataBridge:
             tensor = tensor.to(self._device)
         return tensor
 
-    def _strip(self, leaf: Any, n_prefix: int = 0) -> tuple:
-        """The plain group leaf: the streamed leaf without its ``split_by`` prefix or pair-id suffix.
-
-        Split labels and pair ids select rows and sources. Only group columns identify the
-        group in the encoding cache and in the output observations.
-        """
-        leaf = tuple(leaf)
-        return leaf[n_prefix : len(leaf) - len(self._pair_cols)]
+    def _target_group_key(self, partition: tuple) -> tuple:
+        """Return the public target key, dropping selection-only columns."""
+        return tuple(partition[i] for i in self._target_group_positions)
 
     def _align_source(self, source_state: Any, batch_size: int) -> Any:
         """Row-align the source to ``batch_size``, slicing it when longer and tiling it when shorter."""
@@ -269,8 +239,8 @@ class _StepDataBridge:
         idx = _tile_index(int(source_state.shape[0]), batch_size)
         return source_state[torch.as_tensor(idx, device=source_state.device)]
 
-    def _step_data_from_batch(self, batch: dict, gid: int, *, has_state: bool, n_rows: int) -> StepData:
-        """Assemble one annbatch batch (+ its group id) into a ``StepData``.
+    def _step_data_from_batch(self, batch: dict, target_group_key: tuple, *, has_state: bool, n_rows: int) -> StepData:
+        """Convert an annbatch batch and its target group key into a ``StepData``.
 
         The categorical encodings (groups and categorical conditions) are cached per group, one row
         ``(1, c, d)``, in ``target_group_data``; continuous covariates are the per-obs aligned reps already in the
@@ -278,46 +248,48 @@ class _StepDataBridge:
         to the same count, ``n_obs``. ``has_state=False`` omits the target state (metadata-only prediction), and
         ``n_rows`` is the caller's row count for that case.
         """
-        target_state = _as_tensor(batch[_PRIMARY][self._target_state_loc]) if has_state else None
-        source_state = _as_tensor(batch[_CONTROL][self._source_state_loc]) if _CONTROL in batch else None
-        if gid not in self._encode_cache:
-            leaf = pd.DataFrame([self._leaves[gid]], columns=list(self._group_cols))
-            self._encode_cache[gid] = {
-                name: self._conform(_as_tensor(c.encode(name, leaf, self._uns, self._control)), streamed=False)
-                for name, c in self._group_conditions.items()
+        target_batch = batch[_TARGET_STREAM]
+        source_batch = batch.get(_SOURCE_STREAM)
+        target_state = _as_tensor(target_batch[self._target_state_loc]) if has_state else None
+        source_state = _as_tensor(source_batch[self._source_state_loc]) if source_batch is not None else None
+        if target_group_key not in self._target_group_cache:
+            target_group = pd.DataFrame([target_group_key], columns=list(self._target_group_cols))
+            self._target_group_cache[target_group_key] = {
+                name: self._conform(_as_tensor(c.encode(name, target_group, self._uns)), streamed=False)
+                for name, c in self._target_group_conditions.items()
             }
-        group = self._encode_cache[gid]
+        target_group_data = self._target_group_cache[target_group_key]
         # continuous covariates: per-obs aligned reps (present only when the stream carries them)
-        condition = {
-            key: _as_tensor(batch[_PRIMARY][loc])
-            for key, loc in self._target_obs_locs.items()
-            if loc in batch[_PRIMARY]
+        target_condition = {
+            key: _as_tensor(target_batch[loc]) for key, loc in self._target_obs_locs.items() if loc in target_batch
         }
-        response = {
-            key: _as_tensor(batch[_PRIMARY][loc]) for key, loc in self._resp_cont_locs.items() if loc in batch[_PRIMARY]
+        target_response = {
+            key: _as_tensor(target_batch[loc]) for key, loc in self._target_response_locs.items() if loc in target_batch
         }
         # Prefer the number of delivered rows, falling back to the metadata-only count.
-        first = next((v for v in (target_state, *condition.values(), *response.values()) if v is not None), None)
+        first = next(
+            (v for v in (target_state, *target_condition.values(), *target_response.values()) if v is not None), None
+        )
         batch_size = n_rows if first is None else int(first.shape[0])
         source_state = self._align_source(source_state, batch_size)
         source_condition = {  # aligned as source_state is
-            key: self._align_source(_as_tensor(batch[_CONTROL][loc]), batch_size)
+            key: self._align_source(_as_tensor(source_batch[loc]), batch_size)
             for key, loc in self._source_obs_locs.items()
-            if _CONTROL in batch and loc in batch[_CONTROL]
+            if source_batch is not None and loc in source_batch
         }
 
         step_data: dict[str, Any] = dict.fromkeys(_STEP_DATA_KEYS)
         step_data["target_state"] = target_state
         step_data["source_state"] = source_state
-        step_data["target_condition_data"] = condition or None
+        step_data["target_condition_data"] = target_condition or None
         step_data["source_condition_data"] = source_condition or None
-        step_data["target_group_data"] = group or None
-        step_data["target_response_data"] = response or None
+        step_data["target_group_data"] = target_group_data or None
+        step_data["target_response_data"] = target_response or None
         step_data["n_obs"] = batch_size
-        if _CONTROL in batch:
-            step_data.update({k: _as_tensor(batch[_CONTROL][loc]) for k, loc in self._source_terms.items()})
+        if source_batch is not None:
+            step_data.update({k: _as_tensor(source_batch[loc]) for k, loc in self._source_terms.items()})
         if has_state:
-            step_data.update({k: _as_tensor(batch[_PRIMARY][loc]) for k, loc in self._target_terms.items()})
+            step_data.update({k: _as_tensor(target_batch[loc]) for k, loc in self._target_terms.items()})
         if self._dtype is not None or self._device is not None:
             for key, value in step_data.items():
                 if value is not None and key != "n_obs":
@@ -328,51 +300,41 @@ class _StepDataBridge:
                     )
         return step_data  # type: ignore[return-value]
 
-    def _control_link(
+    def _build_source_stream(
         self,
-        control_weights: dict[tuple, float] | None,
+        source_weights: dict[tuple, float] | None,
         *,
         in_memory: bool = False,
     ) -> Stream | None:
-        # Explicit pairs use the target's id as the shared match key for all its source groups.
-        match_cols = self._pair_cols or self._match_on
-        # The control stream carries the pair column so `match_on` can reach it; without one it groups on the
-        # full group columns (what its weights' keys are).
-        group_by = [*self._group_cols, *self._pair_cols]
-        if control_weights:
+        if source_weights is not None and len(source_weights) > 0:
             return Stream(
-                _CONTROL,  # its own source: only the AnnData holding source cells (see `_sources_by_role`)
-                group_by=group_by,
+                "source",
+                group_by=self._source_partition_cols,
                 reps=_merge_reps(
                     (self._source_state_loc,), self._source_obs_locs.values(), self._source_terms.values()
                 ),
-                weights=control_weights,
-                match_on=list(match_cols),
+                weights=source_weights,
+                match_on=self._match_on,
                 in_memory=in_memory,
             )
         return None
 
-    def _sources_by_role(self, primary: Stream, control: Stream | None) -> dict[str, list[AnnData]]:
-        """Each stream's source: only the AnnData holding its cells, checked to carry its reps.
-
-        A dataset split across files can keep each side's reps where its cells are (e.g. ``source_rep_quad`` only
-        in the controls' file): the target stream reads the files holding targets, the control stream the files
-        holding sources, and a file holding both is in both. The roles come from the streams' weights, so callers
-        still pass one list of AnnData.
-        """
-        sources = {_PRIMARY: self._files_holding(primary, "target")}
-        if control is not None:
-            sources[_CONTROL] = self._files_holding(control, "source")
-        index = {id(a): i for i, a in enumerate(self._adatas)}
+    def _file_indices_by_stream(
+        self,
+        target_stream: Stream,
+        source_stream: Stream | None,
+        role_files: Mapping[Side, Sequence[int]] | None,
+    ) -> dict[Side, tuple[int, ...]]:
+        """The files each stream reads, checked to agree on the linear coupling width."""
+        streams: dict[Side, Stream] = {"target": target_stream}
+        if source_stream is not None:
+            streams["source"] = source_stream
+        indices = {side: self._file_indices(stream, side, role_files) for side, stream in streams.items()}
         # Linear coupling compares both sides in a shared space.
-        if control is not None and (loc := self._source_terms.get(_SOURCE_LIN_TERM)) is not None:
-            widths = {
-                (role, index[id(a)]): int(a[loc].shape[1])
-                for role, files in (("source", sources[_CONTROL]), ("target", sources[_PRIMARY]))
-                for a in files
-            }
+        if source_stream is not None and (loc := self._source_terms.get(_SOURCE_LIN_TERM)) is not None:
+            widths = {(side, i): int(self._adatas[i][loc].shape[1]) for side, files in indices.items() for i in files}
             if len(set(widths.values())) > 1:
-                where = ", ".join(f"{w} wide in AnnData {i} ({role}s)" for (role, i), w in sorted(widths.items()))
+                where = ", ".join(f"{w} wide in AnnData {i} ({side}s)" for (side, i), w in sorted(widths.items()))
                 raise ValueError(
                     f"{loc} ({' / '.join(self._rep_fields.get(loc, ['rep']))}) is {where}. The linear coupling "
                     "term compares sources with targets directly, so it needs one width in every file; align the "
@@ -380,15 +342,21 @@ class _StepDataBridge:
                     "live in different spaces), or match across spaces with the quadratic terms alone."
                 )
 
-        self._role_files = {role: [index[id(a)] for a in files] for role, files in sources.items()}
-        return sources
+        return indices
 
-    def _files_holding(self, stream: Stream, role: str) -> list[AnnData]:
-        """The AnnData with at least one ``stream``-selected cell, each checked to carry the stream's reps."""
-        if stream.weights is None:
-            held = list(range(len(self._adatas)))
+    def _files_by_stream(self) -> dict[str, list[AnnData]]:
+        return {side: [self._adatas[i] for i in files] for side, files in self._file_indices_by_side.items()}
+
+    def _file_indices(
+        self, stream: Stream, side: Side, role_files: Mapping[Side, Sequence[int]] | None
+    ) -> tuple[int, ...]:
+        # Direct loader calls may omit the file selection already computed by DataManager.
+        if role_files is not None:
+            held = role_files[side]
+        elif stream.weights is None:
+            held = range(len(self._adatas))
         else:
-            selected = {leaf for leaf, w in stream.weights.items() if w > 0}
+            selected = {key for key, weight in stream.weights.items() if weight > 0}
             held = [
                 i
                 for i, a in enumerate(self._adatas)
@@ -398,25 +366,25 @@ class _StepDataBridge:
             ]
         if not held:
             raise ValueError(
-                f"None of the {len(self._adatas)} AnnData holds a {role} cell the schema selects, so there is "
-                f"nothing to stream for the {role} side. Check that the group and condition values in the "
-                f"schema (e.g. `control`) match the data's obs."
+                f"None of the {len(self._adatas)} AnnData holds a {side} cell the schema selects, so there is "
+                f"nothing to stream for the {side} side. Check that the group and condition values in the "
+                f"schema (e.g. `source`) match the data's obs."
             )
         for i in held:
             missing = [loc for loc in stream.reps if not loc.isin(self._adatas[i])]
             if missing:
                 described = ", ".join(f"{loc} ({' / '.join(self._rep_fields.get(loc, ['rep']))})" for loc in missing)
                 raise ValueError(
-                    f"AnnData {i} of {len(self._adatas)} holds {role} cells but lacks {described}, which the "
-                    f"{role} side reads. Add it to that AnnData; each file only needs the reps of the cells it holds "
+                    f"AnnData {i} of {len(self._adatas)} holds {side} cells but lacks {described}, which the "
+                    f"{side} side reads. Add it to that AnnData; each file only needs the reps of the cells it holds "
                     f"(e.g. `source_rep_quad` only where the sources are)."
                 )
-        return [self._adatas[i] for i in held]
+        return tuple(held)
 
     @property
     def group_cols(self) -> tuple[str, ...]:
-        """The ``group_by`` columns (groups then categorical conditions) -- the order of a ``leaf`` tuple."""
-        return self._group_cols
+        """Target columns in the order of the returned group key."""
+        return self._target_group_cols
 
     @property
     def target_obs_keys(self) -> tuple[str, ...]:
@@ -431,7 +399,7 @@ class _StepDataBridge:
     @property
     def resp_keys(self) -> tuple[str, ...]:
         """Continuous response covariate keys carried per-obs in ``target_response_data``."""
-        return tuple(self._resp_cont_locs)
+        return tuple(self._target_response_locs)
 
 
 class Loader(_StepDataBridge):
@@ -440,10 +408,10 @@ class Loader(_StepDataBridge):
     :param adata: The annotated data object to stream (the whole thing -- selection is by weights).
     :type adata: class: `AnnData | Sequence[AnnData]`
 
-    :param group_cols: The ``group_by`` columns: a batch is one combination of their values.
+    :param group_cols: The target grouping columns: a batch is one combination of their values.
     :type group_cols: class: `Sequence[str]`
 
-    :param match_on: The group columns a control shares with the targets it is drawn for.
+    :param match_on: The group columns a source shares with the targets it is drawn for.
     :type match_on: class: `Sequence[str]`
 
     :param group_conditions: ``{name: GroupConditionConfig}`` encoded once per group into ``target_group_data``.
@@ -476,27 +444,18 @@ class Loader(_StepDataBridge):
         row-aligned with ``source_state``.
     :type source_obs_conditions: class: `Mapping[str, Rep] | None`
 
-    :param split_by: An ``.obs`` column prepended to the primary's ``group_by``, so a leaf is
-        ``(split, *group_cols)`` and ``primary_weights`` select observations rather than whole groups. ``None``
-        (the default) groups on the group columns alone.
-    :type split_by: class: `str | None`
+    :param target_weights: Weights keyed by target partition.
+    :param source_in_memory: Materialize eligible sources once instead of streaming.
+    :param source_chunk_size: Source rows per read, one for in-memory sources.
+    :param source_preload_nchunks: Source chunks per read window.
 
-    :param primary_weights: annbatch ``{leaf tuple: weight}`` selecting the target (perturbed) groups for
-        this loader; ``None`` streams every group uniformly. Controls should be given weight 0 here. The
-        tuples are ``(split, *group_cols)`` when ``split_by`` is set, ``group_cols`` otherwise.
-    :type primary_weights: class: `dict | None`
-
-    :param control_weights: annbatch ``{group tuple: weight}`` selecting controls out of ``adata`` itself.
+    :param source_weights: annbatch ``{group tuple: weight}`` selecting sources out of ``adata`` itself.
         ``None`` => unpaired.
-    :type control_weights: class: `dict | None`
+    :type source_weights: class: `dict | None`
 
-    :param pair_key: An ``.obs`` column a target group shares with its eligible source groups. Appended to both
-        streams' ``group_by`` and matched on, then stripped back off the leaf. ``None`` matches on the group
-        columns instead.
-    :type pair_key: class: `str | None`
-
-    :param control: ``{column: control value}``: a group condition's slot holding it is empty and leaves the set.
-    :type control: class: `Mapping[str, str] | None`
+    :param source_partition_cols: Source weight columns, including selectors.
+    :param target_partition_cols: Target weight columns, including selectors.
+    :param role_files: Input file indices selected by side for this loader.
 
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed). Set from the
         method's ``dtype`` so a ``float64`` source does not reach ``float32`` modules.
@@ -511,7 +470,7 @@ class Loader(_StepDataBridge):
         instead of being copied there (requires ``sckitflow[cupy-cuda12]`` or ``[cupy-cuda13]``). Defaults to ``False``.
     :type preload_to_gpu: class: `bool`
 
-    :param n_iters: Number of batches one pass yields. ``None`` = one epoch over the primary. The trainer
+    :param n_iters: Number of batches one pass yields. ``None`` = one epoch over the targets. The trainer
         sets this to the training-step count (via :meth:`set_n_iters`) and iterates the loader.
     :type n_iters: class: `int | None`
 
@@ -535,11 +494,14 @@ class Loader(_StepDataBridge):
         response_covs: Collection[Rep] = (),
         target_obs_conditions: Mapping[str, Rep] | None = None,
         source_obs_conditions: Mapping[str, Rep] | None = None,
-        split_by: str | None = None,
-        primary_weights: dict[tuple, float] | None = None,
-        control_weights: dict[tuple, float] | None = None,
-        pair_key: str | None = None,
-        control: Mapping[str, str] | None = None,
+        source_in_memory: bool = True,
+        source_chunk_size: int = 1,
+        source_preload_nchunks: int | None = None,
+        target_weights: dict[tuple, float] | None = None,
+        source_weights: dict[tuple, float] | None = None,
+        source_partition_cols: Sequence[str] | None = None,
+        target_partition_cols: Sequence[str] | None = None,
+        role_files: Mapping[Side, Sequence[int]] | None = None,
         to: str | None = None,
         dtype: torch.dtype | None = None,
         device: str | None = None,
@@ -562,11 +524,13 @@ class Loader(_StepDataBridge):
             response_covs=response_covs,
             target_obs_conditions=target_obs_conditions,
             source_obs_conditions=source_obs_conditions,
-            pair_key=pair_key,
-            control=control,
+            source_partition_cols=source_partition_cols,
+            target_partition_cols=target_partition_cols,
             dtype=dtype,
             device=device,
         )
+        if chunk_size < 1 or source_chunk_size < 1:
+            raise ValueError("Both chunk sizes must be positive.")
         self._rows_per_batch = batch_size
         self._return_index = return_index
         sampler = SamplerParams(
@@ -576,37 +540,48 @@ class Loader(_StepDataBridge):
         )
 
         # Merge representations to avoid duplicates.
-        primary_reps = _merge_reps(
+        target_reps = _merge_reps(
             (self._target_state_loc,),
             self._target_obs_locs.values(),
-            self._resp_cont_locs.values(),
+            self._target_response_locs.values(),
             self._target_terms.values(),
         )
 
-        # With a split column the leaf is ``(split, *group_cols)``, so a weight of 0 excludes the *observations*
-        # of another split rather than the whole group -- see `DataManager.get_dataloaders`. The split is
-        # only a selector, so `_strip` removes it before looking the group's encoding up.
-        prefix_cols = (split_by,) if split_by is not None else ()
-        self._n_prefix = len(prefix_cols)
-
-        primary = Stream(
-            _PRIMARY,
-            group_by=[*prefix_cols, *self._group_cols, *self._pair_cols],
-            reps=primary_reps,
-            weights=primary_weights,
+        target_stream = Stream(
+            "target",
+            group_by=self._target_partition_cols,
+            reps=target_reps,
+            weights=target_weights,
         )
-        # Control link -- `in_memory` materializes just the selected control observations, a small pool re-drawn
-        # every batch. The control stream never groups on the split: controls are shared across splits.
-        control_stream = self._control_link(control_weights, in_memory=True)
-        links = {_CONTROL: control_stream} if control_stream is not None else {}
-        # `self._adatas`, not the argument: an unconditional schema streams shallow copies carrying the
-        # implicit all-observations group column (see `with_derived_obs`).
-        sources = self._sources_by_role(primary, control_stream)
+        source_stream = self._build_source_stream(source_weights, in_memory=source_in_memory)
+        stream_samplers = {}
+        if source_stream is not None:
+            if source_preload_nchunks is None and source_chunk_size > batch_size:
+                raise ValueError(
+                    f"source_chunk_size={source_chunk_size} exceeds batch_size={batch_size}; lower it or set "
+                    "source_preload_nchunks."
+                )
+            stream_samplers[_SOURCE_STREAM] = SamplerParams(
+                batch_size=batch_size,
+                chunk_size=source_chunk_size,
+                preload_nchunks=source_preload_nchunks
+                if source_preload_nchunks is not None
+                else batch_size // source_chunk_size,
+            )
+        links = {_SOURCE_STREAM: source_stream} if source_stream is not None else {}
+        self._file_indices_by_side = self._file_indices_by_stream(target_stream, source_stream, role_files)
 
         # Make the annbatch loader finite (one epoch by default) so a plain pass terminates and is
         # re-iterable; the caller (e.g. the trainer) sets the training length via `set_n_iters`.
         self._loader = BoundLoader(
-            sources, primary=primary, links=links, seed=seed, to=to, preload_to_gpu=preload_to_gpu, sampler=sampler
+            self._files_by_stream(),
+            primary=target_stream,
+            links=links,
+            seed=seed,
+            to=to,
+            preload_to_gpu=preload_to_gpu,
+            sampler=sampler,
+            stream_samplers=stream_samplers,
         )
         self._loader.set_n_iters(n_iters if n_iters is not None else self._loader.n_batches)
 
@@ -620,24 +595,23 @@ class Loader(_StepDataBridge):
     def __iter__(self) -> Iterator[StepData]:
         """One finite pass of training batches."""
         for batch in self._loader:
-            leaf = self._strip(batch["leaves"][_PRIMARY], self._n_prefix)
+            target_group_key = self._target_group_key(batch["leaves"][_TARGET_STREAM])
             # every training batch is exactly `batch_size` rows (the sampler drops the short tail)
-            step_data = self._step_data_from_batch(
-                batch, self._leaf_to_gid[leaf], has_state=True, n_rows=self._rows_per_batch
-            )
+            step_data = self._step_data_from_batch(batch, target_group_key, has_state=True, n_rows=self._rows_per_batch)
             if self._return_index:
                 import torch
 
                 # set after dtype conversion so they stay int64; the source aligned as `_align_source` aligns its state
                 rows = batch["rows"]
-                sides = {"target": (_PRIMARY, rows[_PRIMARY])}
-                if _CONTROL in batch:
-                    sides["source"] = (_CONTROL, rows[_CONTROL][_tile_index(len(rows[_CONTROL]), step_data["n_obs"])])
-                for side, (role, side_rows) in sides.items():
-                    files = np.asarray(self._role_files[role])
-                    stops = np.cumsum([self._adatas[k].n_obs for k in files])
+                rows_by_side: dict[Side, np.ndarray] = {"target": rows[_TARGET_STREAM]}
+                if _SOURCE_STREAM in batch:
+                    source_rows = rows[_SOURCE_STREAM]
+                    rows_by_side["source"] = source_rows[_tile_index(len(source_rows), step_data["n_obs"])]
+                for side, side_rows in rows_by_side.items():
+                    file_indices = np.asarray(self._file_indices_by_side[side])
+                    stops = np.cumsum([self._adatas[k].n_obs for k in file_indices])
                     which = np.searchsorted(stops, side_rows, side="right")
-                    dataset = files[which]
+                    dataset = file_indices[which]
                     row = side_rows - np.r_[0, stops[:-1]][which]
                     step_data[f"{side}_row"] = torch.as_tensor(row)
                     if len(self._adatas) > 1:
@@ -650,7 +624,7 @@ class Loader(_StepDataBridge):
 
 
 class EvalLoader(_StepDataBridge):
-    """Deterministic, per-group ``(StepData, leaf)`` for prediction, backed by :class:`boundannbatch.EvalLoader`.
+    """Deterministic, per-group ``(StepData, target_group_key)`` for prediction, backed by :class:`boundannbatch.EvalLoader`.
 
     .. note::
         Unlike :class:`Loader`, this loader does **not** stream coupling terms.
@@ -663,14 +637,13 @@ class EvalLoader(_StepDataBridge):
         accepting a bare ``coupling_schema``: the schema-only form invites the caller
         to pass one and silently get coupling behaviour they did not ask for.
 
-    Walks every selected primary group once (full coverage, or a ``max_per_group`` cap that at ``1`` becomes
-    predict-once-per-condition), each matched to its control leaf. ``leaf`` is the group's ``group_by`` value
-    tuple -- ordered as ``group_cols`` -- from which the caller rebuilds the output ``obs`` directly.
-    With a source, ``source_obs_names`` maps each yielded ``leaf`` to the obs names of the source rows
+    Walks every selected target group once (full coverage, or a ``max_per_group`` cap that at ``1`` becomes
+    predict-once-per-condition). The target group key lists values in ``group_cols`` order so the caller
+    can rebuild the output ``obs``. With a source, ``source_obs_names`` maps each key to the names of the source rows
     behind its ``source_state``, one per row.
 
-    :param group_cols: The ``group_by`` columns; see :class:`Loader`.
-    :param match_on: The columns controls are matched on; see :class:`Loader`.
+    :param group_cols: The target grouping columns; see :class:`Loader`.
+    :param match_on: The columns sources are matched on; see :class:`Loader`.
     :param group_conditions: The group conditions; see :class:`Loader`.
 
     :param target_sample_rep: The reference to the targets' state representation.
@@ -694,10 +667,9 @@ class EvalLoader(_StepDataBridge):
         per group / dedup). See :class:`boundannbatch.EvalLoader`.
     :type max_per_group: class: `int | None`
 
-    :param pair_key: An ``.obs`` column tying a target to its eligible source groups. See :class:`Loader`.
-    :type pair_key: class: `str | None`
-
-    :param control: The control values, empty slots; see :class:`Loader`.
+    :param source_partition_cols: Source weight columns, including selectors.
+    :param target_partition_cols: Target weight columns, including selectors.
+    :param role_files: Input file indices selected by side for this loader.
 
     :param dtype: Torch dtype every emitted tensor is cast to (``None`` = leave as streamed).
     :type dtype: class: `torch.dtype | None`
@@ -720,10 +692,11 @@ class EvalLoader(_StepDataBridge):
         response_covs: Collection[Rep] = (),
         target_obs_conditions: Mapping[str, Rep] | None = None,
         source_obs_conditions: Mapping[str, Rep] | None = None,
-        primary_weights: dict[tuple, float] | None = None,
-        control_weights: dict[tuple, float] | None = None,
-        pair_key: str | None = None,
-        control: Mapping[str, str] | None = None,
+        target_weights: dict[tuple, float] | None = None,
+        source_weights: dict[tuple, float] | None = None,
+        source_partition_cols: Sequence[str] | None = None,
+        target_partition_cols: Sequence[str] | None = None,
+        role_files: Mapping[Side, Sequence[int]] | None = None,
         require_target_state: bool = True,
         max_per_group: int | None = None,
         subsample: str = "head",
@@ -742,61 +715,63 @@ class EvalLoader(_StepDataBridge):
             response_covs=response_covs,
             target_obs_conditions=target_obs_conditions,
             source_obs_conditions=source_obs_conditions,
-            pair_key=pair_key,
-            control=control,
+            source_partition_cols=source_partition_cols,
+            target_partition_cols=target_partition_cols,
             dtype=dtype,
             device=device,
             assert_device=False,
         )
         self._has_state = require_target_state
-        self._max_per_group = max_per_group
         state_reps = (self._target_state_loc,) if require_target_state else ()
         # No coupling reps: this loader never streams coupling (see class docstring).
-        primary_reps = _merge_reps(
+        target_reps = _merge_reps(
             state_reps,
             self._target_obs_locs.values(),
-            self._resp_cont_locs.values(),
+            self._target_response_locs.values(),
         )
 
-        primary = Stream(
-            _PRIMARY,
-            group_by=[*self._group_cols, *self._pair_cols],
-            reps=primary_reps,
-            weights=primary_weights,
+        target_stream = Stream(
+            "target",
+            group_by=self._target_partition_cols,
+            reps=target_reps,
+            weights=target_weights,
         )
-        # Control link (source), matched on `match_on` -- controls always carry a state to flow from.
-        control_stream = self._control_link(control_weights)
-        links = {_CONTROL: control_stream} if control_stream is not None else {}
-        sources = self._sources_by_role(primary, control_stream)
-        self._control_files = sources.get(_CONTROL, [])
+        # Source link, matched on `match_on`: sources always carry a state to flow from.
+        source_stream = self._build_source_stream(source_weights)
+        links = {_SOURCE_STREAM: source_stream} if source_stream is not None else {}
+        self._file_indices_by_side = self._file_indices_by_stream(target_stream, source_stream, role_files)
         self.source_obs_names: dict[tuple, np.ndarray] = {}
 
         self._loader = BoundEvalLoader(
-            sources, primary=primary, links=links, to=to, max_per_group=max_per_group, subsample=subsample, seed=seed
+            self._files_by_stream(),
+            primary=target_stream,
+            links=links,
+            to=to,
+            max_per_group=max_per_group,
+            subsample=subsample,
+            seed=seed,
         )
 
     def __iter__(self) -> Iterator[tuple[StepData, tuple]]:
-        """Yield ``(StepData, leaf)`` per selected group, deterministically."""
+        """Yield ``(StepData, target_group_key)`` per selected group, deterministically."""
         self.source_obs_names = {}
         for batch in self._loader:
-            leaf = self._strip(batch["leaf"])
-            # the group's cell count, capped the same way annbatch caps the rows it reads
-            n_rows = self._leaf_size[leaf]
-            if self._max_per_group is not None:
-                n_rows = min(n_rows, self._max_per_group)
-            step_data = self._step_data_from_batch(
-                batch, self._leaf_to_gid[leaf], has_state=self._has_state, n_rows=n_rows
-            )
-            if _CONTROL in batch:
-                # aligned as `_align_source` aligns the source state; kept by leaf, as Lightning fetches ahead
-                rows = batch["rows"][_CONTROL]
-                self.source_obs_names[leaf] = self._control_names[rows[_tile_index(len(rows), step_data["n_obs"])]]
-            yield step_data, leaf
+            target_group_key = self._target_group_key(batch["leaf"])
+            n_rows = len(batch["rows"][_TARGET_STREAM])
+            step_data = self._step_data_from_batch(batch, target_group_key, has_state=self._has_state, n_rows=n_rows)
+            if _SOURCE_STREAM in batch:
+                # aligned as `_align_source` aligns the source state; kept by target group, as Lightning fetches ahead
+                rows = batch["rows"][_SOURCE_STREAM]
+                self.source_obs_names[target_group_key] = self._source_names[
+                    rows[_tile_index(len(rows), step_data["n_obs"])]
+                ]
+            yield step_data, target_group_key
 
     @cached_property
-    def _control_names(self) -> np.ndarray:
-        """The obs names of the control source, indexed by annbatch's global rows (its files in list order)."""
-        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._control_files])
+    def _source_names(self) -> np.ndarray:
+        """The obs names of the sources, indexed by annbatch's global rows (its files in list order)."""
+        files = self._file_indices_by_side.get("source", ())
+        return np.concatenate([self._adatas[i].obs_names.to_numpy(dtype=str) for i in files])
 
     def __len__(self) -> int:
         """Number of groups (== number of batches) this pass yields."""

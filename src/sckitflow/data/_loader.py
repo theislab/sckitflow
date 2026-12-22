@@ -58,6 +58,7 @@ _STEP_DATA_KEYS = (
     "target_coupling_quad",
     "target_condition_data",
     "target_group_data",
+    "target_group_key",
     "target_response_data",
     "source_state",
     "source_coupling_lin",
@@ -298,6 +299,7 @@ class _StepDataBridge:
                         if isinstance(value, dict)
                         else self._conform(value)
                     )
+        step_data["target_group_key"] = target_group_key
         return step_data  # type: ignore[return-value]
 
     def _build_source_stream(

@@ -122,6 +122,7 @@ class StepData(TypedDict, total=False):
     target_row: torch.Tensor | None
     source_dataset: torch.Tensor | None
     source_row: torch.Tensor | None
+    target_group_key: tuple | None
     n_obs: int | None
 
 
@@ -147,6 +148,7 @@ def new_step_data(**fields: Unpack[StepData]) -> StepData:
         "target_row": None,
         "source_dataset": None,
         "source_row": None,
+        "target_group_key": None,
         "n_obs": None,
     }
     data.update(fields)  # type: ignore[typeddict-item]

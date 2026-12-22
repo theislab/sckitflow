@@ -70,7 +70,7 @@ class _Selection(NamedTuple):
     def splits(self) -> list[str]:
         """Split labels with eligible targets; a label only sources carry builds no loader."""
         keys = self.target_keys
-        if not keys:
+        if len(keys) == 0:
             raise ValueError("No eligible target observations.")
         names = self.targets.labels(keys)
         if "all" in names:
@@ -355,7 +355,7 @@ class DataManager:
                 reads[i][name] = mask
                 if isinstance(key := condition.encoding, str):
                     needs.setdefault(key, set()).update(part.obs[col][mask].dropna())
-        if self._obs["source"] and not any(source_partitions):
+        if len(self._obs["source"]) > 0 and all(len(keys) == 0 for keys in source_partitions):
             raise ValueError("Unpaired prediction or training has no source cells for SourceConditionConfig.")
         for condition in self._groups.values():
             if isinstance(key := condition.encoding, str):

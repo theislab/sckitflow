@@ -39,7 +39,3 @@ loaders = dm.get_dataloaders(
 | Only the training seed | Sort once by partition columns. |
 | Whole groups change splits | Sort by stable group columns. Update only the split labels. |
 | Individual cells change splits | Random labels can break up runs. Use single-row reads if cells must be drawn independently. |
-
-**TODO** Explore assigning contiguous blocks within each group to splits. Changing the
-split seed would then leave the matrices in place, but cells in a block would always
-move together.

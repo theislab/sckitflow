@@ -56,7 +56,7 @@ class Population:
         """Only files containing this role need its grouping columns."""
         if not mask.any():
             return []
-        if not self.columns:
+        if len(self.columns) == 0:
             return [()]
         rows = part.obs.loc[mask, list(self.columns)].drop_duplicates()
         if rows.isna().any().any():

@@ -306,7 +306,7 @@ class _StepDataBridge:
         *,
         in_memory: bool = False,
     ) -> Stream | None:
-        if source_weights:
+        if source_weights is not None and len(source_weights) > 0:
             return Stream(
                 "source",
                 group_by=self._source_partition_cols,
@@ -319,25 +319,20 @@ class _StepDataBridge:
             )
         return None
 
-    def _files_by_stream(
+    def _file_indices_by_stream(
         self,
         target_stream: Stream,
         source_stream: Stream | None,
         role_files: Mapping[Side, Sequence[int]] | None,
-    ) -> dict[str, list[AnnData]]:
+    ) -> dict[Side, tuple[int, ...]]:
+        """The files each stream reads, checked to agree on the linear coupling width."""
         streams: dict[Side, Stream] = {"target": target_stream}
         if source_stream is not None:
             streams["source"] = source_stream
-        self._file_indices_by_side: Mapping[Side, tuple[int, ...]] = {
-            side: self._file_indices(stream, side, role_files) for side, stream in streams.items()
-        }
+        indices = {side: self._file_indices(stream, side, role_files) for side, stream in streams.items()}
         # Linear coupling compares both sides in a shared space.
         if source_stream is not None and (loc := self._source_terms.get(_SOURCE_LIN_TERM)) is not None:
-            widths = {
-                (side, i): int(self._adatas[i][loc].shape[1])
-                for side, indices in self._file_indices_by_side.items()
-                for i in indices
-            }
+            widths = {(side, i): int(self._adatas[i][loc].shape[1]) for side, files in indices.items() for i in files}
             if len(set(widths.values())) > 1:
                 where = ", ".join(f"{w} wide in AnnData {i} ({side}s)" for (side, i), w in sorted(widths.items()))
                 raise ValueError(
@@ -347,7 +342,10 @@ class _StepDataBridge:
                     "live in different spaces), or match across spaces with the quadratic terms alone."
                 )
 
-        return {side: [self._adatas[i] for i in indices] for side, indices in self._file_indices_by_side.items()}
+        return indices
+
+    def _files_by_stream(self) -> dict[str, list[AnnData]]:
+        return {side: [self._adatas[i] for i in files] for side, files in self._file_indices_by_side.items()}
 
     def _file_indices(
         self, stream: Stream, side: Side, role_files: Mapping[Side, Sequence[int]] | None
@@ -571,12 +569,12 @@ class Loader(_StepDataBridge):
                 else batch_size // source_chunk_size,
             )
         links = {_SOURCE_STREAM: source_stream} if source_stream is not None else {}
-        files_by_stream = self._files_by_stream(target_stream, source_stream, role_files)
+        self._file_indices_by_side = self._file_indices_by_stream(target_stream, source_stream, role_files)
 
         # Make the annbatch loader finite (one epoch by default) so a plain pass terminates and is
         # re-iterable; the caller (e.g. the trainer) sets the training length via `set_n_iters`.
         self._loader = BoundLoader(
-            files_by_stream,
+            self._files_by_stream(),
             primary=target_stream,
             links=links,
             seed=seed,
@@ -738,15 +736,14 @@ class EvalLoader(_StepDataBridge):
             reps=target_reps,
             weights=target_weights,
         )
-        # Source link, matched on `match_on` -- sources always carry a state to flow from.
+        # Source link, matched on `match_on`: sources always carry a state to flow from.
         source_stream = self._build_source_stream(source_weights)
         links = {_SOURCE_STREAM: source_stream} if source_stream is not None else {}
-        files_by_stream = self._files_by_stream(target_stream, source_stream, role_files)
-        self._source_files = files_by_stream.get("source", [])
+        self._file_indices_by_side = self._file_indices_by_stream(target_stream, source_stream, role_files)
         self.source_obs_names: dict[tuple, np.ndarray] = {}
 
         self._loader = BoundEvalLoader(
-            files_by_stream,
+            self._files_by_stream(),
             primary=target_stream,
             links=links,
             to=to,
@@ -773,7 +770,8 @@ class EvalLoader(_StepDataBridge):
     @cached_property
     def _source_names(self) -> np.ndarray:
         """The obs names of the sources, indexed by annbatch's global rows (its files in list order)."""
-        return np.concatenate([a.obs_names.to_numpy(dtype=str) for a in self._source_files])
+        files = self._file_indices_by_side.get("source", ())
+        return np.concatenate([self._adatas[i].obs_names.to_numpy(dtype=str) for i in files])
 
     def __len__(self) -> int:
         """Number of groups (== number of batches) this pass yields."""

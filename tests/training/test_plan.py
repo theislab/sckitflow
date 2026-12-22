@@ -343,6 +343,12 @@ class _Spy(torch.nn.Module):
     def update(self, preds, targets):
         self.preds.append(preds)
 
+    def compute(self):
+        return torch.tensor(0.0)
+
+    def reset(self):
+        self.preds = []
+
 
 def _noise_inference(dims: DataDimensions, n_samples: int) -> ODEInference:
     """A zero velocity field generating from noise: every sample is its standard normal noise."""
@@ -446,13 +452,13 @@ def _paired_validation():
     return _datamodule(adata, **GROUPS, split_by="split", source={"drug": "control"})
 
 
-def test_callback_only_validation(dims):
+def test_validation_outputs(dims):
     dmod = _paired_validation()
     inference = _noise_inference(dims, n_samples=3)
     plan = TrainingPlan(
         CFMTraining(inference.module, dims=dims),
         inference_method=inference,
-        return_outputs=True,
+        metrics={"spy": _Spy()},
         val_names=dmod.val_names,
         target_transform=lambda x: x + 1,
     )

@@ -57,11 +57,10 @@ class TrainingPlan(pl.LightningModule):
     :param lr_scheduler_interval: ``"step"`` or ``"epoch"``; how often Lightning
         steps the scheduler.
     :param inference_method: The method used for validation. Without it validation skips prediction.
-    :param return_outputs: Predict for callbacks even when no metrics are registered.
-        Whenever validation predicts, callbacks receive a ``ValidationOutput``.
     :param metrics: ``{name: torchmetrics.Metric}`` scored on every validation
         batch, with one copy per validation set. Registered as submodules, so
-        Lightning moves them.
+        Lightning moves them. Validation predicts only when there are metrics,
+        and callbacks then receive a ``ValidationOutput``.
     :param val_names: Names of the validation sets, positionally matching the
         ``val_dataloaders`` handed to ``lightning.Trainer``. Lightning
         identifies those by index; metrics are logged under a name.
@@ -82,7 +81,6 @@ class TrainingPlan(pl.LightningModule):
         lr_scheduler_interval: str = "step",
         inference_method: SupportsInference | None = None,
         metrics: Mapping[str, torch.nn.Module] | None = None,
-        return_outputs: bool = False,
         val_names: Sequence[str] = ("val",),
         pred_transform: Callable[[Any], Any] | None = None,
         target_transform: Callable[[Any], Any] | None = None,
@@ -98,7 +96,6 @@ class TrainingPlan(pl.LightningModule):
         # Registers the method's parameters with Lightning, which is what makes
         # optimizer wiring, device placement and train/eval mode work.
         self.module = training_method.module
-        self.return_outputs = return_outputs
         self._val_names = list(val_names)
         # one copy per validation set, so sets are scored apart; `ModuleDict` so they ride along to the accelerator
         self.metrics = (
@@ -144,7 +141,7 @@ class TrainingPlan(pl.LightningModule):
 
     def validation_step(self, batch: StepData, batch_idx: int, dataloader_idx: int = 0) -> ValidationOutput | None:
         """Share a single prediction between validation metrics and callbacks."""
-        if self.inference_method is None or (self.metrics is None and not self.return_outputs):
+        if self.inference_method is None or self.metrics is None:
             return None
 
         generator = generators(self.seed, VALIDATE, dataloader_idx, batch_idx, device=self.device)

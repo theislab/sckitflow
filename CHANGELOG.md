@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning][].
 ### Added
 
 - `Model.predict` generates individual draws from input cells and requested conditions, with optional velocity guidance for inverse problems. Both prediction APIs follow the model device.
-- `TrainingPlan.validation_step` returns a `ValidationOutput` for callbacks whenever it predicts. Use `return_outputs=True` to run validation without registering metrics.
+- `TrainingPlan.validation_step` returns a `ValidationOutput` for callbacks whenever it scores metrics.
 
 - `DataManager` exposes each side's group and partition columns. Set `source_in_memory=False` to stream sources with an independent `source_chunk_size`.
 

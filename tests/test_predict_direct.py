@@ -19,6 +19,8 @@ from sckitflow.core.methods import CFMTrainingConfig, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.data import DataManagerConfig, GroupConditionConfig, TargetConditionConfig
 
+DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))]
+
 
 def _model(*, noise=True, conditional=False):
     data = AnnData(np.zeros((4, 2), dtype=np.float32))
@@ -52,10 +54,7 @@ def _model(*, noise=True, conditional=False):
     return model, data
 
 
-@pytest.mark.parametrize(
-    "device",
-    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))],
-)
+@pytest.mark.parametrize("device", DEVICES)
 def test_cross_two_spaces(device):
     ctrl, pert = _two_spaces()
     model = two_space_spec().build([ctrl, pert])
@@ -83,8 +82,6 @@ def test_input_only():
     cells.obs["drug"] = pert.obs["drug"].iloc[0]
     pred = model.predict(cells)
     assert list(pred.obs.source_obs_name) == list(cells.obs_names)
-    with pytest.raises(ValueError, match="source-only"):
-        model.predict(ctrl, conditions={"voltage": 0})
 
 
 def test_generate_noise_and_trajectories():
@@ -109,8 +106,6 @@ def test_generate_conditions():
     assert list(pred.obs.drug) == list(data.obs.drug.repeat(2))
     assert list(pred.obs.input_idx) == [0, 0, 1, 1, 2, 2, 3, 3]
     np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
-    with pytest.raises(ValueError, match="drug"):
-        model.predict(conditions={"dose": 1.0})
 
 
 def test_source_start():
@@ -136,10 +131,7 @@ def test_reconstruction():
         reconstructed.predict()
 
 
-@pytest.mark.parametrize(
-    "device",
-    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))],
-)
+@pytest.mark.parametrize("device", DEVICES)
 def test_guided_inverse(device):
     model, data = _model()
     model.module.to(device)
@@ -166,17 +158,11 @@ def test_guided_inverse(device):
     np.testing.assert_array_equal(guided.X[:, 1], plain.X[:, 1])
 
 
-def test_design_does_not_change_input_and_rejects_ambiguous_values():
+def test_design_leaves_input_unchanged_and_accepts_numpy_counts():
     model, data = _model(conditional=True)
     before = data.obs.copy()
     model.predict(data, conditions={"drug": "B"})
     pd.testing.assert_frame_equal(data.obs, before)
-    with pytest.raises(ValueError, match="scalar"):
-        model.predict(data, conditions={"drug": ["A", "B", "A", "B"]})
-    with pytest.raises(ValueError, match="positive"):
-        model.predict(data, n_samples=0)
-    with pytest.raises(ValueError, match="positive"):
-        model.predict(data, n_samples=True)
     assert model.predict(data, n_samples=np.int64(3), batch_size=np.int64(2)).n_obs == 12
 
 
@@ -230,26 +216,30 @@ def test_separate_source_layer_checks_input_marker_order():
         model.predict(cells[:, ::-1])
 
 
-def test_unknown_embedding_value():
-    model, _ = _model(conditional=True)
-    with pytest.raises(KeyError, match="'C'.*built from"):
-        model.predict(conditions={"drug": "C", "dose": 1.0})
-
-
 @pytest.mark.parametrize(
-    ("adata", "conditions", "error", "match"),
+    ("kwargs_for", "error", "match"),
     [
-        (AnnData(np.zeros((0, 2), dtype=np.float32)), None, ValueError, "cannot be empty"),
-        (None, [("drug", "A")], TypeError, "mapping or DataFrame"),
-        (None, pd.DataFrame({"drug": []}), ValueError, "at least one setting"),
-        (None, {"drug": None, "dose": 1.0}, ValueError, "Missing values"),
-        (AnnData(np.zeros((2, 2), dtype=np.float32), obs={"drug": [None, None]}), None, ValueError, "Missing group"),
+        (lambda data: {"adata": data[:0]}, ValueError, "cannot be empty"),
+        (lambda data: {"adata": data, "n_samples": 0}, ValueError, "positive"),
+        (lambda data: {"adata": data, "n_samples": True}, ValueError, "positive"),
+        (lambda data: {"conditions": [("drug", "A")]}, TypeError, "mapping or DataFrame"),
+        (lambda data: {"conditions": pd.DataFrame({"drug": []})}, ValueError, "at least one setting"),
+        (lambda data: {"conditions": {"drug": None, "dose": 1.0}}, ValueError, "Missing values"),
+        (lambda data: {"conditions": {"dose": 1.0}}, ValueError, "drug"),
+        (lambda data: {"conditions": {"drug": "C", "dose": 1.0}}, KeyError, "'C'.*built from"),
+        (lambda data: {"adata": data, "conditions": {"drug": ["A", "B", "A", "B"]}}, ValueError, "scalar"),
+        (lambda data: {"adata": data, "conditions": {"voltage": 0}}, ValueError, "source-only"),
+        (
+            lambda data: {"adata": AnnData(data.X[:2], obs={"drug": [None, None]})},
+            ValueError,
+            "Missing group",
+        ),
     ],
 )
-def test_rejects_invalid_requests(adata, conditions, error, match):
-    model, _ = _model(conditional=True)
+def test_rejects_invalid_requests(kwargs_for, error, match):
+    model, data = _model(conditional=True)
     with pytest.raises(error, match=match):
-        model.predict(adata, conditions=conditions)
+        model.predict(**kwargs_for(data))
 
 
 def test_condition_override_is_unambiguous():

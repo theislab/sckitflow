@@ -49,12 +49,6 @@ def _check_sigma(sigma: float, *, positive: bool = False) -> None:
         raise ValueError(f"sigma must be a finite {bound} float, found {sigma=}.")
 
 
-def _sqrt(value: torch.Tensor) -> torch.Tensor:
-    """Square root with a zero derivative where ``value`` is zero."""
-    zero = value == 0
-    return torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, value)))
-
-
 class _BridgeNoise(Schedule):
     r"""Adds noise :math:`\sigma_t = \sigma \sqrt{t (1 - t)}`, zero at both endpoints and largest at :math:`t = \tfrac{1}{2}`.
 
@@ -69,7 +63,9 @@ class _BridgeNoise(Schedule):
         r"""Returns :math:`\sigma_t = \sigma \sqrt{t \, (1 - t)}`, or ``None`` when ``sigma`` is zero."""
         if self.sigma == 0:
             return None
-        return self.sigma * _sqrt(t * (1 - t))
+        variance = t * (1 - t)
+        zero = variance == 0
+        return self.sigma * torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, variance)))
 
 
 class LinearSchedule(_BridgeNoise):

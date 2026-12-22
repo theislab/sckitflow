@@ -297,12 +297,9 @@ class TestPredictionsToAdata:
             "obs": pd.DataFrame({"g": ["x"] * 3}, index=pd.RangeIndex(3)),
             "obsm": {},
         }
-        with patch.object(
-            predict_module,
-            "concatenate_predictions",
-            side_effect=lambda preds: preds[0],
-        ):
+        with patch.object(predict_module, "concatenate_predictions") as merge:
             adata = predictions_to_adata(dims, records=[record])
+            merge.assert_not_called()
         assert adata.shape == (3, 4)
         assert list(adata.var_names) == ["a", "b", "c", "d"]
 

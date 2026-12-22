@@ -180,26 +180,17 @@ def prepare_latent_inference(
     no        no            no           any     ``(1, D)``
     ========  ============  ===========  ======  =========================
 
-    ``B`` is the batch's row count: ``source``'s rows when present, else ``n_obs``. An unconditional batch
-    without a source has no rows to follow and draws standalone samples. ``D`` is ``dims.state_dim``. Device and dtype come
+    ``B`` is the batch's row count: ``source``'s rows when present, else ``n_obs``. An explicit
+    ``n_obs`` gives an unconditional prior a batch axis for guided draws. Without it, draws are standalone. ``D`` is ``dims.state_dim``. Device and dtype come
     from the caller; the batch is never asked for them.
     """
     # Short-circuit: paired and not generating -- the source is the latent.
     if source is not None and not generate_from_noise:
         return source
 
-    if source is not None:
-        batch_size = source.shape[0]
-    elif len(condition_dict) == 0:
-        batch_size = None
-    elif n_obs is None:
-        raise ValueError(
-            "Cannot size the latent: the batch has conditions but no source state, and its group encodings are "
-            "one row each, so the number of observations to generate has to come from `step_data['n_obs']`, "
-            "which is None. Batches from sckitflow's loaders set it; set it when building a `StepData` by hand."
-        )
-    else:
-        batch_size = n_obs
+    batch_size = source.shape[0] if source is not None else n_obs
+    if batch_size is None and len(condition_dict) > 0:
+        raise ValueError("Cannot size the latent: conditional generation without a source needs n_obs.")
 
     # Standalone samples: no batch axis, draw `n_samples` (or one).
     if batch_size is None:

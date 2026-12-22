@@ -263,7 +263,9 @@ def test_solver_kwargs_may_set_the_tolerances(make_inference, step_data, dims):
 
 
 # -------------------- Standalone generation --------------------
-def test_standalone_generation_without_source_or_conditioning(dummy_module, dims):
+@pytest.mark.parametrize("override", [None, 5])
+@pytest.mark.parametrize("rows", [None, 8])
+def test_standalone_generation_without_source_or_conditioning(dummy_module, dims, override, rows):
     """No source, no conditioning: `n_samples` standalone latents are drawn.
 
     Uses the real `prepare_latent_inference` so the drawn shape is observable at
@@ -275,12 +277,12 @@ def test_standalone_generation_without_source_or_conditioning(dummy_module, dims
         ODEInferenceConfig(n_steps=4, generate_from_noise=True, n_samples=5),
         dims=dims,
     )
-    batch = {"source_state": None, "target_condition_data": None, "target_group_data": None}
+    batch = {"source_state": None, "target_condition_data": None, "target_group_data": None, "n_obs": rows}
 
     with patch(f"{MODULE}.ODESolver") as solver_cls, patch(f"{MODULE}.aggregate_predictions") as agg:
         solver_cls.return_value.solve.return_value = torch.zeros(5, dims.state_dim)
         agg.return_value = (torch.zeros(5, dims.state_dim), None, None)
-        inference.predict(batch, generator=gen())
+        inference.predict(batch, generator=gen(), n_samples=override)
 
     drawn = solver_cls.return_value.solve.call_args.args[0]
     assert drawn.shape == (5, dims.state_dim)

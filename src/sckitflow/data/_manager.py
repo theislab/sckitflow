@@ -315,6 +315,12 @@ class DataManager:
                 for side, files in (("target", targets), ("source", sources))
                 for name, ref in self._obs[side].items()
             },
+            condition_feature_names={
+                name: layer_names(files, name)
+                for side, files in (("target", targets), ("source", sources))
+                for name, ref in self._obs[side].items()
+                if len(files) > 0 and isinstance(ref, LayerAcc)
+            },
             response_reps_dims={},
             response_continuous_dims={
                 rep_key(c): width(c, targets, "target_continuous_covs") for c in (cfg.target_continuous_covs or ())

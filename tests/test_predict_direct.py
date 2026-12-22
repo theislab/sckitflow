@@ -16,7 +16,7 @@ from tests.test_source_sample_rep import _two_spaces
 from sckitflow import ModelConfig
 from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTrainingConfig, ODEInferenceConfig
-from sckitflow.core.nn import NeuralVelocityConfig
+from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.data import DataManagerConfig, GroupConditionConfig, TargetConditionConfig
 
 
@@ -29,21 +29,26 @@ def _model(*, noise=True, conditional=False):
         "drug": GroupConditionConfig(columns=("drug",), encoding="embeddings"),
         "dose": TargetConditionConfig(A.obsm["dose"]),
     }
+    layer = MLPEncoderConfig(mlp=MLPConfig(), output_dim=4)
+    encoder = SetEncoderConfig(
+        output_dim=4, categorical_input_layers={"drug": layer}, continuous_input_layers={"dose": layer}
+    )
     spec = ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.X,
             target_group_by=("drug",) if conditional else (),
             conditions=conditions if conditional else {},
         ),
-        module=NeuralVelocityConfig(),
+        module=NeuralVelocityConfig(condition_encoder=encoder if conditional else None),
         training=CFMTrainingConfig(generate_from_noise=noise),
         inference=ODEInferenceConfig(
             n_steps=2, n_samples=2 if noise else None, generate_from_noise=noise, return_trajectory=True
         ),
     )
     model = spec.build(data)
-    for param in model.module.parameters():
-        torch.nn.init.zeros_(param)
+    if not conditional:
+        for param in model.module.parameters():
+            torch.nn.init.zeros_(param)
     return model, data
 
 
@@ -95,6 +100,8 @@ def test_generate_conditions():
     model, data = _model(conditional=True)
     table = pd.DataFrame({"drug": ["A", "B"], "dose": [1.0, 2.0]})
     pred = model.predict(conditions=table, n_samples=3, batch_size=2)
+    a, b = [model.predict(conditions={"drug": drug, "dose": 1.0}, seed=42) for drug in ("A", "B")]
+    assert not np.array_equal(a.X, b.X)
     assert list(pred.obs.drug) == ["A"] * 3 + ["B"] * 3
     assert list(pred.obs.sample_idx) == [0, 1, 2] * 2
     np.testing.assert_array_equal(pred.obsm["trajectory"][:, -1], pred.X)
@@ -243,3 +250,22 @@ def test_rejects_invalid_requests(adata, conditions, error, match):
     model, _ = _model(conditional=True)
     with pytest.raises(error, match=match):
         model.predict(adata, conditions=conditions)
+
+
+def test_condition_override_is_unambiguous():
+    model, data = _model(conditional=True)
+    conditions = {"group": model.spec.data.conditions["drug"], "drug": TargetConditionConfig(A.obsm["dose"])}
+    cfg = model.spec.data.model_copy(update={"conditions": conditions})
+    model = replace(model, spec=model.spec.model_copy(update={"data": cfg}))
+    with pytest.raises(ValueError, match="Ambiguous"):
+        model.predict(data, conditions={"drug": "A"})
+
+
+def test_layer_condition_checks_marker_order():
+    model, data = _model(conditional=True)
+    cfg = model.spec.data.model_copy(
+        update={"conditions": {**model.spec.data.conditions, "dose": TargetConditionConfig(A.X)}}
+    )
+    model = model.spec.model_copy(update={"data": cfg}).build(data)
+    with pytest.raises(ValueError, match="feature order"):
+        model.predict(data[:, ::-1])

@@ -36,12 +36,12 @@ def _design(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -
     table = conditions if isinstance(conditions, pd.DataFrame) else pd.DataFrame([conditions])
     if len(table) == 0 or not table.columns.is_unique:
         raise ValueError("Provide at least one setting and unique condition columns.")
-    allowed = set()
-    for name, spec in model.spec.data.conditions.items():
-        if isinstance(spec, GroupConditionConfig):
-            allowed.update(spec.columns)
-        elif isinstance(spec, TargetConditionConfig):
-            allowed.add(name)
+    specs = model.spec.data.conditions
+    groups = {col for spec in specs.values() if isinstance(spec, GroupConditionConfig) for col in spec.columns}
+    targets = {name for name, spec in specs.items() if isinstance(spec, TargetConditionConfig)}
+    if ambiguous := groups & targets & set(table.columns):
+        raise ValueError(f"Ambiguous group and target conditions: {ambiguous}.")
+    allowed = groups | targets
     reserved = {SAMPLE_COL, SOURCE_COL, "input_idx", "condition_idx", "condition_id"}
     if collisions := allowed & reserved:
         raise ValueError(f"Condition names overlap prediction metadata: {collisions}.")
@@ -131,6 +131,9 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: di
         elif is_obs_column(spec.ref):
             value = tensor(encode(spec, name, cells.obs[spec.ref.idx]))
         else:
+            names = model.dims.condition_feature_names.get(name)
+            if names is not None and not cells.var_names.equals(names):
+                raise ValueError(f"Input features for condition {name!r} must be in model feature order.")
             value = tensor(cells[spec.ref])
         width = model.dims.condition_continuous_dims[name]
         if value.shape != (n, width):
@@ -199,7 +202,13 @@ def predict_direct(
                     rng = generators(seed, PREDICT, len(outputs), device=device)
                     if flow:
                         transform = None if guidance is None else lambda vf, batch=cells: guidance(vf, batch)
-                        pred = method.predict(step, generator=rng, n_samples=samples, velocity_transform=transform)
+                        pred = method.predict(
+                            step,
+                            generator=rng,
+                            n_samples=samples,
+                            velocity_transform=transform,
+                            n_inputs=None if cells is None else len(idx),
+                        )
                     else:
                         pred = method.predict(step, generator=rng)
                     n = 1 if cells is None else len(idx)

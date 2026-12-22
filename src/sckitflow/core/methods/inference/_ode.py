@@ -66,11 +66,13 @@ class ODEInference(AbstractFlowMethod):
         *,
         generator: torch.Generator,
         n_samples: int | None = None,
+        n_inputs: int | None = None,
         velocity_transform: Callable[[VfFn], VfFn] | None = None,
     ) -> PredictionData:
         """Integrates the ODE and returns the aggregated prediction.
 
         A per-call ``n_samples`` overrides the configured draw count without changing it.
+        ``n_inputs`` supplies a row count for unconditional draws per inverse observation.
         ``velocity_transform`` wraps the field after binding the source and conditions.
 
         The latent is drawn at ``dims.state_dim`` on the module's own device and
@@ -89,16 +91,7 @@ class ODEInference(AbstractFlowMethod):
         # ----- 2. Prepare latent (noise) -----
         if n_samples is not None and n_samples < 1:
             raise ValueError("n_samples must be positive.")
-        if self.latent is None and n_samples is not None and source_state is None and not condition_dict:
-            # Direct generation can have a batch of inverse observations even for an unconditional
-            # prior. These rows index separate noise draws without entering the trained field.
-            latent = self.noise_sampler(
-                (n_samples, step_data.get("n_obs", 1), self.dims.state_dim),
-                device=self.device,
-                dtype=self.dtype,
-                generator=generator,
-            )
-        elif self.latent is None:
+        if self.latent is None:
             latent = prepare_latent_inference(
                 source_state,
                 condition_dict,
@@ -109,7 +102,7 @@ class ODEInference(AbstractFlowMethod):
                 n_samples=self.config.n_samples if n_samples is None else n_samples,
                 generate_from_noise=self.generate_from_noise,
                 generator=generator,
-                n_obs=step_data.get("n_obs"),
+                n_obs=step_data.get("n_obs") if condition_dict else n_inputs,
             )
         else:
             # The only tensor the method does not draw itself; placed on the

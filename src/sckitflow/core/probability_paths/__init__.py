@@ -1,23 +1,22 @@
-from sckitflow.core.probability_paths._base import BasePath
 from sckitflow.core.probability_paths._config import (
-    EncDecPathConfig,
-    LinearPathConfig,
+    EncDecScheduleConfig,
+    LinearScheduleConfig,
     PathConfig,
-    TrigPathConfig,
+    ScheduleConfig,
+    TrigScheduleConfig,
 )
-from sckitflow.core.probability_paths._probability_paths import (
-    EncDecPath,
-    LinearPath,
-    TrigPath,
-)
+from sckitflow.core.probability_paths._path import ProbabilityPath
+from sckitflow.core.probability_paths._schedules import EncDecSchedule, LinearSchedule, Schedule, TrigSchedule
 
 __all__ = [
-    "BasePath",
+    "ProbabilityPath",
     "PathConfig",
-    "LinearPathConfig",
-    "TrigPathConfig",
-    "EncDecPathConfig",
-    "LinearPath",
-    "TrigPath",
-    "EncDecPath",
+    "Schedule",
+    "ScheduleConfig",
+    "LinearSchedule",
+    "LinearScheduleConfig",
+    "TrigSchedule",
+    "TrigScheduleConfig",
+    "EncDecSchedule",
+    "EncDecScheduleConfig",
 ]

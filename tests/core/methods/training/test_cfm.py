@@ -11,11 +11,7 @@ from sckitflow._samplers import (
 )
 from sckitflow.core._data_utils import prepare_latent_train
 from sckitflow.core.methods.training._cfm import CFMTraining, CFMTrainingConfig
-from sckitflow.core.probability_paths import (
-    BasePath,
-    LinearPathConfig,
-    PathConfig,
-)
+from sckitflow.core.probability_paths import LinearScheduleConfig, PathConfig, ProbabilityPath
 from sckitflow.data._dims import DataDimensions
 
 MODULE = "sckitflow.core.methods.training._cfm"
@@ -44,28 +40,20 @@ class LinearModule(torch.nn.Module):
 
 
 def dummy_probability_path() -> MagicMock:
-    """A live ``BasePath``-shaped mock with fixed compute_xt/ut."""
-    path = MagicMock(spec=BasePath)
-    path.compute_xt.side_effect = lambda t, x0, x1, *, generator: torch.zeros_like(x0)
-    path.compute_ut.side_effect = lambda t, xt, x0, x1: torch.ones_like(x0)
+    """A live ``ProbabilityPath``-shaped mock drawing zeros for xt and ones for ut."""
+    path = MagicMock(spec=ProbabilityPath)
+    path.sample.side_effect = lambda t, x0, x1, *, generator: (torch.zeros_like(x0), torch.ones_like(x0))
     return path
 
 
 def _to_path_config(mock: MagicMock) -> PathConfig:
-    """Wrap a live path mock in a config whose ``build()`` returns it.
+    """Wrap a live path mock in a config whose ``build()`` returns it."""
 
-    Subclasses a *concrete* path config (``LinearPathConfig``)
-    rather than the family base ``PathConfig``: the base runs a model
-    validator that rejects non-member subclasses ("family base; give a spec with
-    a 'type', or a member").  Subclassing the concrete member passes that check
-    while still letting us override ``build()``.
-    """
-
-    class _MockPathConfig(LinearPathConfig):
+    class _MockPathConfig(PathConfig):
         def build(self):
             return mock
 
-    return _MockPathConfig(sigma=0.0)
+    return _MockPathConfig()
 
 
 def _to_sampler_config(fn, *, concrete_cls):
@@ -127,7 +115,7 @@ def make_cfm(dummy_module, dims):
     def _make(module=None, probability_path=None, time_sampler=None, noise_sampler=None, **overrides):
         # Path: live mock or config or missing -> config
         if probability_path is None:
-            probability_path = LinearPathConfig(sigma=1.0, sampler_cfg=IsotropicGaussianNoiseSamplerConfig())
+            probability_path = PathConfig(schedule=LinearScheduleConfig(sigma=1.0))
         elif not isinstance(probability_path, PathConfig):
             probability_path = _to_path_config(probability_path)
 
@@ -232,11 +220,8 @@ def test_probability_path_receives_latent_target_and_generator(make_cfm, step_da
     g = gen()
     make_cfm(probability_path=path).compute_loss(step_data, generator=g)
 
-    xt_args = path.compute_xt.call_args.args
-    assert [a.shape for a in xt_args] == [(2,), (2, 4), (2, 4)]
-    assert path.compute_xt.call_args.kwargs["generator"] is g
-    ut_args = path.compute_ut.call_args.args
-    assert [a.shape for a in ut_args] == [(2,), (2, 4), (2, 4), (2, 4)]
+    assert [a.shape for a in path.sample.call_args.args] == [(2,), (2, 4), (2, 4)]
+    assert path.sample.call_args.kwargs["generator"] is g
 
 
 def test_loss_matches_mse_between_predicted_and_target_velocity(step_data, dims):
@@ -249,7 +234,7 @@ def test_loss_matches_mse_between_predicted_and_target_velocity(step_data, dims)
             return torch.ones_like(x)
 
     path = dummy_probability_path()
-    path.compute_ut.side_effect = lambda t, xt, x0, x1: 2 * torch.ones_like(x0)
+    path.sample.side_effect = lambda t, x0, x1, *, generator: (torch.zeros_like(x0), 2 * torch.ones_like(x0))
     cfm = CFMTraining(
         OnesModule(),
         CFMTrainingConfig(
@@ -331,7 +316,7 @@ def test_compute_loss_depends_only_on_generator(step_data, dims, generate_from_n
     cfm = CFMTraining(
         LinearModule(),
         CFMTrainingConfig(
-            probability_path=LinearPathConfig(sigma=0.1, sampler_cfg=IsotropicGaussianNoiseSamplerConfig()),
+            probability_path=PathConfig(schedule=LinearScheduleConfig(sigma=0.1)),
             generate_from_noise=generate_from_noise,
         ),
         dims=dims,

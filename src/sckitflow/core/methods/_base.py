@@ -21,8 +21,8 @@ from sckitflow._samplers import (
 from sckitflow.core._data_utils import subscript_step_data
 from sckitflow.core._types import MatchFn, PredictionData, SamplerFn, StepData
 from sckitflow.core.coupling._coupling import degenerate_plan
-from sckitflow.core.probability_paths._base import BasePath
-from sckitflow.core.probability_paths._config import LinearPathConfig, PathConfig
+from sckitflow.core.probability_paths._config import PathConfig
+from sckitflow.core.probability_paths._path import ProbabilityPath
 from sckitflow.data._dims import DataDimensions
 
 __all__ = [
@@ -159,9 +159,9 @@ class FlowMethodConfig(ComponentConfig):
     write the spec and ``Model.from_pretrained`` rebuilds the same method from it.
     """
 
-    probability_path: PathConfig | None = None
-    """A probability-path config. ``None`` uses a noiseless ``LinearPathConfig``, which interpolates
-    linearly from the noise or the source to the target."""
+    probability_path: PathConfig = PathConfig()
+    """The probability path. The default interpolates linearly, without noise, from the noise or the source to
+    the target."""
 
     time_sampler: TimeSamplerConfig | None = None
     """A time-sampler config. ``None`` uses ``UniformTimeSamplerConfig``."""
@@ -191,7 +191,7 @@ class AbstractFlowMethod(AbstractMethod):
         :param dims: The shape spec of the data the module was built for.
         """
         super().__init__(module, dims=dims)
-        self._probability_path = (config.probability_path or LinearPathConfig()).build()
+        self._probability_path = config.probability_path.build()
         self._time_sampler = (config.time_sampler or UniformTimeSamplerConfig()).build()
         self._noise_sampler = (config.noise_sampler or IsotropicGaussianNoiseSamplerConfig()).build()
         self._generate_from_noise = config.generate_from_noise
@@ -204,7 +204,7 @@ class AbstractFlowMethod(AbstractMethod):
             )
 
     @property
-    def probability_path(self) -> BasePath:
+    def probability_path(self) -> ProbabilityPath:
         return self._probability_path
 
     @property

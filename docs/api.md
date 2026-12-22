@@ -223,13 +223,15 @@
     :toctree: generated
 
     core.probability_paths.PathConfig
-    core.probability_paths.LinearPathConfig
-    core.probability_paths.TrigPathConfig
-    core.probability_paths.EncDecPathConfig
-    core.probability_paths.BasePath
-    core.probability_paths.LinearPath
-    core.probability_paths.TrigPath
-    core.probability_paths.EncDecPath
+    core.probability_paths.ProbabilityPath
+    core.probability_paths.ScheduleConfig
+    core.probability_paths.LinearScheduleConfig
+    core.probability_paths.TrigScheduleConfig
+    core.probability_paths.EncDecScheduleConfig
+    core.probability_paths.Schedule
+    core.probability_paths.LinearSchedule
+    core.probability_paths.TrigSchedule
+    core.probability_paths.EncDecSchedule
 ```
 
 ## `sckitflow.core.solvers`

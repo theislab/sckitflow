@@ -25,7 +25,7 @@ class CFMTraining(AbstractFlowMethod):
 
         method = CFMTraining(
             module,
-            CFMTrainingConfig(probability_path=...),
+            CFMTrainingConfig(probability_path=PathConfig(...)),
             dims=dm.get_data_dimensionalities(adata),
         )
     """
@@ -75,8 +75,7 @@ class CFMTraining(AbstractFlowMethod):
 
         t = self.time_sampler((batch_size,), generator=generator, device=latent.device, dtype=latent.dtype)
 
-        xt = self.probability_path.compute_xt(t, latent, target, generator=generator)
-        ut = self.probability_path.compute_ut(t, xt, latent, target)
+        xt, ut = self.probability_path.sample(t, latent, target, generator=generator)
 
         vt = self.module(t, xt, condition_dict=cond, source=source)
         loss = torch.nn.functional.mse_loss(vt, ut)

@@ -126,6 +126,80 @@ to keep the groups separate and also supply voltage to the model. Adding `voltag
 None of these choices guarantees a 50/50 mix in every batch. That requires a sampler that
 draws a quota from each source group and combines the rows before matching.
 
+## Predicting from observations
+
+Once a model is built or loaded, pass the observations to transform directly to
+`model.predict`. Training selectors and split labels do not filter these rows.
+For example, a noise model conditioned on RNA can generate five protein samples
+per RNA cell without a measured protein panel in the prediction call.
+
+```python
+pred = model.predict(rna, n_samples=5, batch_size=4096)
+assert pred.n_obs == 5 * rna.n_obs
+```
+
+For a model with a drug condition, a mapping applies one setting to every cell.
+A DataFrame applies **every row to every cell**, even if their lengths agree.
+
+```python
+import pandas as pd
+
+single = model.predict(cells, conditions={"drug": "A"})
+design = pd.DataFrame({"drug": ["A", "B"]}, index=["first", "second"])
+both = model.predict(cells, conditions=design)
+```
+
+For one setting per cell, put the values in the configured fields on `cells`
+and call `model.predict(cells)`. A mapping or table overrides group columns by
+column name and target conditions by configured name. Source covariates such as
+the measured voltage always come from the input. A model requiring no input
+can draw samples with `model.predict(conditions=design, n_samples=100)`.
+
+The output keeps individual draws in setting, input and sample order. In
+`.obs`, `condition_idx` and `condition_id` record the design position and label,
+`input_idx` and `source_obs_name` identify the input when present, and
+`sample_idx` numbers draws from zero. A deterministic flow starting at a cell
+or a reconstruction produces one result per input and setting. For evaluation
+against matched populations, `predict_adata` still uses the evaluation loader
+and can repeat or truncate inputs to match the target count.
+
+### Guiding an inverse problem
+
+A noise prior can use measurements with fewer features than the generated state.
+Here each row of `measurements.X` contains a single observed coordinate. The
+guidance function receives the velocity with its conditions already bound and
+the corresponding batch of measurements. At each step it estimates the endpoint
+and subtracts the gradient of a squared error from the velocity.
+
+```python
+import numpy as np
+import torch
+
+
+def guide(velocity, cells):
+    observed = np.asarray(cells.X)
+
+    def field(t, x):
+        with torch.enable_grad():
+            state = x.detach().requires_grad_()
+            v = velocity(t, state)
+            estimate = state + (1 - t) * v
+            y = torch.as_tensor(observed, device=x.device, dtype=x.dtype)
+            loss = 0.5 * (estimate[..., :1] - y).square().sum()
+            (grad,) = torch.autograd.grad(loss, state)
+            return (v - grad).detach()
+
+    return field
+
+
+samples = prior.predict(measurements, guidance=guide, n_samples=3, batch_size=256)
+```
+
+This example assumes dense measurements and a separate loss per observation.
+A loss coupling observations depends on batching and grouping. The AnnData result
+is detached. Use `model.inference_method.predict` directly for tensor inputs,
+fixed latents or differentiation through the solve.
+
 ## Naming arrays
 
 The fields that name an array take an [`anndata.acc`](https://anndata.readthedocs.io/en/latest/generated/anndata.acc.html)

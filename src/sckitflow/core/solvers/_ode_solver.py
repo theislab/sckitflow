@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -49,6 +50,7 @@ class ODESolver(BaseSolver[ODEDynamics]):
         atol: float = 1e-9,
         solver_kwargs: dict[str, Any] | None = None,
         return_trajectory: bool = False,
+        velocity_transform: Callable[[VfFn], VfFn] | None = None,
     ) -> Tensor:
         r"""Integrates the ODE defined by the provided velocity field.
 
@@ -68,6 +70,7 @@ class ODESolver(BaseSolver[ODEDynamics]):
             :func:`torchdiffeq.odeint`.
         :type solver_kwargs: class:`dict[str, Any] | None`
 
+        :param velocity_transform: Optionally wrap the bound velocity field for this solve only.
         :param return_trajectory: When ``True``, returns the full trajectory, else returns only the final state at the last time point.
         :type return_trajectory: class:`bool`
 
@@ -78,7 +81,7 @@ class ODESolver(BaseSolver[ODEDynamics]):
         config = self._prepare_solve_config(source, time, solver_kwargs)
 
         trajectory = odeint(
-            self._vf,
+            self._vf if velocity_transform is None else velocity_transform(self._vf),
             config.source_on_device,
             config.time_on_device,
             # `solver_kwargs` may set the tolerances too; theirs win

@@ -1,0 +1,228 @@
+"""Direct prediction from input observations and a design of requested conditions."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+import torch
+from anndata import AnnData
+from anndata.acc import LayerAcc
+
+from sckitflow._predict import SAMPLE_COL, SOURCE_COL, _get_pred_traj, _to_numpy
+from sckitflow._random import PREDICT, generators
+from sckitflow.core._types import StepData, VfFn, new_step_data
+from sckitflow.core.methods._base import _placement_of
+from sckitflow.core.methods.inference._ode import ODEInference
+from sckitflow.data._utils import is_obs_column
+from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
+
+if TYPE_CHECKING:
+    from sckitflow._model import Model
+
+
+def _design(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:
+    if conditions is None:
+        conditions = {}
+    if not isinstance(conditions, Mapping | pd.DataFrame):
+        raise TypeError("conditions must be a mapping or DataFrame.")
+    table = conditions if isinstance(conditions, pd.DataFrame) else pd.DataFrame([conditions])
+    if len(table) == 0 or not table.columns.is_unique:
+        raise ValueError("Provide at least one setting and unique condition columns.")
+    allowed = set()
+    for name, spec in model.spec.data.conditions.items():
+        if isinstance(spec, GroupConditionConfig):
+            allowed.update(spec.columns)
+        elif isinstance(spec, TargetConditionConfig):
+            allowed.add(name)
+    reserved = {SAMPLE_COL, SOURCE_COL, "input_idx", "condition_idx", "condition_id"}
+    if collisions := allowed & reserved:
+        raise ValueError(f"Condition names overlap prediction metadata: {collisions}.")
+    if unknown := set(table.columns) - allowed:
+        raise ValueError(f"Unknown or source-only conditions: {unknown}. Expected a subset of {allowed}.")
+    if table.isna().any().any():
+        raise ValueError("Missing values in requested conditions.")
+    return table
+
+
+def _groups(model: Model, adata: AnnData | None, setting: dict):
+    """Only group encodings need homogeneous batches. Keep original positions for reassembly."""
+    frame = pd.DataFrame(index=range(1 if adata is None else adata.n_obs))
+    for spec in model.spec.data.conditions.values():
+        if isinstance(spec, GroupConditionConfig):
+            for col in spec.columns:
+                if col in setting:
+                    if not pd.api.types.is_scalar(setting[col]):
+                        raise ValueError(
+                            f"Group condition {col!r} must be scalar. Pass a DataFrame for multiple settings."
+                        )
+                    frame[col] = setting[col]
+                elif adata is not None and col in adata.obs:
+                    frame[col] = adata.obs[col].to_numpy()
+                else:
+                    raise ValueError(f"Missing group condition {col!r}.")
+    if frame.isna().any().any():
+        raise ValueError("Missing group conditions in input observations.")
+    if len(frame.columns) == 0:
+        yield frame.iloc[:1], np.arange(len(frame))
+    else:
+        for rows in frame.groupby(list(frame.columns), sort=False, observed=True).indices.values():
+            yield frame.iloc[rows[:1]], rows
+
+
+def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, setting: dict) -> StepData:
+    device, dtype = _placement_of(model.module)
+    n = 1 if cells is None else cells.n_obs
+
+    def tensor(x):
+        if hasattr(x, "toarray"):
+            x = x.toarray()
+        return torch.as_tensor(np.asarray(x), device=device, dtype=dtype)
+
+    cfg = model.spec.data
+    step = new_step_data(n_obs=n)
+    method = model.inference_method
+    flow = isinstance(method, ODEInference)
+    # A noise prior may receive measurements only via guidance. Their width and even
+    # their feature space are independent of the state being generated.
+    needs_state = (
+        not flow
+        or not method.generate_from_noise
+        or getattr(model.spec.module, "source_encoder", None) is not None
+        or cfg.source_sample_rep is not None
+    )
+    if cells is not None and needs_state:
+        rep = cfg.source_sample_rep if flow and cfg.source_sample_rep is not None else cfg.target_sample_rep
+        state = tensor(cells[rep])
+        width = model.dims.source_state_dim if flow and cfg.source_sample_rep is not None else model.dims.state_dim
+        if state.shape != (n, width):
+            raise ValueError(f"Expected {width} input features in {rep}, got {state.shape}.")
+        if (
+            isinstance(rep, LayerAcc)
+            and (not flow or cfg.source_sample_rep is None)
+            and not cells.var_names.equals(model.dims.feature_names)
+        ):
+            raise ValueError("Input features must be in model feature order.")
+        if flow:
+            step["source_state"] = state
+        else:
+            step["target_state"] = state
+
+    groups, source, target = {}, {}, {}
+    tables = model._condition_tables
+    for name, spec in cfg.conditions.items():
+        if isinstance(spec, GroupConditionConfig):
+            groups[name] = tensor(spec.encode(name, group, tables))
+            continue
+        if name in setting and isinstance(spec, TargetConditionConfig):
+            if is_obs_column(spec.ref):
+                values = spec.encode(name, pd.Series([setting[name]], name=spec.ref.idx), tables)
+            else:
+                values = np.asarray(setting[name]).reshape(1, -1)
+            value = tensor(values).expand(n, -1)
+        elif cells is None:
+            raise ValueError(f"Condition {name!r} requires input cells or an explicit target setting.")
+        elif is_obs_column(spec.ref):
+            value = tensor(spec.encode(name, cells.obs[spec.ref.idx], tables))
+        else:
+            value = tensor(cells[spec.ref])
+        width = model.dims.condition_continuous_dims[name]
+        if value.shape != (n, width):
+            raise ValueError(f"Expected {width} features for condition {name!r}, got {value.shape}.")
+        (source if isinstance(spec, SourceConditionConfig) else target)[name] = value
+    step.update(
+        target_group_data=groups or None, source_condition_data=source or None, target_condition_data=target or None
+    )
+    return step
+
+
+@torch.no_grad()
+def generate(
+    model: Model,
+    adata: AnnData | None,
+    *,
+    conditions: Mapping[str, Any] | pd.DataFrame | None,
+    n_samples: int | None,
+    batch_size: int | None,
+    seed: int,
+    guidance: Callable[[VfFn, AnnData | None], VfFn] | None,
+) -> AnnData:
+    """Run one design row at a time and release accelerator tensors between batches."""
+    method = model.inference_method
+    if method is None:
+        raise ValueError("This model has no inference method.")
+    if adata is not None and adata.n_obs == 0:
+        raise ValueError("Input cells cannot be empty. Omit adata to generate from noise.")
+    for name, value in (("batch_size", batch_size), ("n_samples", n_samples)):
+        if value is not None and (type(value) is not int or value < 1):
+            raise ValueError(f"{name} must be a positive integer.")
+    flow = isinstance(method, ODEInference)
+    if not flow and (adata is None or guidance is not None or n_samples not in (None, 1)):
+        raise ValueError("Custom reconstruction requires input cells and a single draw without ODE guidance.")
+    if flow and method.latent is not None:
+        raise ValueError("For a fixed latent, call inference_method.predict directly.")
+    if adata is None and (
+        model.dims.source_state_dim is not None or getattr(model.spec.module, "source_encoder", None) is not None
+    ):
+        raise ValueError("This model needs input cells for its source encoder.")
+    draws = n_samples
+    if draws is None:
+        draws = method.config.n_samples if flow and method.config.n_samples is not None else 1
+    if flow and adata is not None and not method.generate_from_noise:
+        if n_samples is not None and n_samples > 1:
+            raise ValueError("A deterministic flow from input cells produces one draw per cell.")
+        draws = 1
+    design = _design(model, conditions)
+    device, _ = _placement_of(model.module)
+    training = model.module.training
+    model.module.eval()
+    outputs, metadata, trajectories = [], [], []
+    try:
+        for i in range(len(design)):
+            setting = {key: design[key].iat[i] for key in design.columns}
+            for group, rows in _groups(model, adata, setting):
+                count = draws if adata is None else len(rows)
+                size = count if batch_size is None else batch_size
+                for start in range(0, count, size):
+                    idx = rows[start : start + size]
+                    cells = None if adata is None else adata[idx]
+                    step = _batch(model, cells, group, setting)
+                    samples = min(size, count - start) if cells is None else draws
+                    rng = generators(seed, PREDICT, len(outputs), i, device=device)
+                    if flow:
+                        transform = None if guidance is None else lambda vf, batch=cells: guidance(vf, batch)
+                        pred = method.predict(step, generator=rng, n_samples=samples, velocity_transform=transform)
+                    else:
+                        pred = method.predict(step, generator=rng)
+                    n = 1 if cells is None else len(idx)
+                    x = pred.X if pred.raw_samples is None else pred.raw_samples.transpose(0, 1).flatten(0, 1)
+                    if x.shape != (n * samples, model.dims.state_dim):
+                        raise ValueError(f"Inference returned {x.shape} for {n} inputs and {samples} draws.")
+                    outputs.append(_to_numpy(x))
+                    if pred.traj is not None:
+                        traj = _get_pred_traj(pred)
+                        if traj.ndim == 4:
+                            traj = traj.transpose(0, 2, 1, 3).reshape(len(x), traj.shape[1], -1)
+                        trajectories.append(traj)
+                    obs = group.iloc[np.zeros(len(x), dtype=int)].reset_index(drop=True)
+                    for key, value in setting.items():
+                        obs[key] = [value] * len(x)
+                    obs["condition_idx"] = i
+                    obs["condition_id"] = [design.index[i]] * len(x)
+                    if cells is not None:
+                        obs[SOURCE_COL] = cells.obs_names.repeat(samples)
+                        obs["input_idx"] = np.repeat(idx, samples)
+                    obs[SAMPLE_COL] = np.tile(np.arange(samples), n) + (start if cells is None else 0)
+                    metadata.append(obs)
+    finally:
+        # Restore the previous train/eval flag even on failure. This does not train or update weights.
+        model.module.train(training)
+
+    obs = pd.concat(metadata, ignore_index=True)
+    order = obs.sort_values(["condition_idx", "input_idx", SAMPLE_COL]).index if adata is not None else obs.index
+    obs = obs.loc[order].reset_index(drop=True)
+    obs.index = obs.index.astype(str)
+    obsm = {"trajectory": np.concatenate(trajectories)[order]} if trajectories else {}
+    return AnnData(np.concatenate(outputs)[order], obs=obs, var=pd.DataFrame(index=model.dims.feature_names), obsm=obsm)

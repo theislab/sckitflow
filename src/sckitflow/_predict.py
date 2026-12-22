@@ -236,7 +236,7 @@ def predictions_to_adata(
     )
 
 
-@torch.inference_mode()
+@torch.no_grad()
 def predict_adata(
     manager: DataManager,
     dims: DataDimensions,
@@ -255,7 +255,7 @@ def predict_adata(
 ) -> AnnData | tuple[AnnData, PredictionData]:
     """Predicts over ``adata``, one deterministic pass per group, into one `AnnData`.
 
-    Batches are built in the module's dtype. With a built or loaded model, pass
+    Batches follow the module's device and dtype. With a built or loaded model, pass
     ``model.manager, model.dims, model.inference_method``.
 
     A plain pass rather than ``Trainer.predict``: predicting needs no loop machinery, and our eval loader
@@ -293,9 +293,10 @@ def predict_adata(
         raise ValueError(f"batch_size must be positive, got {batch_size}")
 
     param = next(inference_method.module.parameters(), None)
+    device = None if param is None else param.device
     loader = manager.get_eval_loader(
         adata,
-        to=None,
+        device=None if device is None else str(device),
         dtype=None if param is None else param.dtype,
         max_per_group=max_per_group,
         require_target_state=require_target_state,
@@ -313,10 +314,10 @@ def predict_adata(
             step = n_obs if batch_size is None else batch_size
             preds = []
             for j, start in enumerate(range(0, n_obs, step)):
-                rows = torch.arange(start, min(start + step, n_obs))
+                rows = torch.arange(start, min(start + step, n_obs), device=device)
                 batch = step_data if len(rows) == n_obs else subscript_step_data(step_data, rows, rows)
                 reference = next((t for t in (batch["target_state"], batch["source_state"]) if t is not None), None)
-                generator = generators(seed, PREDICT, j, i, device=None if reference is None else reference.device)
+                generator = generators(seed, PREDICT, j, i, device=device if reference is None else reference.device)
                 preds.append(inference_method.predict(batch, generator=generator, **predict_kwargs))
             records.append(prediction_record(loader, step_data, leaf, concatenate_predictions(preds)))
     finally:

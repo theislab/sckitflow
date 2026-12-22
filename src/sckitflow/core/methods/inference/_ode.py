@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -11,7 +12,7 @@ from sckitflow.core._data_utils import (
     get_tensor_dict_from_data,
     prepare_latent_inference,
 )
-from sckitflow.core._types import PredictionData, StepData
+from sckitflow.core._types import PredictionData, StepData, VfFn
 from sckitflow.core.methods._base import AbstractFlowMethod, FlowMethodConfig, InferenceMethodConfig
 from sckitflow.core.methods.inference._utils import aggregate_predictions
 from sckitflow.core.solvers import ODESolver
@@ -59,8 +60,18 @@ class ODEInference(AbstractFlowMethod):
         super().__init__(module, self.config, dims=dims)
         self._latent = latent
 
-    def predict(self, step_data: StepData, *, generator: torch.Generator) -> PredictionData:
+    def predict(
+        self,
+        step_data: StepData,
+        *,
+        generator: torch.Generator,
+        n_samples: int | None = None,
+        velocity_transform: Callable[[VfFn], VfFn] | None = None,
+    ) -> PredictionData:
         """Integrates the ODE and returns the aggregated prediction.
+
+        A per-call ``n_samples`` overrides the configured draw count without changing it.
+        ``velocity_transform`` wraps the field after binding the source and conditions.
 
         The latent is drawn at ``dims.state_dim`` on the module's own device and
         dtype. Batch shape is the source's rows when present, else ``step_data["n_obs"]``; an unconditional
@@ -76,7 +87,18 @@ class ODEInference(AbstractFlowMethod):
         }
 
         # ----- 2. Prepare latent (noise) -----
-        if self.latent is None:
+        if n_samples is not None and n_samples < 1:
+            raise ValueError("n_samples must be positive.")
+        if self.latent is None and n_samples is not None and source_state is None and not condition_dict:
+            # Direct generation can have a batch of inverse observations even for an unconditional
+            # prior. These rows index separate noise draws without entering the trained field.
+            latent = self.noise_sampler(
+                (n_samples, step_data.get("n_obs", 1), self.dims.state_dim),
+                device=self.device,
+                dtype=self.dtype,
+                generator=generator,
+            )
+        elif self.latent is None:
             latent = prepare_latent_inference(
                 source_state,
                 condition_dict,
@@ -84,7 +106,7 @@ class ODEInference(AbstractFlowMethod):
                 self.dims,
                 device=self.device,
                 dtype=self.dtype,
-                n_samples=self.config.n_samples,
+                n_samples=self.config.n_samples if n_samples is None else n_samples,
                 generate_from_noise=self.generate_from_noise,
                 generator=generator,
                 n_obs=step_data.get("n_obs"),
@@ -121,6 +143,7 @@ class ODEInference(AbstractFlowMethod):
             time_grid,
             solver_kwargs=solver_kwargs,
             return_trajectory=self.config.return_trajectory,
+            velocity_transform=velocity_transform,
         )
 
         # ----- 6. Aggregate predictions (averaging, reshaping) -----

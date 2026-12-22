@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `Model.predict` generates individual draws from input cells and requested conditions, with optional velocity guidance for inverse problems. Both prediction APIs follow the model device.
+
 - `DataManager` exposes each side's group and partition columns. Set `source_in_memory=False` to stream sources with an independent `source_chunk_size`.
 
 - Conditions per observation on either side: `TargetConditionConfig` and `SourceConditionConfig` take arrays or `.obs` columns (encoded per row), so a source cell's own properties, e.g. the instrument settings it was measured at, condition the flow

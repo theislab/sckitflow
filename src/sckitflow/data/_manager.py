@@ -242,7 +242,9 @@ class DataManager:
         :param adata: The annotated data object(s) which to extract the dimensionalities from.
         :type adata: class: `AnnData | Sequence[AnnData]`
         """
-        selection = self._selection(adata)
+        return self._dimensions(self._selection(adata))
+
+    def _dimensions(self, selection: _Selection) -> DataDimensions:
         parts, roles = selection.adatas, selection.roles
         cfg = self.config
         own_space = cfg.source_sample_rep is not None

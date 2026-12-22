@@ -20,10 +20,6 @@ from sckitflow.core.surrogate import MeanSamplesReadoutConfig, SquaredErrorPoten
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
 TARGET_LABELS = LabelEncoderConfig(classes=tuple(f"target{i}" for i in range(5)))
 SOURCE_SPLIT_LABELS = LabelEncoderConfig(classes=tuple(f"source_split{i}" for i in range(5)))
 
@@ -48,9 +44,6 @@ CONT_COV_WIDE = "paired_condition"
 CONT_COV_WIDE_DIM = 100
 
 
-# ---------------------------------------------------------------------------
-# Fake inferer
-# ---------------------------------------------------------------------------
 class FakeInferer:
     """A minimal stand-in for a trained inference method.
 
@@ -103,11 +96,6 @@ class FakeInferer:
         return PredictionData(X=None, traj=None, raw_samples=sig)
 
 
-# ---------------------------------------------------------------------------
-# Concrete potential
-# ---------------------------------------------------------------------------
-
-
 def mean_mse_surrogate(inferer, ystar, datamodule, adata, **kwargs):
     """Averages the samples over every axis before the conditions', then a summed squared error."""
     return SurrogatePotential(
@@ -119,11 +107,6 @@ def mean_mse_surrogate(inferer, ystar, datamodule, adata, **kwargs):
         potential=SquaredErrorPotentialConfig().build(),
         **kwargs,
     )
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def build_datamodule(
@@ -165,11 +148,6 @@ def build_potential(
     return potential, dmod
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def ystar(n_genes):
     return torch.zeros(n_genes)
@@ -191,11 +169,6 @@ def cond_dict_pair():
 @pytest.fixture
 def cond_dict_wide():
     return {CONT_COV_WIDE: torch.zeros((4, CONT_COV_WIDE_DIM), requires_grad=True)}
-
-
-# ---------------------------------------------------------------------------
-# Minimal configuration
-# ---------------------------------------------------------------------------
 
 
 class TestMinimalConfig:
@@ -247,11 +220,6 @@ class TestMinimalConfig:
         assert out.shape == (4,)
 
 
-# ---------------------------------------------------------------------------
-# generate_from_noise — True vs False
-# ---------------------------------------------------------------------------
-
-
 class TestGenerateFromNoise:
     @pytest.mark.parametrize("n_samples", [1, 2, 4, 16])
     def test_sample_count_does_not_change_output_shape(self, adata, cond_dict_single, ystar, n_samples):
@@ -300,11 +268,6 @@ class TestGenerateFromNoise:
         assert p1(cond_dict).shape == p4(cond_dict).shape == (4,)
 
 
-# ---------------------------------------------------------------------------
-# With groups
-# ---------------------------------------------------------------------------
-
-
 class TestWithGroups:
     def test_single_group_column(self, adata, cond_dict_single, ystar):
         potential, _ = build_potential(
@@ -339,11 +302,6 @@ class TestWithGroups:
         )
         out = potential(cond_dict_single)
         assert out.shape == (4,)
-
-
-# ---------------------------------------------------------------------------
-# With controls
-# ---------------------------------------------------------------------------
 
 
 class TestWithControls:
@@ -387,11 +345,6 @@ class TestWithControls:
         assert cond_dict[CONT_COV_1].grad is not None
 
 
-# ---------------------------------------------------------------------------
-# Without target state (metadata-only prediction)
-# ---------------------------------------------------------------------------
-
-
 class TestWithoutTargetState:
     def test_forward_runs_without_state(self, adata, cond_dict_single, ystar):
         potential, _ = build_potential(
@@ -430,11 +383,6 @@ class TestWithoutTargetState:
         assert out.shape == (4,)
 
 
-# ---------------------------------------------------------------------------
-# Parameter sweeps
-# ---------------------------------------------------------------------------
-
-
 class TestParameterSweeps:
     @pytest.mark.parametrize("N", [1, 2, 8, 32])
     def test_condition_counts(self, adata, ystar, N):
@@ -457,11 +405,6 @@ class TestParameterSweeps:
             cell_conditions={CONT_COV_1: TargetConditionConfig(A.obsm[CONT_COV_1])},
         )
         assert potential(cond_dict_single).shape == (4,)
-
-
-# ---------------------------------------------------------------------------
-# Determinism
-# ---------------------------------------------------------------------------
 
 
 class TestDeterminism:
@@ -509,11 +452,6 @@ class TestDeterminism:
         )
         cpu = torch.device("cpu")
         assert potential.context_leaves(cpu) is potential.context_leaves(cpu)
-
-
-# ---------------------------------------------------------------------------
-# Error paths
-# ---------------------------------------------------------------------------
 
 
 class TestErrorPaths:
@@ -597,11 +535,6 @@ class TestYstarAndMask:
         )
         assert potential.ystar.device == potential.mask.device
         assert potential.mask.dtype == torch.bool
-
-
-# ---------------------------------------------------------------------------
-# Real inference method
-# ---------------------------------------------------------------------------
 
 
 class TestRealInference:

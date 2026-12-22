@@ -35,9 +35,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         # The first thing we have to do in any case, is to call the constructor of the parent class.
         super().__init__()
 
-        # ------------------------------------------------------------------------------------------
-        # ---- A. Verify and register attributes + set defaults. -----------------------------------
-        # ------------------------------------------------------------------------------------------
         # Sources in their own state space (``dims.source_state_dim`` set) can only be read through a source
         # encoder. Sources sharing the targets' state (``None``) may still be encoded, from ``dims.state_dim``.
         if cfg.source_encoder is None and dims.source_state_dim is not None:
@@ -52,13 +49,9 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         conditioning_cfg = ConcatConditioningConfig() if cfg.conditioning is None else cfg.conditioning
         field_decoder_cfg = MLPConfig() if cfg.field_decoder is None else cfg.field_decoder
 
-        # ------------------------------------------------------------------------------------------
-        # ---- B. Initialize neural networks. ------------------------------------------------------
-        # ------------------------------------------------------------------------------------------
         # Initialize store for the entire field. This will be the outermost dictionary that we
         # will use to initialize the neural fields.
         field_dict = {}
-        # ---- B-1 Build state encoder ----
         # When builiding the state decoder, we need to store its output dimensions; this will be
         # needed to compute the input dimension used to initialize the field decoder.
         if cfg.state_encoder is not None:
@@ -69,7 +62,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         else:
             latent_state_dim = dims.state_dim
 
-        # ---- B-2 Build time features and time encoder ----
         # NOTE: This is the problematic piece of logic to share between velocity and flow map fields,
         # as the latter will need to encode two time indices instead of only one. This difference also
         # affects the construction of the conditioning layer, as the contribution of the time
@@ -94,7 +86,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         else:
             latent_time_dim = n_time_features
 
-        # ---- B-4 Build condition encoder ----
         # The field entails two optional sources of conditioning: the actual conditions and the source state.
         # To determine the latent dimensionality of the conditioning signal, we need the two terms up.
         latent_condition_dims_to_sum = []
@@ -108,7 +99,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             # We update the list of conditioning signals' dimensionality with the condition encoder's output dimension.
             latent_condition_dims_to_sum.append(cfg.condition_encoder.output_dim)
 
-        # ---- B-5 Build source encoder ----
         # We build the optional source encoder -- this module is needed to enforce source-conditioning, required
         # in case-control studies when the interpolation occurs between noise and samples from the target distribution.
         # Source-conditioning always require the definition of the source encoder, and an error is thrown otherwise.
@@ -117,7 +107,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             # We update the list of conditioning signals' dimensionality with the source encoder's output dimension.
             latent_condition_dims_to_sum.append(cfg.source_encoder.output_dim)
 
-        # ---- B-6 Build conditioning layer -----
         # To build the conditioning layer, we first need to evaluate the latent dimensionality of the conditioning
         # signal. We only pass it when there is at least one conditioning signal, and we set it to ``None`` otherwise.
         latent_condition_dim = sum(latent_condition_dims_to_sum) or None
@@ -132,7 +121,6 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
             latent_condition_dim=latent_condition_dim,
         )
 
-        # ---- B-7 Build field decoder ----
         # Similarly to the conditioning layer, the field decoder will always be present.
         field_dict[FIELD_DECODER_KEY] = field_decoder_cfg.build(
             field_dict[CONDITIONING_LAYER_KEY].output_dim, dims.state_dim

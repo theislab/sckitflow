@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 __all__ = ["get_logger"]
 
 
-# --- ANSI codes ---------------------------------------------------------------
-
 _RESET = "\033[0m"
 _BOLD = "\033[1m"
 _DIM = "\033[2m"
@@ -51,9 +49,6 @@ _LEVEL_COLOR = {
 # Marks a logger as configured by *this* module, so re-entry is a no-op even
 # if another framework has attached handlers of its own.
 _MARKER_ATTR = "_sckitflow_configured"
-
-
-# --- helpers ------------------------------------------------------------------
 
 
 def _env_flag(name: str) -> bool | None:
@@ -80,9 +75,6 @@ def _parse_level(level: str | int) -> int:
         return level
     named = logging.getLevelNamesMapping().get(str(level).upper())
     return named if named is not None else logging.INFO
-
-
-# --- formatter ----------------------------------------------------------------
 
 
 class _Formatter(logging.Formatter):
@@ -113,9 +105,6 @@ class _Formatter(logging.Formatter):
                 tb = f"{_RED}{tb}{_RESET}"
             line = f"{line}\n{tb}"
         return line
-
-
-# --- public API ---------------------------------------------------------------
 
 
 def get_logger(
@@ -149,7 +138,6 @@ def get_logger(
     if getattr(logger, _MARKER_ATTR, False):
         return logger
 
-    # ---- resolve level -------------------------------------------------------
     if level is None:
         if config is not None:
             run_cfg = config.get("run")
@@ -159,7 +147,6 @@ def get_logger(
             level = os.environ.get("SCKITFLOW_LOG_LEVEL", "INFO")
     logger.setLevel(_parse_level(level))
 
-    # ---- console handler -----------------------------------------------------
     console = logging.StreamHandler()  # attaches to sys.stderr at construction
     if force_color is None:
         use_color = _should_color(console.stream)
@@ -168,7 +155,6 @@ def get_logger(
     console.setFormatter(_Formatter(use_color=use_color))
     logger.addHandler(console)
 
-    # ---- optional file handler ----------------------------------------------
     if log_file is not None:
         path = Path(log_file)
         path.parent.mkdir(parents=True, exist_ok=True)

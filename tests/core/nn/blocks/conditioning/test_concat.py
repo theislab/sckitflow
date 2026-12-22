@@ -43,8 +43,6 @@ def _input_tensors(x_shape, t_shape, cond_shape):
 
 
 class TestConcatConditioning:
-    # ---- forward shape matrix -------------------------------------------
-
     @pytest.mark.parametrize("x_shape,t_shape,cond_shape", SHAPE_CASES)
     @pytest.mark.parametrize("with_cond", [True, False])
     def test_forward_shape(self, x_shape, t_shape, cond_shape, with_cond) -> None:
@@ -61,16 +59,12 @@ class TestConcatConditioning:
         assert out.shape == x_shape[:-1] + (expected_dim,)
         assert out.shape[-1] == layer.output_dim
 
-    # ---- output_dim -----------------------------------------------------
-
     def test_output_dim_no_cond(self) -> None:
         assert ConcatConditioning(_STATE, _TIME).output_dim == _STATE + _TIME
 
     def test_output_dim_with_cond(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME, _COND)
         assert layer.output_dim == _STATE + _TIME + _COND
-
-    # ---- semantics: output is literally the concatenation --------------
 
     def test_output_is_concat_in_order(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME, _COND)
@@ -100,14 +94,10 @@ class TestConcatConditioning:
         assert torch.allclose(out[:, _STATE : _STATE + _TIME], t.expand(_BATCH, _TIME))
         assert torch.allclose(out[:, _STATE + _TIME :], cond.expand(_BATCH, _COND))
 
-    # ---- validation is wired up -----------------------------------------
-
     def test_validates_state_shape(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)
         with pytest.raises(RuntimeError, match="state"):
             layer(torch.zeros(_BATCH, _TIME), torch.zeros(_BATCH, _STATE + 1))
-
-    # ---- gradients ------------------------------------------------------
 
     def test_gradients_flow(self) -> None:
         layer = ConcatConditioning(_STATE, _TIME)

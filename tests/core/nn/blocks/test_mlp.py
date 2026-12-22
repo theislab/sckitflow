@@ -29,10 +29,6 @@ from pydantic import ValidationError
 from sckitflow._types import ActivationId
 from sckitflow.core.nn.blocks._mlp import _ACTIVATIONS, MLP, MLPConfig, MLPEncoderConfig
 
-# ---------------------------------------------------------------------------
-# Shared parametrisation
-# ---------------------------------------------------------------------------
-
 LAYER_CONFIGS = [
     pytest.param({}, id="plain"),
     pytest.param({"bias": False}, id="nobias"),
@@ -125,17 +121,10 @@ def _expected_batchnorm_active(layer_config: dict[str, Any], hidden_dims: Sequen
     return layer_config.get("use_batchnorm", False) and bool(hidden_dims)
 
 
-# ---------------------------------------------------------------------------
-# MLP
-# ---------------------------------------------------------------------------
-
-
 class TestMLP:
     _input_dim = 2
     _output_dim = 5
     _batch_size = 8
-
-    # ---- smoke / shape contract -------------------------------------------
 
     @pytest.mark.parametrize("hidden_dims", HIDDEN_DIMS)
     @pytest.mark.parametrize("layer_config", LAYER_CONFIGS)
@@ -176,8 +165,6 @@ class TestMLP:
         with pytest.raises(RuntimeError, match=r"shapes cannot be multiplied"):
             mlp(x)
 
-    # ---- output-layer contract --------------------------------------------
-
     @pytest.mark.parametrize(
         "norm",
         [{"use_layernorm": True}, {"use_batchnorm": True}, {"dropout_p": 0.5}],
@@ -198,8 +185,6 @@ class TestMLP:
             mlp._mlp[-1].linear.weight.mul_(0.01)
             out = mlp(torch.randn(16, self._input_dim))
         assert torch.allclose(out, torch.full_like(out, 5.0), atol=0.5)
-
-    # ---- activations ------------------------------------------------------
 
     @pytest.mark.parametrize("activation_cls", [None, torch.nn.ReLU, torch.nn.GELU])
     @pytest.mark.parametrize("final_activation_cls", [None, torch.nn.Identity, torch.nn.Sigmoid])
@@ -243,8 +228,6 @@ class TestMLP:
         assert isinstance(act, torch.nn.LeakyReLU)
         assert act.negative_slope == pytest.approx(0.2)
 
-    # ---- structural invariants -------------------------------------------
-
     def test_no_hidden_layers_is_affine_map(self) -> None:
         mlp = MLP(self._input_dim, self._output_dim)
         assert len(list(mlp._mlp)) == 1
@@ -273,17 +256,10 @@ class TestMLP:
                 assert (name in children) is (not is_final), f"layer {i}: expected {name!r} present={not is_final}"
 
 
-# ---------------------------------------------------------------------------
-# MLPConfig
-# ---------------------------------------------------------------------------
-
-
 class TestMLPConfig:
     _input_dim = 2
     _output_dim = 5
     _batch_size = 8
-
-    # ---- defaults ---------------------------------------------------------
 
     def test_defaults(self) -> None:
         cfg = MLPConfig()
@@ -294,8 +270,6 @@ class TestMLPConfig:
         assert cfg.use_layernorm is False
         assert cfg.dropout_p == 0.0
         assert cfg.bias is True
-
-    # ---- mlp_kwargs -------------------------------------------------------
 
     def test_mlp_kwargs_normalises_none_hidden_dims(self) -> None:
         assert MLPConfig().mlp_kwargs()["hidden_dims"] == ()
@@ -338,8 +312,6 @@ class TestMLPConfig:
         with pytest.raises((KeyError, ValueError, TypeError, Exception)):
             cfg = MLPConfig(activation_cls="definitely-not-an-activation")  # type: ignore[arg-type]
             cfg.mlp_kwargs()
-
-    # ---- build / round-trip ----------------------------------------------
 
     @pytest.mark.parametrize("hidden_dims", HIDDEN_DIMS)
     @pytest.mark.parametrize("layer_config", LAYER_CONFIGS)
@@ -389,19 +361,12 @@ class TestMLPConfig:
         with torch.no_grad():
             assert torch.allclose(mlp(x), mlp(x))
 
-    # ---- registry consistency --------------------------------------------
-
     def test_every_activation_id_has_a_registered_class(self) -> None:
         activation_ids = set(get_args(ActivationId))
         if not activation_ids:
             pytest.skip("ActivationId is not a Literal; cannot introspect its members")
         missing = activation_ids - set(_ACTIVATIONS)
         assert not missing, f"ActivationIds without registered class: {sorted(missing)}"
-
-
-# ---------------------------------------------------------------------------
-# MLPEncoderConfig
-# ---------------------------------------------------------------------------
 
 
 class TestMLPEncoderConfigConstruction:

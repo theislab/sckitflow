@@ -56,8 +56,6 @@ def _make_layer(*, with_cond: bool, trained: bool = False, cls=FiLMConditioning)
 
 
 class TestFiLMConditioning:
-    # ---- forward shape matrix -------------------------------------------
-
     @pytest.mark.parametrize("x_shape,t_shape,cond_shape", SHAPE_CASES)
     @pytest.mark.parametrize("with_cond", [True, False])
     @pytest.mark.parametrize("cls", [FiLMConditioning, AdaLNZeroConditioning])
@@ -71,8 +69,6 @@ class TestFiLMConditioning:
         assert out.shape == x_shape
         assert out.shape[-1] == layer.output_dim
 
-    # ---- dims -----------------------------------------------------------
-
     def test_output_dim_is_state_dim(self) -> None:
         assert _make_layer(with_cond=False).output_dim == _STATE
         assert _make_layer(with_cond=True).output_dim == _STATE
@@ -82,8 +78,6 @@ class TestFiLMConditioning:
 
     def test_embedding_dim_with_cond(self) -> None:
         assert _make_layer(with_cond=True).embedding_dim == _TIME + _COND
-
-    # ---- semantics: output equals (1 + gamma) * x + beta, (gamma, beta) from SiLU(conditions) ----
 
     def test_output_is_one_plus_gamma_x_plus_beta(self) -> None:
         """Recompute the documented formula from the module's own linear and compare against ``forward``."""
@@ -127,14 +121,10 @@ class TestFiLMConditioning:
         c2 = torch.randn(_BATCH, _COND)
         assert not torch.allclose(layer(t, x, c1), layer(t, x, c2))
 
-    # ---- validation is wired up -----------------------------------------
-
     def test_validates_state_shape(self) -> None:
         layer = _make_layer(with_cond=False)
         with pytest.raises(RuntimeError, match="state"):
             layer(torch.zeros(_BATCH, _TIME), torch.zeros(_BATCH, _STATE + 1))
-
-    # ---- gradients ------------------------------------------------------
 
     def test_gradients_flow(self) -> None:
         layer = _make_layer(with_cond=False)

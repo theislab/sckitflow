@@ -19,10 +19,6 @@ from sckitflow.core.surrogate._potential import (
     _verify_continuous_conditions_dims,
 )
 
-# ---------------------------------------------------------------------------
-# Fakes
-# ---------------------------------------------------------------------------
-
 
 class FakeInferer:
     """Satisfies ``SupportsInference`` structurally.
@@ -80,11 +76,6 @@ class FakeDataModule:
         return self._loader
 
 
-# ---------------------------------------------------------------------------
-# Concrete subclasses
-# ---------------------------------------------------------------------------
-
-
 def _identity(pred_data):
     return pred_data
 
@@ -109,11 +100,6 @@ class Recorder:
     def __call__(self, y, ystar):
         self.y, self.ystar = y.detach().clone(), ystar.detach().clone()
         return (y - ystar).sum(dim=-1)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def make_step_data(cond_keys=("cond_a",), n=4, dims=None, dtype=torch.float32, device="cpu"):
@@ -160,11 +146,6 @@ def make_potential(cond_keys=("cond_a",), n=4, dim=3, n_leaves=3, ystar_dim=3, m
     return potential, inferer, datamodule
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def potential_default():
     return make_potential()
@@ -173,11 +154,6 @@ def potential_default():
 @pytest.fixture
 def cond_dict_default():
     return make_cond_dict()
-
-
-# ---------------------------------------------------------------------------
-# _verify_continuous_conditions_dims
-# ---------------------------------------------------------------------------
 
 
 class TestVerifyDims:
@@ -204,11 +180,6 @@ class TestVerifyDims:
         dims = make_dims(("cond_a",), 3)
         with pytest.raises(ValueError, match="Shape mismatch for condition key"):
             _verify_continuous_conditions_dims(dims, {"cond_a": torch.zeros(4, 5)})
-
-
-# ---------------------------------------------------------------------------
-# __init__
-# ---------------------------------------------------------------------------
 
 
 class TestInit:
@@ -260,11 +231,6 @@ class TestInit:
         assert potential.ystar.is_cuda
 
 
-# ---------------------------------------------------------------------------
-# forward -- happy paths
-# ---------------------------------------------------------------------------
-
-
 class TestForward:
     def test_returns_per_sample_potential(self):
         potential, _, _ = make_potential(n=4)
@@ -313,11 +279,6 @@ class TestForward:
         potential, inferer, _ = make_potential(n_leaves=3)
         potential(make_cond_dict())
         assert len(inferer.calls) == 3
-
-
-# ---------------------------------------------------------------------------
-# Masking
-# ---------------------------------------------------------------------------
 
 
 class TestMasking:
@@ -405,11 +366,6 @@ class TestMasking:
         assert torch.allclose(rec_none.y, rec_all.y)
 
 
-# ---------------------------------------------------------------------------
-# Edge cases
-# ---------------------------------------------------------------------------
-
-
 class TestEdgeCases:
     def test_single_sample(self):
         potential, _, _ = make_potential(n=1, n_leaves=2)
@@ -476,11 +432,6 @@ class TestEdgeCases:
             assert torch.equal(step["target_condition_data"]["cond_a"], torch.zeros(4, 3))
 
 
-# ---------------------------------------------------------------------------
-# forward -- error paths
-# ---------------------------------------------------------------------------
-
-
 class TestForwardErrors:
     def test_empty_condition_dict(self):
         potential, _, _ = make_potential()
@@ -530,11 +481,6 @@ class TestForwardErrors:
 
         with pytest.raises(ValueError, match="last dim"):
             p(make_cond_dict(n=4))
-
-
-# ---------------------------------------------------------------------------
-# Pairing a leaf against the conditions
-# ---------------------------------------------------------------------------
 
 
 class TestPairLeaf:

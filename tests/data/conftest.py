@@ -12,9 +12,6 @@ import pandas as pd
 import pytest
 from anndata import AnnData
 
-# ---------------------------------------------------------------------------
-# Vocabulary
-# ---------------------------------------------------------------------------
 CELL_LINES = ["HeLa", "HEK293", "Jurkat"]
 DRUGS = ["control", "aspirin", "ibuprofen", "paclitaxel"]
 DOSES = ["low", "medium", "high"]

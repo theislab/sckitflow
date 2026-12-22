@@ -98,7 +98,6 @@ def coupled():
     )
 
 
-# -------------------- _placement_of --------------------
 def test_placement_of_reads_the_first_parameter():
     module = torch.nn.Linear(2, 2).double()
     device, dtype = _placement_of(module)
@@ -113,7 +112,6 @@ def test_placement_of_defaults_on_a_parameterless_module():
     assert dtype is torch.float32
 
 
-# -------------------- AbstractMethod --------------------
 def test_abstract_method_keeps_module_as_given(dims):
     module = torch.nn.Linear(4, 4).double()
     method = AbstractMethod(module, dims=dims)
@@ -137,7 +135,6 @@ def test_abstract_method_device_and_dtype_track_the_module(module, dims):
     assert method.dtype is torch.float64
 
 
-# -------------------- AbstractFlowMethod --------------------
 def test_flow_method_defaults(module, dims):
     method = AbstractFlowMethod(module, CFMTrainingConfig(), dims=dims)
     assert method.time_sampler is _uniform
@@ -191,7 +188,6 @@ def test_default_samplers_draw_from_generator(sampler):
     assert not torch.equal(a, sampler((5,), generator=torch.Generator().manual_seed(1)))
 
 
-# -------------------- FlowMethodConfig --------------------
 def test_family_base_config_is_not_buildable():
     with pytest.raises(pydantic.ValidationError, match="family base"):
         FlowMethodConfig()
@@ -245,7 +241,6 @@ def test_cfm_config_spec_round_trips():
     assert CFMTrainingConfig.from_spec(config.to_spec()) == config
 
 
-# -------------------- Protocols --------------------
 def test_structural_protocols(module, dims):
     assert isinstance(Trainer(module, dims), SupportsTraining)
     assert not isinstance(Trainer(module, dims), SupportsInference)
@@ -268,7 +263,6 @@ def test_protocol_requires_dims(module, dims):
     assert not isinstance(NoDims(), SupportsInference)
 
 
-# -------------------- Matcher --------------------
 def test_base_matcher_is_abstract():
     with pytest.raises(TypeError):
         BaseMatcher(match_fn=lambda **_: (None, None))
@@ -303,7 +297,6 @@ def test_match_subscripts_and_passes_generator(coupled):
     torch.testing.assert_close(out["target_state"], torch.tensor([[4.0], [4.0]]))
 
 
-# -------------------- MatchedTrainingMethod --------------------
 def test_matched_training_method(module, dims, coupled):
     inner = Trainer(module, dims)
     matcher = Matcher(lambda **_: (torch.tensor([1]), torch.tensor([2])))

@@ -48,18 +48,15 @@ class CFMTraining(AbstractFlowMethod):
 
     def compute_loss(self, step_data: StepData, *, generator: torch.Generator) -> tuple[torch.Tensor, dict[str, Any]]:
         """The flow-matching loss. Noise, time and path samples are drawn from ``generator``."""
-        # ---- Get source and target states from step data ----
         target = step_data["target_state"]
         source = step_data["source_state"]
 
-        # ---- Get conditioning data from step data ----
         cond = {
             **get_tensor_dict_from_data(step_data["target_condition_data"]),
             **get_tensor_dict_from_data(step_data.get("source_condition_data")),
             **get_tensor_dict_from_data(step_data["target_group_data"]),
         }
 
-        # ---- Sample latent (noise) -- shape (B, dims.state_dim) ----
         # Row count comes from `source` when present, else from `cond`. Device and
         # dtype come from the module, which is what will consume the tensor. The
         # target is not read for placement: its shape is the same B either way, and
@@ -76,14 +73,11 @@ class CFMTraining(AbstractFlowMethod):
         )
         batch_size = latent.shape[0]
 
-        # ---- Sample time ----
         t = self.time_sampler((batch_size,), generator=generator, device=latent.device, dtype=latent.dtype)
 
-        # ---- Sample from probability path: interpolant and velocity ----
         xt = self.probability_path.compute_xt(t, latent, target, generator=generator)
         ut = self.probability_path.compute_ut(t, xt, latent, target)
 
-        # ---- Predict velocity field and compute loss ----
         vt = self.module(t, xt, condition_dict=cond, source=source)
         loss = torch.nn.functional.mse_loss(vt, ut)
         return loss, {"loss": loss.detach()}  # a tensor: Lightning reads it back per logging interval, not per step

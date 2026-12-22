@@ -38,9 +38,6 @@ class SetEncoder(torch.nn.Module):
         # The first thing we have to do in any case, is to call the constructor of the parent class.
         super().__init__()
 
-        # ------------------------------------------------------------------------------------------
-        # ---- A. Verify and register attributes + set defaults. -----------------------------------
-        # ------------------------------------------------------------------------------------------
         # Initialize defaults.
         categorical_input_layers = {} if cfg.categorical_input_layers is None else cfg.categorical_input_layers
         continuous_input_layers = {} if cfg.continuous_input_layers is None else cfg.continuous_input_layers
@@ -68,13 +65,9 @@ class SetEncoder(torch.nn.Module):
                 "normalization off for these layers (`use_layernorm` works on a single row)."
             )
 
-        # ------------------------------------------------------------------------------------------
-        # ---- B. Initialize neural networks. ------------------------------------------------------
-        # ------------------------------------------------------------------------------------------
         # Initialize store for the entire set encoder. This will be the outermost dictionary that we
         # will use to initialize the set encoder.
         set_encoder_dict = {}
-        # ---- B-1. Build the input layers. ----
         # Categorical and continuous covariate encoders will be stored in two different ``toch.nn.ModuleDict``s.
         input_layers_dict = {}
         # We pack together a string descriptor of the covariate type, the input layers and the
@@ -109,7 +102,6 @@ class SetEncoder(torch.nn.Module):
         # this single ``input_layers`` dictionary. We register this module to the main dictionary.
         set_encoder_dict[_INPUT_LAYERS_KEY] = torch.nn.ModuleDict(input_layers_dict)
 
-        # ---- B-2. Build the pooling projection layers. ----
         # This linear projection is required to
         # map all the categorical covariates over a comparable space for concatenation.
         # Given the current architecture, no projection is needed for continuous covariates.
@@ -158,7 +150,6 @@ class SetEncoder(torch.nn.Module):
         else:
             categorical_out_dim = 0
 
-        # ---- B-3. Build the output layer. ----
         # Computing the component coming from the continuous covariates.
         continuous_out_dim = sum(covariate_cfg.output_dim for covariate_cfg in continuous_input_layers.values())
 

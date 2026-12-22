@@ -37,7 +37,7 @@ dependencies = [
 ]
 # Everything an end user could want, minus the dev/doc/test tooling.
 optional-dependencies.all = [
-  "sckitflow[logging,torch]",
+  "sckitflow[logging]",
 ]
 
 # Accelerator selectors for uv-managed development and CI environments: torch from the matching PyTorch index
@@ -87,7 +87,6 @@ optional-dependencies.notebooks = [
   "matplotlib",
   "nbclient",
   "nbformat",
-  "sckitflow[torch]",
 ]
 optional-dependencies.test = [
   "cloudpickle>=3",           # the pickling round-trip test
@@ -96,10 +95,8 @@ optional-dependencies.test = [
   "pytest-cov",
   "pytest-split",             # shards the `slow` job by recorded duration (`.test_durations`)
   "pytest-xdist>=3",
-  "sckitflow[logging,torch]", # TestWandBLogger imports omegaconf for real (wandb itself is mocked)
+  "sckitflow[logging]",       # TestWandBLogger imports omegaconf for real (wandb itself is mocked)
 ]
-# Kept so `sckitflow[torch]` still installs; the torch stack is a core dependency (`import sckitflow` needs it).
-optional-dependencies.torch = [  ]
 
 # https://docs.pypi.org/project_metadata/#project-urls
 urls.Documentation = "https://sckitflow.readthedocs.io/"

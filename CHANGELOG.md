@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning][].
 - A rep inside an AnnData held in `.uns` (`A.uns[k].AD.obsm[...]`) is refused
 - The entropic linear couplings solve in the log domain, so a small `reg` such as 0.01 no longer underflows to a degenerate plan on float32: `sinkhorn` and `partial` through POT's `method="sinkhorn_log"` (requires POT 0.9.7), `unbalanced` through sckitflow's own log-domain form of POT's `sinkhorn_knopp_unbalanced`, as POT has none
 - The Gromov-Wasserstein couplings (`gromov_wasserstein`, `fused_gromov_wasserstein`) solve their inner Sinkhorn steps in the log domain, so a small `epsilon` such as 0.1 no longer underflows on float32 to a plan that has lost its marginals (POT's warning "Solver failed to produce a transport plan"), which `_sanitize_coupling_matrix` does not catch. POT hard-codes plain Sinkhorn-Knopp there, so sckitflow runs POT's projected-gradient loop itself
-- `sckitflow.trainer` is renamed `sckitflow.training`; importing `sckitflow.trainer` still works but warns
+- `sckitflow.trainer` is renamed `sckitflow.training`
 - Breaking: the top level holds only `Model`, `ModelConfig` and `predict_adata`. The sampler configs move to `sckitflow.core.methods`, the simulated data (`get_dummy_adata`) to `sckitflow.dataset.sim`, and `get_logger` leaves the public API
 - `Model` is a frozen dataclass rather than a `NamedTuple`, so it no longer unpacks or indexes
 - The group encoder configs are exported from `sckitflow.data`
@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning][].
 - `DataManagerConfig.condition_state_key` and `target_categorical_covs_dict` are removed: only the dimensions honoured them, never the loaders, so a model sized with them trained on differently shaped batches
 
 - `DataManagerConfig.sample_rep` is renamed `target_sample_rep`, next to the new `source_sample_rep`; the loaders' `sample_rep` argument likewise
-- The torch stack (`torch`, `lightning`, `pot`, `torchdiffeq`, `torchmetrics`, `torchsde`) is a core dependency: `import sckitflow` always needed it. The `torch` extra is kept, empty, so `sckitflow[torch]` still installs. `cloudpickle` moves to the test extra, and the unused `sckitflow._runtime` is removed
+- The torch stack (`torch`, `lightning`, `pot`, `torchdiffeq`, `torchmetrics`, `torchsde`) is a core dependency: `import sckitflow` always needed it. The `torch` extra is removed. `cloudpickle` moves to the test extra, and the unused `sckitflow._runtime` is removed
 
 - `RunConfig` / `Run` / `save_run` / `load_run` are replaced by `ModelConfig` / `Model` (the data schema, module, training and inference methods) with `Model.save_pretrained` / `Model.from_pretrained` in the Hugging Face Hub layout of `scfit.pretrained` (`config.json` plus `module/model.safetensors`); `from_pretrained` also takes a Hub repo id. How a training run goes (optimizer, seeds, batch size, steps) is the experiment's: `FlowDataModuleConfig` and `OptimizerConfig` are removed. A model reads back under the package versions that saved it
 - `FlowDataModule` holds its `adata` for its whole life: `attach`, `set_predict_data`, `predict_dataloader` and its `control_adata` are removed. `load_from_checkpoint(path, adata)` builds it with the data, and `predict_adata` builds its eval loader per call.

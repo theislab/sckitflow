@@ -1,6 +1,7 @@
 from sckitflow.core.probability_paths._config import (
     AffinePathConfig,
     BridgeNoiseConfig,
+    ConstantNoiseConfig,
     EncDecPathConfig,
     InterpolantConfig,
     LinearInterpolantConfig,
@@ -10,6 +11,7 @@ from sckitflow.core.probability_paths._config import (
 )
 from sckitflow.core.probability_paths._interpolants import (
     BridgeNoise,
+    ConstantNoise,
     Interpolant,
     LinearInterpolant,
     PathNoise,
@@ -34,4 +36,6 @@ __all__ = [
     "PathNoiseConfig",
     "BridgeNoise",
     "BridgeNoiseConfig",
+    "ConstantNoise",
+    "ConstantNoiseConfig",
 ]

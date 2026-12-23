@@ -7,6 +7,7 @@ from pydantic import Field
 
 from sckitflow.core.probability_paths._interpolants import (
     BridgeNoise,
+    ConstantNoise,
     Interpolant,
     LinearInterpolant,
     PathNoise,
@@ -23,6 +24,7 @@ __all__ = [
     "TrigInterpolantConfig",
     "PathNoiseConfig",
     "BridgeNoiseConfig",
+    "ConstantNoiseConfig",
 ]
 
 
@@ -66,6 +68,16 @@ class BridgeNoiseConfig(PathNoiseConfig):
 
     def build(self) -> BridgeNoise:
         return BridgeNoise(self.sigma)
+
+
+@component("sckitflow.path_noise.constant")
+class ConstantNoiseConfig(PathNoiseConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.ConstantNoise`."""
+
+    sigma: float = Field(gt=0)
+
+    def build(self) -> ConstantNoise:
+        return ConstantNoise(self.sigma)
 
 
 class PathConfig(ComponentConfig):

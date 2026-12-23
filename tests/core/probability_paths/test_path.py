@@ -4,6 +4,7 @@ import torch
 from sckitflow.core.probability_paths import (
     AffinePath,
     BridgeNoise,
+    ConstantNoise,
     EncDecPath,
     LinearInterpolant,
     PathNoise,
@@ -43,11 +44,16 @@ def test_no_noise_draws_nothing() -> None:
     assert torch.equal(g.get_state(), state)
 
 
-def test_noise_is_standard_normal_from_generator() -> None:
-    xt, ut = AffinePath(LinearInterpolant(), _Quadratic()).sample(T, X0, X1, generator=_gen())
+@pytest.mark.parametrize(
+    ("noise", "sigma", "dsigma"),
+    [(_Quadratic(), 2 * T * (1 - T), 2 * (1 - 2 * T)), (ConstantNoise(0.5), 0.5, 0.0)],
+    ids=["quadratic", "constant"],
+)
+def test_noise_is_standard_normal_from_generator(noise, sigma, dsigma) -> None:
+    xt, ut = AffinePath(LinearInterpolant(), noise).sample(T, X0, X1, generator=_gen())
     eps = torch.randn(X1.shape, generator=_gen(), dtype=torch.float64)
-    torch.testing.assert_close(xt, (1 - T) * X0 + T * X1 + 2 * T * (1 - T) * eps)
-    torch.testing.assert_close(ut, X1 - X0 + 2 * (1 - 2 * T) * eps)
+    torch.testing.assert_close(xt, (1 - T) * X0 + T * X1 + sigma * eps)
+    torch.testing.assert_close(ut, X1 - X0 + dsigma * eps)
 
 
 @pytest.mark.parametrize("path", ALL, ids=_IDS)

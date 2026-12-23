@@ -6,6 +6,8 @@ from sckitflow.core.probability_paths import (
     AffinePathConfig,
     BridgeNoise,
     BridgeNoiseConfig,
+    ConstantNoise,
+    ConstantNoiseConfig,
     EncDecPath,
     EncDecPathConfig,
     LinearInterpolant,
@@ -29,12 +31,17 @@ from sckitflow.core.probability_paths import (
             lambda p: type(p.interpolant) is TrigInterpolant and type(p.noise) is BridgeNoise and p.noise.sigma == 2.5,
         ),
         (
+            AffinePathConfig(noise=ConstantNoiseConfig(sigma=0.1)),
+            "sckitflow.path.affine",
+            lambda p: type(p.noise) is ConstantNoise and p.noise.sigma == 0.1,
+        ),
+        (
             EncDecPathConfig(sigma=0.5),
             "sckitflow.path.enc_dec",
             lambda p: type(p) is EncDecPath and p.noise.sigma == 0.5,
         ),
     ],
-    ids=["affine-default", "affine-trig-bridge", "enc_dec"],
+    ids=["affine-default", "affine-trig-bridge", "affine-constant", "enc_dec"],
 )
 def test_builds_and_round_trips(cfg, key, check) -> None:
     assert check(cfg.build())
@@ -48,6 +55,7 @@ def test_builds_and_round_trips(cfg, key, check) -> None:
     [
         lambda: BridgeNoiseConfig(sigma=0.0),
         lambda: BridgeNoiseConfig(sigma=float("inf")),
+        lambda: ConstantNoiseConfig(sigma=0.0),
         lambda: EncDecPathConfig(sigma=float("nan")),
         lambda: EncDecPathConfig(),
     ],

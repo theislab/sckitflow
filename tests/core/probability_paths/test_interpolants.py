@@ -3,7 +3,14 @@ import math
 import pytest
 import torch
 
-from sckitflow.core.probability_paths import AffinePath, BridgeNoise, EncDecPath, LinearInterpolant, TrigInterpolant
+from sckitflow.core.probability_paths import (
+    AffinePath,
+    BridgeNoise,
+    ConstantNoise,
+    EncDecPath,
+    LinearInterpolant,
+    TrigInterpolant,
+)
 
 _R = math.sqrt(0.5)
 T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
@@ -17,11 +24,22 @@ T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
         (TrigInterpolant().compute_alpha_t, [1.0, math.cos(math.pi / 8), _R, math.sin(math.pi / 8), 0.0]),
         (TrigInterpolant().compute_beta_t, [0.0, math.sin(math.pi / 8), _R, math.cos(math.pi / 8), 1.0]),
         (BridgeNoise(2.0).compute_sigma_t, [0.0, math.sqrt(3) / 2, 1.0, math.sqrt(3) / 2, 0.0]),
+        (ConstantNoise(2.0).compute_sigma_t, [2.0] * 5),
         (EncDecPath(2.0).interpolant.compute_alpha_t, [1.0, 0.5, 0.0, 0.0, 0.0]),
         (EncDecPath(2.0).interpolant.compute_beta_t, [0.0, 0.0, 0.0, 0.5, 1.0]),
         (EncDecPath(2.0).noise.compute_sigma_t, [0.0, 1.0, 2.0, 1.0, 0.0]),
     ],
-    ids=["linear-a", "linear-b", "trig-a", "trig-b", "bridge-noise", "enc_dec-a", "enc_dec-b", "enc_dec-sigma"],
+    ids=[
+        "linear-a",
+        "linear-b",
+        "trig-a",
+        "trig-b",
+        "bridge-noise",
+        "constant-noise",
+        "enc_dec-a",
+        "enc_dec-b",
+        "enc_dec-sigma",
+    ],
 )
 def test_coefficients(fn, expected) -> None:
     torch.testing.assert_close(fn(T), torch.tensor(expected, dtype=torch.float64))
@@ -33,7 +51,7 @@ def test_trig_preserves_unit_norm() -> None:
     torch.testing.assert_close(s.compute_alpha_t(t) ** 2 + s.compute_beta_t(t) ** 2, torch.ones_like(t))
 
 
-@pytest.mark.parametrize("make", [BridgeNoise, EncDecPath])
+@pytest.mark.parametrize("make", [BridgeNoise, ConstantNoise, EncDecPath])
 @pytest.mark.parametrize("sigma", [0.0, -1.0, math.inf, math.nan])
 def test_invalid_sigma_raises(make, sigma) -> None:
     with pytest.raises(ValueError, match="sigma must be a finite positive"):

@@ -238,6 +238,8 @@
     core.probability_paths.PathNoise
     core.probability_paths.BridgeNoiseConfig
     core.probability_paths.BridgeNoise
+    core.probability_paths.ConstantNoiseConfig
+    core.probability_paths.ConstantNoise
 ```
 
 ## `sckitflow.core.solvers`

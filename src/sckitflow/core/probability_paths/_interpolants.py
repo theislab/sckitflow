@@ -11,6 +11,7 @@ __all__ = [
     "TrigInterpolant",
     "PathNoise",
     "BridgeNoise",
+    "ConstantNoise",
 ]
 
 
@@ -80,6 +81,20 @@ class BridgeNoise(PathNoise):
         variance = t * (1 - t)
         zero = variance == 0
         return self.sigma * torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, variance)))
+
+
+class ConstantNoise(PathNoise):
+    r"""Noise :math:`\sigma_t = \sigma` at every time, so it also blurs both endpoints.
+
+    Its slope is zero, so the velocity has no noise term.
+    """
+
+    def __init__(self, sigma: float) -> None:
+        _check_sigma(sigma)
+        self.sigma = sigma
+
+    def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:
+        return torch.full_like(t, self.sigma)
 
 
 class _EncDecInterpolant(Interpolant):

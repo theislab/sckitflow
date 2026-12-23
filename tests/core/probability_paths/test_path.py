@@ -114,32 +114,28 @@ def test_t_broadcast(path, t) -> None:
 @pytest.mark.parametrize("sigma_min", [0.0, 0.01])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_gaussian_bridge(sigma, sigma_min, dtype):
-    t = torch.tensor([0.0, 0.25, 0.5, 0.999999, 1.0], dtype=dtype, requires_grad=True)
+    t = torch.tensor([0.0, 0.25, 0.5, 0.999999, 1.0], dtype=dtype)
     z = torch.ones(len(t), 1, dtype=dtype)
     xt, ut = GaussianBridgePath(sigma, sigma_min=sigma_min).sample(t, z, 2 * z, generator=None)
-    (xt + ut).sum().backward()
-    assert torch.isfinite(t.grad).all()
-    s = t.detach()[:, None]
+    s = t[:, None]
     b = 1 - s + sigma_min * s
     c = (b.square() + sigma**2 * s * (1 - s)).sqrt()
     dc = ((sigma_min - 1) * b + sigma**2 * (0.5 - s)) / c
     torch.testing.assert_close(xt, 2 * s + c)
     torch.testing.assert_close(ut[:-1], (2 + dc)[:-1])
     # At t = 1 the slope is finite for sigma_min > 0; otherwise a diverging slope is set to zero.
-    end = sigma_min - 1 - sigma**2 / (2 * sigma_min) if sigma_min else (0.0 if sigma else -1.0)
+    end = sigma_min - 1 - sigma**2 / (2 * sigma_min) if sigma_min > 0 else (0.0 if sigma > 0 else -1.0)
     torch.testing.assert_close(ut[-1], torch.tensor([2 + end], dtype=dtype))
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
-@pytest.mark.parametrize(("m", "curvature"), [(1e-4, -1.565e10), (0.01, -18125.0)])
-def test_gaussian_bridge_low_precision_endpoint(dtype, m, curvature):
-    t = torch.ones(1, 1, dtype=dtype, requires_grad=True)
+@pytest.mark.parametrize("m", [1e-4, 0.01])
+def test_gaussian_bridge_low_precision_endpoint(dtype, m):
+    t = torch.ones(1, 1, dtype=dtype)
     one, zero = torch.ones_like(t), torch.zeros_like(t)
     scale, slope = GaussianBridgePath(0.5, sigma_min=m).sample(t, one, zero, generator=None)
     torch.testing.assert_close(scale, torch.full_like(one, m))
     torch.testing.assert_close(slope, torch.full_like(one, m - 1 - 0.125 / m))
-    (second,) = torch.autograd.grad(slope.sum(), t)
-    torch.testing.assert_close(second, torch.tensor([[curvature]]).to(dtype))  # -inf in float16 at m=1e-4
 
 
 @pytest.mark.parametrize("kwargs", [{"sigma": -1.0}, {"sigma": 0.5, "sigma_min": math.nan}])

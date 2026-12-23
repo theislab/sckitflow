@@ -128,7 +128,7 @@ class EncDecPath(AffinePath):
 
 
 class GaussianBridgePath(AffinePath):
-    r"""Bridge from standard normal noise to the target whose noise comes from the start, so nothing extra is drawn.
+    r"""Noisy bridge from standard normal noise to the target, with the bridge noise folded into the start.
 
     .. math::
 
@@ -136,12 +136,13 @@ class GaussianBridgePath(AffinePath):
         \qquad
         \beta_t = t.
 
-    It always starts from :math:`\boldsymbol{x}_0 \sim \mathcal{N}(0, I)`, independent of the target, where
-    :math:`\boldsymbol{x}_t` has the law of the noisy Brownian bridge from Antipov et al. (2026), Table 3, using one
-    Gaussian draw instead of two. So it does not start from a source cell. With ``sigma_min > 0`` the path ends at
-    the smoothed target :math:`\boldsymbol{x}_1 + \sigma_{\min} \boldsymbol{x}_0` with a finite slope; with
-    ``sigma_min = 0`` and positive ``sigma`` the slope diverges as :math:`t \to 1` and is set to zero at
-    :math:`t = 1`.
+    It always starts from :math:`\boldsymbol{x}_0 \sim \mathcal{N}(0, I)`. When :math:`\boldsymbol{x}_0` is
+    independent of the target, :math:`\boldsymbol{x}_t` has the law of the noisy Brownian bridge from Antipov et al.
+    (2026), Table 3, from one Gaussian draw instead of two, which lowers the variance of the velocity target. Noise
+    paired with the target by matched training breaks that independence: the flow keeps its endpoints but follows
+    another path. With ``sigma_min > 0`` the path ends at the smoothed target
+    :math:`\boldsymbol{x}_1 + \sigma_{\min} \boldsymbol{x}_0` with a finite slope; with ``sigma_min = 0`` and
+    positive ``sigma`` the slope diverges as :math:`t \to 1` and is set to zero at :math:`t = 1`.
     """
 
     def __init__(self, sigma: float, *, sigma_min: float = 0.01) -> None:

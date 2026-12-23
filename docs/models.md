@@ -244,8 +244,9 @@ training:
 
 ## Noisy Brownian bridge
 
-From standard normal noise, $x_t$ has the law of the noisy Brownian bridge (Antipov et al. 2026, Table 3), from one
-Gaussian draw instead of two. With $\sigma_{\min} = 0$ it has the law of the latent-term interpolant above. A positive
+From standard normal noise independent of the target, $x_t$ has the law of the noisy Brownian bridge (Antipov et al.
+2026, Table 3), from one Gaussian draw instead of two. With $\sigma_{\min} = 0$ it has the law of the latent-term
+interpolant above. Noise paired with the target, as in OT-CFM from noise, keeps the endpoints but not this law. A positive
 $\sigma_{\min}$ keeps the end velocity finite and blurs the target by $\sigma_{\min}$.
 
 $$x_t = t x_1 + \sqrt{(1 - t + \sigma_{\min} t)^2 + \sigma^2 t (1 - t)} \; z$$

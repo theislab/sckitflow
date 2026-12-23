@@ -63,8 +63,8 @@ class _GaussianBridgeInterpolant(Interpolant):
         self.sigma_min = sigma_min
 
     def compute_alpha_t(self, t: torch.Tensor) -> torch.Tensor:
-        # Square small terminal scales and differentiate the root in at least float32.
-        low = t.dtype in (torch.float16, torch.bfloat16)
+        # Squaring a small terminal scale underflows in float16, so compute in float32.
+        low = t.dtype == torch.float16
         time = t.float() if low else t
         scale = 1 - time + self.sigma_min * time
         if self.sigma > 0:

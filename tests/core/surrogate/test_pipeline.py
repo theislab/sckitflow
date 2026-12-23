@@ -16,7 +16,7 @@ import torch
 from anndata.acc import A
 
 from sckitflow.core._types import PredictionData
-from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig
+from sckitflow.core.probability_paths import NoiseStartConfig
 from sckitflow.core.surrogate import MeanSamplesReadoutConfig, SquaredErrorPotentialConfig, SurrogatePotential
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
@@ -546,8 +546,12 @@ class TestRealInference:
         [{}, TARGET_GROUP],
         ids=["noise", "noise-groups"],
     )
-    def test_generate_from_noise(self, adata, ystar, groups):
-        from sckitflow.core.methods import ODEInference, ODEInferenceConfig
+    @pytest.mark.parametrize("draws", [None, 1, 2])
+    def test_generate_from_noise(self, adata, ystar, groups, draws):
+        from sckitflow.core.methods import (
+            ODEInference,
+            ODEInferenceConfig,
+        )
         from sckitflow.core.nn import (
             MLPConfig,
             MLPEncoderConfig,
@@ -578,8 +582,9 @@ class TestRealInference:
         ).build(dims)
         inferer = ODEInference(
             module,
-            ODEInferenceConfig(probability_path=AffinePathConfig(start=NoiseStartConfig()), n_samples=2, n_steps=2),
+            ODEInferenceConfig(n_samples=draws, n_steps=2),
             dims=dims,
+            initial_distribution=NoiseStartConfig().build(),
         )
         potential = mean_mse_surrogate(inferer, ystar, dmod, adata, require_target_state=False)
         cond = {CONT_COV_1: torch.zeros(3, 1, requires_grad=True)}

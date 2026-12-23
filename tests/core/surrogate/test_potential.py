@@ -4,7 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from tests.data.shared import data_dims
 
+from sckitflow.core.methods import FlowConfig, ODEInference, ODEInferenceConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig
 from sckitflow.core.surrogate import SurrogatePotential
 
 
@@ -169,10 +172,10 @@ def test_forward_rejects(kwargs, c, match):
 @pytest.mark.parametrize(
     ("source", "other", "expected"),
     [
-        (None, None, (None, (3, 3))),
-        (torch.randn(2, 4), None, ((2, 3, 4), (2, 3, 3))),
-        (None, torch.zeros(2, 1), (None, (2, 3, 3))),
-        (torch.randn(2, 4), torch.zeros(5, 1), ((10, 3, 4), (10, 3, 3))),
+        (None, None, (None, (3, 3), None)),
+        (torch.randn(2, 4), None, ((2, 3, 4), (2, 3, 3), 2)),
+        (None, torch.zeros(2, 1), (None, (2, 3, 3), 2)),
+        (torch.randn(2, 4), torch.zeros(5, 1), ((10, 3, 4), (10, 3, 3), 10)),
     ],
 )
 def test_leaves_pair_with_the_conditions(source, other, expected):
@@ -187,7 +190,7 @@ def test_leaves_pair_with_the_conditions(source, other, expected):
     potential(conds(3))
     seen = potential.inferer.calls[0]
     source_shape = None if seen["source_state"] is None else tuple(seen["source_state"].shape)
-    assert (source_shape, tuple(seen["target_condition_data"]["a"].shape)) == expected
+    assert (source_shape, tuple(seen["target_condition_data"]["a"].shape), seen.get("n_pairs")) == expected
     assert seen["target_state"] is None and seen["extra"] == "kept" and seen["target_group_data"]["g"].shape == (1, 2)
 
 
@@ -203,6 +206,24 @@ def test_pairs_cover_every_source_and_condition_row():
         seen["source_state"][:, 0, 0].tolist(), seen["target_condition_data"]["x"][:, 0, 0].tolist(), strict=True
     )
     assert sorted(pairs) == [(0, 10), (0, 11), (1, 10), (1, 11)]
+
+
+def test_ode_inference_gives_unsourced_pairs_a_pair_axis():
+    field = torch.nn.Linear(1, 1)
+    field.get_vf_fn = lambda *, condition_dict, source=None: lambda t, x: torch.zeros_like(x)
+    flow = FlowConfig(source_role="none", path=AffinePathConfig(start=NoiseStartConfig())).build()
+    step = {"source_state": None, "target_condition_data": {"x": torch.zeros(2, 1)}}
+    potential = SurrogatePotential(
+        inferer=ODEInference(
+            field, ODEInferenceConfig(n_steps=2), dims=data_dims(), initial_distribution=flow.path.initial_distribution
+        ),
+        ystar=torch.zeros(4),
+        datamodule=Context([(step, "leaf")], {"a": 3}),
+        adata=None,
+        readout=lambda pred: pred.raw_samples.mean(0),
+        potential=mse,
+    )
+    assert potential(conds(5)).shape == (5,)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")

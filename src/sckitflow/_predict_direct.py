@@ -17,6 +17,7 @@ from sckitflow._random import PREDICT, generators
 from sckitflow.core._types import StepData, VfFn, new_step_data
 from sckitflow.core.methods._base import _placement_of
 from sckitflow.core.methods.inference._ode import ODEInference
+from sckitflow.core.nn.fields._base import BaseNeuralFieldConfig
 from sckitflow.data._utils import is_obs_column
 from sckitflow.data.conditions import GroupConditionConfig, SourceConditionConfig, TargetConditionConfig
 
@@ -28,21 +29,9 @@ CONDITION_IDX_COL = "condition_idx"
 CONDITION_ID_COL = "condition_id"
 
 
-def _has_source_encoder(model: Model) -> bool:
-    return getattr(model.spec.module, "source_encoder", None) is not None
-
-
-def _starts_from_cells(model: Model) -> bool:
-    """Whether the flow integrates from its input cells rather than from noise, as it trained."""
-    method = model.inference_method
-    return (
-        isinstance(method, ODEInference)
-        and method.probability_path.start.from_source
-        and model.spec.data.source is not None
-    )
-
-
-def _conditions(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:
+def _conditions(
+    model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None, *, require_cell_condition: bool = False
+) -> pd.DataFrame:
     if conditions is None:
         conditions = {}
     if not isinstance(conditions, Mapping | pd.DataFrame):
@@ -63,6 +52,13 @@ def _conditions(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | Non
         raise ValueError(f"Unknown or source-only conditions: {unknown}. Expected a subset of {allowed}.")
     if table.isna().any().any():
         raise ValueError("Missing values in requested conditions.")
+    if require_cell_condition:
+        field = model.spec.module
+        uses_cells = allowed != set(table.columns) or any(isinstance(c, SourceConditionConfig) for c in specs.values())
+        if isinstance(field, BaseNeuralFieldConfig):
+            uses_cells = uses_cells and field.condition_encoder is not None
+        if not uses_cells:
+            raise ValueError("This flow does not use input cells. Omit adata or provide guidance.")
     return table
 
 
@@ -104,9 +100,7 @@ def _batch(model: Model, cells: AnnData | None, group: pd.DataFrame, condition: 
     flow = isinstance(method, ODEInference)
     # A noise prior may receive measurements only via guidance. Their width and even
     # their feature space are independent of the state being generated.
-    needs_state = (
-        not flow or _starts_from_cells(model) or _has_source_encoder(model) or cfg.source_sample_rep is not None
-    )
+    needs_state = not flow or method.requires_source
     if cells is not None and needs_state:
         own_space = flow and cfg.source_sample_rep is not None
         rep = cfg.source_sample_rep if own_space else cfg.target_sample_rep
@@ -182,18 +176,14 @@ def predict_direct(
         raise ValueError("Custom reconstruction requires input cells and a single draw without ODE guidance.")
     if flow and method.latent is not None:
         raise ValueError("For a fixed latent, call inference_method.predict directly.")
-    if adata is None and (
-        _starts_from_cells(model) or model.dims.source_state_dim is not None or _has_source_encoder(model)
-    ):
-        raise ValueError("This model starts from input cells. Pass adata.")
-    draws = n_samples
-    if draws is None:
-        draws = method.config.n_samples if flow and method.config.n_samples is not None else 1
-    if adata is not None and _starts_from_cells(model):
-        if n_samples is not None and n_samples > 1:
-            raise ValueError("A deterministic flow from input cells produces one draw per cell.")
-        draws = 1
-    conditions = _conditions(model, conditions)
+    require_cell_condition = False
+    if flow:
+        if method.requires_source and adata is None:
+            raise ValueError("This flow requires source observations.")
+        require_cell_condition = adata is not None and not method.requires_source and guidance is None
+    count_per_input = method.resolve_draws(n_samples) if flow else None
+    draws = 1 if count_per_input is None else count_per_input
+    conditions = _conditions(model, conditions, require_cell_condition=require_cell_condition)
     device, _ = _placement_of(model.module)
     training = model.module.training
     model.module.eval()

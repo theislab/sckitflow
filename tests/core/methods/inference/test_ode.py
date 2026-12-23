@@ -5,18 +5,18 @@ import torch
 from pydantic import ValidationError
 from tests.data.shared import data_dims
 
-from sckitflow.core.methods import ODEInference, ODEInferenceConfig
-from sckitflow.core.probability_paths import (
-    AffinePathConfig,
-    ConstantNoiseConfig,
-    NoiseStartConfig,
-    SourceStartConfig,
+from sckitflow.core.methods import (
+    FlowConfig,
+    ODEInference,
+    ODEInferenceConfig,
 )
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStart, SourceStartConfig
 
 
 class Field(torch.nn.Module):
-    def __init__(self):
+    def __init__(self, has_source_encoder=False):
         super().__init__()
+        self.has_source_encoder = has_source_encoder
         self.linear = torch.nn.Linear(1, 1)  # gives the method a device and dtype
         self.conditions = None
         self.source = None
@@ -26,10 +26,16 @@ class Field(torch.nn.Module):
         return lambda t, x: x
 
 
-def ode(start="noise", latent=None, sigma=None, noise=None, **config):
-    start = SourceStartConfig(sigma=sigma) if start == "source" else NoiseStartConfig()
-    path = AffinePathConfig(start=start, noise=noise)
-    return ODEInference(Field(), ODEInferenceConfig(probability_path=path, **config), dims=data_dims(), latent=latent)
+def ode(role="none", latent=None, sigma=None, **config):
+    start = SourceStartConfig(sigma=sigma) if role == "start" else NoiseStartConfig()
+    flow = FlowConfig(source_role=role, path=AffinePathConfig(start=start)).build()
+    return ODEInference(
+        Field(role == "condition"),
+        ODEInferenceConfig(**config),
+        dims=data_dims(),
+        initial_distribution=flow.path.initial_distribution,
+        latent=latent,
+    )
 
 
 def gen(seed=0):
@@ -45,16 +51,26 @@ def batch(source=True):
     }
 
 
+def paired(source=None):
+    return {
+        "source_state": source,
+        "target_condition_data": {"cond": torch.zeros(3, 4, 3)},
+        "target_group_data": None,
+        "n_obs": 4,
+        "n_pairs": 3,
+    }
+
+
 def test_construction():
     method = ode()
-    built = method.config.build(method.module, dims=method.dims)
+    start = method.initial_distribution
+    assert ODEInference(method.module, dims=method.dims, initial_distribution=start).config == ODEInferenceConfig()
+    built = ODEInferenceConfig().build(method.module, dims=method.dims, initial_distribution=start)
     assert isinstance(built, ODEInference)
     method.module.double()
     assert method.dtype is torch.float64
     with pytest.raises(ValidationError):
-        ODEInferenceConfig(probability_path=method.config.probability_path, n_steps=1)
-    with pytest.raises(ValidationError, match="probability_path"):
-        ODEInferenceConfig()
+        ODEInferenceConfig(n_steps=1)
 
 
 @pytest.mark.parametrize(
@@ -70,7 +86,7 @@ def test_solver_integrates_the_field(solver_kwargs, n_steps, growth):
     method = ode(latent=torch.ones(2, 4), n_steps=n_steps, solver_kwargs=solver_kwargs, return_trajectory=True)
     pred = method.predict(batch(), generator=gen())
     torch.testing.assert_close(pred.X, torch.full((2, 4), growth), rtol=1e-4, atol=0)
-    assert pred.traj.shape[0] == n_steps
+    assert pred.traj.shape == (n_steps, 1, 2, 4)  # a single draw keeps its sample axis
     assert method.config.solver_kwargs == solver_kwargs
 
 
@@ -122,29 +138,68 @@ def test_noise_draws(source, condition, rows, inputs, draws, override, shape):
     torch.testing.assert_close(pred.traj[0], expected if len(shape) == 3 else expected.unsqueeze(0))
 
 
-def test_source_start_is_the_latent():
+def test_transport_starts_at_the_source():
     step = batch()
-    pred = ode("source", n_steps=2, return_trajectory=True).predict(step, generator=gen())
+    pred = ode("start", n_steps=2, return_trajectory=True).predict(step, generator=gen())
     assert pred.raw_samples is None
     torch.testing.assert_close(pred.traj[0, 0], step["source_state"])
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"sigma": 0.5}, {"noise": ConstantNoiseConfig(sigma=0.5)}], ids=["noisy start", "constant noise"]
+    ("role", "source"),
+    [("none", None), ("condition", torch.ones(3, 4, 4)), ("start", torch.randn(3, 4, 4))],
 )
-def test_noisy_starts_draw_per_cell(kwargs):
-    pred = ode("source", n_steps=2, **kwargs).predict(batch(), generator=gen(), n_samples=3)
-    assert pred.raw_samples.shape[:2] == (3, 2)
+def test_paired_batches_keep_their_pair_axis(role, source):
+    method = ode(role, n_steps=2, return_trajectory=True)
+    pred = method.predict(paired(source), generator=gen())
+    assert pred.raw_samples.shape == (3, 4, 4)
+    assert method.module.conditions["cond"].shape == (3, 4, 3)
+    assert method.module.source is (source if role == "condition" else None)
+    if role == "start":
+        torch.testing.assert_close(pred.traj[0], source)
+    torch.testing.assert_close(method.predict(paired(source), generator=gen(), n_samples=1).X, pred.X)
 
 
 @pytest.mark.parametrize(
-    ("start", "step", "n_samples", "match"),
+    ("role", "config", "step", "n_samples", "match"),
     [
-        ("noise", batch(source=False), None, "needs n_obs"),
-        ("noise", batch(), 0, "positive"),
-        ("source", {**batch(source=False), "n_obs": 2}, None, "requires source observations"),
+        ("none", {}, batch(source=False), None, "needs n_obs"),
+        ("none", {}, batch(), 0, "positive"),
+        ("start", {"latent": torch.ones(2, 4)}, batch(), 0, "positive"),
+        ("none", {}, paired(), 2, "sample axis"),
+        ("start", {}, batch(), 2, "one draw per input"),
+        ("start", {"n_samples": 3}, batch(), None, "one draw per input"),
+        ("condition", {}, batch(source=False), None, "conditions on source observations"),
+        ("start", {"latent": torch.ones(2, 4)}, batch(), None, "replaces the source start"),
     ],
 )
-def test_invalid_draws_raise(start, step, n_samples, match):
+def test_invalid_draws_raise(role, config, step, n_samples, match):
     with pytest.raises(ValueError, match=match):
-        ode(start).predict(step, generator=gen(), n_samples=n_samples)
+        ode(role, **config).predict(step, generator=gen(), n_samples=n_samples)
+
+
+def test_fixed_latent_replaces_only_the_initial_draw():
+    method = ode("start", latent=torch.ones(2, 4), n_steps=2, n_samples=3)
+    assert method.predict(batch(source=False), generator=gen()).X.shape == (2, 4)
+    with pytest.raises(ValueError, match="fixed latent"):
+        method.predict(batch(source=False), generator=gen(), n_samples=2)
+    with pytest.raises(ValueError, match="conditions on source observations"):
+        ode("condition", latent=torch.ones(2, 4), n_steps=2).predict(batch(source=False), generator=gen())
+
+
+def test_n_obs_must_match_the_source():
+    with pytest.raises(ValueError, match="does not match"):
+        ode(n_steps=2).predict(batch(), generator=gen(), n_obs=7)
+    with pytest.raises(ValueError, match="does not match"):
+        ode(n_steps=2).predict(paired(), generator=gen(), n_obs=99)
+
+
+def test_exact_source_start_rejects_a_source_encoder():
+    with pytest.raises(ValueError, match="source_encoder on the field needs"):
+        ODEInference(Field(True), dims=data_dims(), initial_distribution=SourceStart())
+
+
+def test_noisy_source_start_draws_per_cell():
+    method = ode("start", sigma=0.5, n_steps=2)
+    pred = method.predict(batch(), generator=gen(), n_samples=3)
+    assert pred.raw_samples.shape[0] == 3

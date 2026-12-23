@@ -102,6 +102,7 @@ class NeuralFieldMixin(abc.ABC, torch.nn.Module):
         # We build the optional source encoder -- this module is needed to enforce source-conditioning, required
         # in case-control studies when the interpolation occurs between noise and samples from the target distribution.
         # Source-conditioning always require the definition of the source encoder, and an error is thrown otherwise.
+        self.has_source_encoder = cfg.source_encoder is not None
         if cfg.source_encoder is not None:
             field_dict[SOURCE_ENCODER_KEY] = cfg.source_encoder.build(dims.source_state_dim or dims.state_dim)
             # We update the list of conditioning signals' dimensionality with the source encoder's output dimension.

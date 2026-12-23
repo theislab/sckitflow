@@ -1,8 +1,7 @@
 """Core method abstractions and shared implementation.
 
 The two structural contracts (``SupportsTraining`` / ``SupportsInference``), their config families,
-and the shared ``AbstractFlowMethod`` that stores a module, its shape spec, its probability path and
-its time sampler.
+and the shared ``AbstractFlowMethod`` that stores a module, its shape spec and the distribution its flow starts from.
 """
 
 import abc
@@ -12,12 +11,11 @@ from typing import Any, Protocol, runtime_checkable
 import torch
 from modelbinder.registry import ComponentConfig
 
-from sckitflow._samplers import TimeSamplerConfig, UniformTimeSamplerConfig
 from sckitflow.core._data_utils import subscript_step_data
-from sckitflow.core._types import MatchFn, PredictionData, SamplerFn, StepData
+from sckitflow.core._types import MatchFn, PredictionData, StepData
 from sckitflow.core.coupling._coupling import degenerate_plan
-from sckitflow.core.probability_paths._config import PathConfig
-from sckitflow.core.probability_paths._path import ProbabilityPath
+from sckitflow.core.methods._flow import SOURCE_ENCODER_ROLES, Flow, FlowInputs
+from sckitflow.core.probability_paths._starts import Start
 from sckitflow.data._dims import DataDimensions
 
 __all__ = [
@@ -27,7 +25,6 @@ __all__ = [
     # Code reuse for implementations -- not contracts.
     "AbstractMethod",
     "AbstractFlowMethod",
-    "FlowMethodConfig",
     # Config families
     "TrainingMethodConfig",
     "InferenceMethodConfig",
@@ -70,7 +67,7 @@ class SupportsInference(Protocol):
 class TrainingMethodConfig(ComponentConfig):
     """Family base for anything that configures a training method."""
 
-    def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsTraining:
+    def build(self, module: torch.nn.Module, *, dims: DataDimensions, flow: Flow) -> SupportsTraining:
         """The training method around ``module``, for the given data shape."""
         raise NotImplementedError
 
@@ -78,7 +75,7 @@ class TrainingMethodConfig(ComponentConfig):
 class InferenceMethodConfig(ComponentConfig):
     """Family base for anything that configures an inference method."""
 
-    def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> SupportsInference:
+    def build(self, module: torch.nn.Module, *, dims: DataDimensions, initial_distribution: Start) -> SupportsInference:
         """The inference method around ``module``, for the given data shape."""
         raise NotImplementedError
 
@@ -147,56 +144,32 @@ class AbstractMethod:
         return _placement_of(self.module)[1]
 
 
-class FlowMethodConfig(ComponentConfig):
-    """The flow configuration every flow method shares; each method's config extends it.
-
-    Only configs are accepted, never live objects or raw callables, so ``Model.save_pretrained`` can
-    write the spec and ``Model.from_pretrained`` rebuilds the same method from it.
-    """
-
-    probability_path: PathConfig
-    r"""The probability path. Its start says where :math:`\boldsymbol{x}_0` comes from: the source cell
-    (``SourceStartConfig``) or noise (``NoiseStartConfig``)."""
-
-    time_sampler: TimeSamplerConfig | None = None
-    """A time-sampler config. ``None`` uses ``UniformTimeSamplerConfig``."""
+def _has_source_encoder(module: torch.nn.Module) -> bool:
+    return getattr(module, "has_source_encoder", False)
 
 
 class AbstractFlowMethod(AbstractMethod):
-    """Adds the flow configuration that flow trainers and flow predictors share.
+    """A method bound to the neural field and the distribution its flow starts from."""
 
-    Its settings come from one config object, an `FlowMethodConfig` or a
-    subclass of it. A training and an inference method given the same module and
-    flow settings share the path, samplers and module. The data shape comes from
-    `dims`; it is not carried on the config, because it is a property of the run's
-    data, not of the flow settings.
-    """
-
-    def __init__(self, module: torch.nn.Module, config: FlowMethodConfig, *, dims: DataDimensions) -> None:
-        """Builds the path and samplers from ``config``.
-
-        :param module: An initialized neural module the method builds upon.
-        :param config: The flow settings, the method's own config.
-        :param dims: The shape spec of the data the module was built for.
-        """
+    def __init__(self, module: torch.nn.Module, *, dims: DataDimensions, initial_distribution: Start) -> None:
         super().__init__(module, dims=dims)
-        self._probability_path = config.probability_path.build()
-        self._time_sampler = (config.time_sampler or UniformTimeSamplerConfig()).build()
-        if dims.source_state_dim is not None and self._probability_path.start.from_source:
-            raise ValueError(
-                f"The sources have their own state rep (`source_sample_rep`, {dims.source_state_dim} features; the "
-                f"targets' has {dims.state_dim}), so the flow cannot start from them (`SourceStartConfig`). "
-                "Generate from noise conditioned on the encoded source instead, as GENOT does: start the path with "
-                "`NoiseStartConfig` and give the velocity field a source encoder (`NeuralVelocityConfig.source_encoder`)."
-            )
+        if _has_source_encoder(module) and initial_distribution.deterministic:
+            raise ValueError(SOURCE_ENCODER_ROLES)
+        if initial_distribution.from_source and dims.source_state_dim is not None:
+            raise ValueError("Source initialization needs the same state representation as the target.")
+        self.initial_distribution = initial_distribution
 
     @property
-    def probability_path(self) -> ProbabilityPath:
-        return self._probability_path
+    def requires_source(self) -> bool:
+        return self.initial_distribution.from_source or _has_source_encoder(self.module)
 
-    @property
-    def time_sampler(self) -> SamplerFn:
-        return self._time_sampler
+    def field_source(self, inputs: FlowInputs) -> torch.Tensor | None:
+        """The source the field sees, when it has a ``source_encoder``. An exact source start is already the state."""
+        if not _has_source_encoder(self.module):
+            return None
+        if inputs.source is None:
+            raise ValueError("This flow conditions on source observations.")
+        return inputs.source
 
 
 class BaseMatcher(abc.ABC):
@@ -256,7 +229,7 @@ class Matcher(BaseMatcher):
         if source_lin is None and source_quad is None:
             if step_data["source_state"] is None:
                 return step_data, {}
-            # no coupling rep: a coupling that needs one is refused at build, so this one reads only the row counts
+            # no coupling rep: the drawn start, paired on the state, or a coupling reading only the row counts
             source_lin, target_lin = step_data["source_state"], step_data["target_state"]
 
         kwargs = {"return_matrix": True} if self._returns_plan else {}
@@ -282,20 +255,31 @@ class MatchedTrainingMethod:
     training method is -- including wrapped again.
     """
 
-    def __init__(self, method: SupportsTraining, matcher: BaseMatcher) -> None:
+    def __init__(self, method: SupportsTraining, matcher: BaseMatcher, *, start: Start | None = None) -> None:
         """Initializes the matched training method.
 
         :param method: The training method to wrap around.
         :param matcher: The matcher pairing source and target, e.g.
             ``Matcher(match_fn)``. Taken rather than built, so a `BaseMatcher`
             subclass can be used in its place.
+        :param start: Without source cells, the start to draw first and pair with the target on the state.
+            ``method`` then takes the paired start as ``x0``.
         """
         self._method = method
         self._matcher = matcher
+        self._start = start
 
     def compute_loss(self, step_data: StepData, *, generator: torch.Generator) -> tuple[torch.Tensor, dict[str, Any]]:
-        matched, match_metrics = self._matcher.match(step_data, generator=generator)
-        loss, metrics = self._method.compute_loss(matched, generator=generator)
+        if self._start is None:
+            matched, match_metrics = self._matcher.match(step_data, generator=generator)
+            loss, metrics = self._method.compute_loss(matched, generator=generator)
+            return loss, {**metrics, **match_metrics}
+        shape = (step_data["target_state"].shape[0], self.dims.state_dim)
+        x0 = self._start.sample(None, shape, generator=generator, device=self.device, dtype=self.dtype)
+        matched, match_metrics = self._matcher.match({**step_data, "source_state": x0}, generator=generator)
+        loss, metrics = self._method.compute_loss(
+            {**matched, "source_state": None}, generator=generator, x0=matched["source_state"]
+        )
         return loss, {**metrics, **match_metrics}
 
     @property

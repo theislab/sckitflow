@@ -24,3 +24,5 @@ class DataDimensions:
     """Ordered input markers for a separate source layer. Embeddings have no marker axis."""
     condition_feature_names: dict[str, pd.Index] = field(default_factory=dict)
     """Ordered markers for conditions read from X or a layer."""
+    has_source: bool = False
+    """Whether ``DataManagerConfig.source`` selects source cells."""

@@ -11,7 +11,12 @@ model reads back under the package versions that saved it.
 
 .. code-block:: python
 
-    spec = ModelConfig(data=DataManagerConfig(...), module=NeuralVelocityConfig(), training=CFMTrainingConfig())
+    spec = ModelConfig(
+        data=DataManagerConfig(...),
+        module=NeuralVelocityConfig(),
+        flow=FlowConfig(source_role="none", path=AffinePathConfig(start=NoiseStartConfig())),
+        training=CFMTrainingConfig(),
+    )
     model = spec.build(adata)
     datamodule = FlowDataModule(model.manager, model.dims, adata, batch_size=256)
     plan = TrainingPlan(model.training_method, torch.optim.Adam(model.module.parameters()))
@@ -32,7 +37,8 @@ from modelbinder.pretrained import PretrainedConfig, load_modules
 from modelbinder.registry import component
 
 from sckitflow._predict_direct import predict_direct
-from sckitflow.core.methods._base import (
+from sckitflow.core.methods import (
+    FlowConfig,
     InferenceMethodConfig,
     SupportsInference,
     SupportsTraining,
@@ -40,6 +46,8 @@ from sckitflow.core.methods._base import (
 )
 from sckitflow.core.nn._config import ModuleConfig
 from sckitflow.data._manager import DataManager, DataManagerConfig
+from sckitflow.data._sampling import selector_values
+from sckitflow.data.conditions import SourceConditionConfig
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -133,6 +141,8 @@ class ModelConfig(PretrainedConfig):
     """Builds the module from the data's dims."""
     training: TrainingMethodConfig
     inference: InferenceMethodConfig | None = None
+    flow: FlowConfig
+    """Shared initial distribution and training path."""
 
     def generate_model_card(self) -> str:
         """The folder's ``README.md``: a sckitflow model and how to load it."""
@@ -142,13 +152,29 @@ class ModelConfig(PretrainedConfig):
         """The model, its module sized by ``adata`` under :attr:`data`."""
         manager = self.data.build()
         dims = manager.get_data_dimensionalities(adata)
+        flow = self.flow.build()
         module = self.module.build(dims)
+        role = self.flow.source_role
+        has_source = bool(selector_values(self.data.source))
+        if role != "none" and not has_source:
+            raise ValueError(f'source_role="{role}" requires a source selector in the data configuration.')
+        reads_source_conditions = getattr(self.module, "condition_encoder", None) is not None and any(
+            isinstance(c, SourceConditionConfig) for c in self.data.conditions.values()
+        )
+        if role == "none" and has_source and not reads_source_conditions:
+            raise ValueError('source_role="none" ignores the selected source cells. Remove data.source or change it.')
+        training = self.training.build(module, dims=dims, flow=flow)
+        inference = (
+            None
+            if self.inference is None
+            else self.inference.build(module, dims=dims, initial_distribution=flow.path.initial_distribution)
+        )
         return Model(
             self,
             manager,
             dims,
             module,
-            self.training.build(module, dims=dims),
-            self.inference.build(module, dims=dims) if self.inference is not None else None,
+            training,
+            inference,
             _condition_tables=manager.get_condition_tables(adata),
         )

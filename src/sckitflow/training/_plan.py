@@ -46,7 +46,8 @@ class TrainingPlan(pl.LightningModule):
 
     .. code-block:: python
 
-        plan = TrainingPlan(CFMTraining(module=module), torch.optim.Adam(module.parameters()))
+        flow = FlowConfig(source_role="none", path=AffinePathConfig(start=NoiseStartConfig())).build()
+        plan = TrainingPlan(CFMTraining(module, dims=dims, flow=flow), torch.optim.Adam(module.parameters()))
         pl.Trainer(max_steps=1000).fit(plan, train_loader)
 
     :param training_method: The method whose `compute_loss` is one training step.

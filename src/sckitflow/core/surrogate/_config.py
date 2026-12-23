@@ -30,8 +30,10 @@ Potential = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 
 def mean_samples(pred_data: PredictionData) -> torch.Tensor:
-    """The mean of ``raw_samples`` over every axis before the conditions': the Monte Carlo mean response."""
+    """Mean response per condition. A single prediction already has this shape."""
     samples = pred_data.raw_samples
+    if samples is None:
+        return pred_data.X
     return samples.reshape(-1, *samples.shape[-2:]).mean(0)
 
 

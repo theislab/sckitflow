@@ -11,11 +11,12 @@ from sckitflow._samplers import (
     _uniform,
 )
 from sckitflow.core._types import new_step_data
+from sckitflow.core.coupling import ExactCouplingConfig
+from sckitflow.core.methods import FlowConfig
 from sckitflow.core.methods._base import (
     AbstractFlowMethod,
     AbstractMethod,
     BaseMatcher,
-    FlowMethodConfig,
     MatchedTrainingMethod,
     Matcher,
     SupportsInference,
@@ -26,12 +27,10 @@ from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.probability_paths import (
     AffinePath,
     AffinePathConfig,
-    BridgeNoiseConfig,
     LinearInterpolant,
     NoiseStart,
     NoiseStartConfig,
     SourceStart,
-    SourceStartConfig,
 )
 from sckitflow.data._dims import DataDimensions
 
@@ -77,8 +76,9 @@ class Trainer:
         self.dtype = next(iter(module.parameters())).dtype
         self.calls = []
 
-    def compute_loss(self, step_data, *, generator):
+    def compute_loss(self, step_data, *, generator, x0=None):
         self.calls.append((step_data, generator))
+        self.x0 = x0
         return torch.tensor(1.0), {}
 
 
@@ -143,31 +143,18 @@ def test_abstract_method_device_and_dtype_track_the_module(module, dims):
     assert method.dtype is torch.float64
 
 
-NOISE = CFMTrainingConfig(probability_path=AffinePathConfig(start=NoiseStartConfig()))
-
-
-def test_flow_method_defaults(module, dims):
-    method = AbstractFlowMethod(module, NOISE, dims=dims)
-    assert method.time_sampler is _uniform
-    path = method.probability_path
-    assert type(path.interpolant) is LinearInterpolant and path.noise is None
-    assert type(path.start) is NoiseStart and path.start.sampler is _standard_normal
+def test_flow_method_keeps_flow_and_dims(module, dims):
+    flow = FlowConfig(source_role="none", path=AffinePathConfig(start=NoiseStartConfig())).build()
+    method = AbstractFlowMethod(module, dims=dims, initial_distribution=flow.path.initial_distribution)
     assert method.dims is dims
-
-
-def test_flow_method_custom_values(module, dims):
-    """Non-default configs are built; the method stores their live objects."""
-    path_cfg = AffinePathConfig(start=SourceStartConfig(), noise=BridgeNoiseConfig(sigma=0.5))
-    config = CFMTrainingConfig(probability_path=path_cfg, time_sampler=UniformTimeSamplerConfig())
-    method = AbstractFlowMethod(module, config, dims=dims)
-    assert method.probability_path.noise.sigma == 0.5
-    assert method.probability_path.start.from_source
-    assert method.time_sampler is _uniform
-
-
-def test_flow_method_needs_a_path():
-    with pytest.raises(pydantic.ValidationError, match="probability_path"):
-        CFMTrainingConfig()
+    assert method.initial_distribution is flow.path.start
+    cfm = CFMTrainingConfig().build(module, dims=dims, flow=flow)
+    torch.testing.assert_close(
+        cfm.time_sampler((8,), generator=torch.Generator()), _uniform((8,), generator=torch.Generator())
+    )
+    assert flow.path.start.sampler is _standard_normal
+    path = cfm.probability_path
+    assert type(path.interpolant) is LinearInterpolant and path.noise is None
 
 
 @pytest.mark.parametrize("sampler", [_uniform, _standard_normal])
@@ -177,11 +164,6 @@ def test_default_samplers_draw_from_generator(sampler):
     b = sampler((5,), generator=torch.Generator().manual_seed(0))
     torch.testing.assert_close(a, b)
     assert not torch.equal(a, sampler((5,), generator=torch.Generator().manual_seed(1)))
-
-
-def test_family_base_config_is_not_buildable():
-    with pytest.raises(pydantic.ValidationError, match="family base"):
-        FlowMethodConfig()
 
 
 def test_config_rejects_non_sampler():
@@ -204,29 +186,33 @@ def test_config_rejects_raw_callable_sampler():
 def test_config_rejects_live_probability_path():
     """Live ``ProbabilityPath`` instances are rejected; only configs are accepted."""
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(probability_path=AffinePath(LinearInterpolant(), start=SourceStart()))
+        FlowConfig(
+            source_role="none",
+            path=AffinePath(LinearInterpolant(), start=SourceStart()),
+        )
 
 
 def test_config_rejects_swapped_samplers():
     """A noise sampler cannot fill the time slot, nor the other way round."""
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(probability_path=NOISE.probability_path, time_sampler=IsotropicGaussianNoiseSamplerConfig())
+        CFMTrainingConfig(time_sampler=IsotropicGaussianNoiseSamplerConfig())
     with pytest.raises(pydantic.ValidationError):
         NoiseStartConfig(sampler=UniformTimeSamplerConfig())
 
 
 def test_config_with_sampler_config_is_portable():
     """A ``SamplerConfig`` serializes cleanly and round-trips."""
-    start = NoiseStartConfig(sampler=IsotropicGaussianNoiseSamplerConfig())
-    config = CFMTrainingConfig(probability_path=AffinePathConfig(start=start), time_sampler=UniformTimeSamplerConfig())
+    config = CFMTrainingConfig(
+        time_sampler=UniformTimeSamplerConfig(),
+    )
     spec = config.to_spec()
     assert "time_sampler" in spec
-    assert spec["probability_path"]["start"]["sampler"]["type"] == "sckitflow.noise_sampler.isotropic_gaussian"
     assert CFMTrainingConfig.from_spec(spec) == config
 
 
 def test_cfm_config_spec_round_trips():
-    assert CFMTrainingConfig.from_spec(NOISE.to_spec()) == NOISE
+    config = CFMTrainingConfig()
+    assert CFMTrainingConfig.from_spec(config.to_spec()) == config
 
 
 def test_structural_protocols(module, dims):
@@ -298,10 +284,27 @@ def test_matched_training_method(module, dims, coupled):
     assert seen_generator is generator
     torch.testing.assert_close(data["source_state"], torch.tensor([[1.0]]))
     torch.testing.assert_close(data["target_state"], torch.tensor([[5.0]]))
+    assert inner.x0 is None
     assert matched.method is inner
     assert matched.matcher is matcher
     assert matched.module is module
     assert isinstance(matched, SupportsTraining)
+
+
+def test_matched_training_pairs_the_start_with_the_target(module, dims):
+    """Targets on a line through the origin: exact OT pairs them with the starts in the order of their sums."""
+    inner = Trainer(module, dims)
+    matched = MatchedTrainingMethod(inner, Matcher(ExactCouplingConfig().build()), start=NoiseStart(torch.randn))
+    c = torch.tensor([3.0, -1.0, 0.0, 2.0])
+    matched.compute_loss(
+        new_step_data(target_state=c[:, None].expand(4, 4)), generator=torch.Generator().manual_seed(0)
+    )
+    ((data, _),) = inner.calls
+    assert data["source_state"] is None
+    z = torch.randn(4, 4, generator=torch.Generator().manual_seed(0))
+    rank_x0 = (inner.x0.sum(1)[:, None] > z.sum(1)).sum(1)
+    rank_x1 = (data["target_state"][:, 0][:, None] > c).sum(1)
+    torch.testing.assert_close(rank_x0, rank_x1)
 
 
 def test_matched_training_method_forwards_dims(module, dims, coupled):

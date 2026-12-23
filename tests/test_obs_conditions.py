@@ -7,11 +7,17 @@ from anndata.acc import A
 
 from sckitflow import ModelConfig
 from sckitflow._predict import predict_adata
-from sckitflow.core.coupling import ExactCouplingConfig
-from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Matcher, ODEInferenceConfig
+from sckitflow.core.coupling import ExactCouplingConfig, GromovWassersteinCouplingConfig
+from sckitflow.core.methods import (
+    CFMTrainingConfig,
+    FlowConfig,
+    MatchedTrainingConfig,
+    Matcher,
+    ODEInferenceConfig,
+)
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
-from sckitflow.core.probability_paths import AffinePathConfig, SourceStartConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStartConfig
 from sckitflow.data import (
     DataManagerConfig,
     FlowDataModule,
@@ -25,9 +31,6 @@ from sckitflow.training import TrainingPlan
 
 VOLTAGE = A.obsm["voltage"]
 PANEL = OneHotEncoderConfig(categories=("v0", "v1"))
-
-
-SOURCE = AffinePathConfig(start=SourceStartConfig())
 
 
 def _panels() -> tuple[ad.AnnData, ad.AnnData]:
@@ -78,10 +81,9 @@ def _spec() -> ModelConfig:
                 continuous_input_layers={"voltage": encoder, "panel": encoder},
             )
         ),
-        training=MatchedTrainingConfig(
-            method=CFMTrainingConfig(probability_path=SOURCE), coupling=ExactCouplingConfig()
-        ),
-        inference=ODEInferenceConfig(probability_path=SOURCE, n_samples=1, n_steps=3),
+        flow=FlowConfig(source_role="start", path=AffinePathConfig(start=SourceStartConfig())),
+        training=MatchedTrainingConfig(method=CFMTrainingConfig(), coupling=ExactCouplingConfig()),
+        inference=ODEInferenceConfig(n_samples=1, n_steps=3),
     )
 
 
@@ -316,3 +318,23 @@ def test_direct_prediction_reads_only_its_input_cells():
     cells.obs["drug"] = pert.obs["drug"].iloc[0]
     pred = model.predict(cells)
     assert list(pred.obs.source_obs_name) == list(cells.obs_names)
+
+
+@pytest.mark.parametrize(
+    ("coupling", "data", "match"),
+    [
+        (ExactCouplingConfig(), {}, None),
+        (GromovWassersteinCouplingConfig(), {"source_rep_quad": A.X, "target_rep_quad": A.X}, None),
+        (ExactCouplingConfig(), {"rep_lin": None}, "names no rep_lin"),
+    ],
+    ids=["exact", "across spaces", "no coupling rep"],
+)
+def test_noise_flow_reading_source_conditions_pairs_the_source(coupling, data, match):
+    noise = FlowConfig(source_role="none", path=AffinePathConfig(start=NoiseStartConfig()))
+    training = MatchedTrainingConfig(method=CFMTrainingConfig(), coupling=coupling)
+    cfg = _spec().model_copy(update={"flow": noise, "training": training, "data": _data(**data)})
+    if match is None:
+        assert cfg.build(list(_panels())).dims.has_source
+        return
+    with pytest.raises(ValueError, match=match):
+        cfg.build(list(_panels()))

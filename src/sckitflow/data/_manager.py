@@ -339,6 +339,7 @@ class DataManager:
             else None,
             source_state_dim=source_dim,
             source_feature_names=source_names,
+            has_source=bool(selector_values(cfg.source)),
         )
 
     def _selection(

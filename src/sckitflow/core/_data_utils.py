@@ -85,7 +85,7 @@ def subscript_step_data(
         "target_dataset",
         "target_row",
     )
-    batch_fields = ("target_group_data", "target_group_key", "n_obs")
+    batch_fields = ("target_group_data", "target_group_key", "n_obs", "n_pairs")
 
     # A field on neither side would keep its row order while the rest of the batch
     # is permuted -- wrong rows, no error. Checked only when something is actually
@@ -109,17 +109,8 @@ def subscript_step_data(
 def expand_conditioning(
     latent: torch.Tensor,
     condition_dict: dict[str, torch.Tensor],
-    source: torch.Tensor | None,
-) -> tuple[dict[str, torch.Tensor], torch.Tensor | None]:
-    """Replicate ``condition_dict`` and ``source`` along the leading dimension of ``latent``.
-
-    ``condition_dict`` values have shape ``(1 or batch_size, ...)``, ``source`` ``(batch_size, ...)`` and
-    ``latent`` ``(n_samples, batch_size, dim)`` or ``(batch_size, dim)``. Returns expanded views.
-    """
-    if latent.dim() <= 2:  # no extra sample dimension
-        return condition_dict, source
-
-    n_samples = latent.shape[0]
-    expanded_cond = {k: v.unsqueeze(0).expand(n_samples, *v.shape) for k, v in condition_dict.items()}
-    expanded_source = None if source is None else source.unsqueeze(0).expand(n_samples, *source.shape)
-    return expanded_cond, expanded_source
+) -> dict[str, torch.Tensor]:
+    """Expand conditions over the optional sample dimension."""
+    if latent.dim() <= 2:
+        return condition_dict
+    return {k: v.unsqueeze(0).expand(latent.shape[0], *v.shape) for k, v in condition_dict.items()}

@@ -13,8 +13,14 @@ from anndata.acc import A
 from sckitflow import Model, ModelConfig
 from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import GromovWassersteinCouplingConfig
-from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInference, ODEInferenceConfig
-from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
+from sckitflow.core.methods import (
+    CFMTrainingConfig,
+    FlowConfig,
+    MatchedTrainingConfig,
+    ODEInference,
+    ODEInferenceConfig,
+)
+from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
 from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStartConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
@@ -22,7 +28,11 @@ from sckitflow.dataset.sim import get_dummy_adata
 from sckitflow.training import TrainingPlan
 
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))]
-ENCODER = {"source_encoder": MLPEncoderConfig(mlp=MLPConfig(hidden_dims=(8,)), output_dim=8)}
+LAYER = MLPEncoderConfig(mlp=MLPConfig(hidden_dims=(8,)), output_dim=8)
+ENCODER = {
+    "condition_encoder": SetEncoderConfig(output_dim=8, categorical_input_layers={"drug": LAYER, "cell_line": LAYER}),
+    "source_encoder": LAYER,
+}
 
 
 def _two_spaces(source_width: int = 4):
@@ -46,11 +56,7 @@ def _two_spaces(source_width: int = 4):
     return ctrl, pert
 
 
-NOISE = AffinePathConfig(start=NoiseStartConfig())
-SOURCE = AffinePathConfig(start=SourceStartConfig())
-
-
-def _spec(*, noise: bool = True, module: dict | None = None) -> ModelConfig:
+def _spec(*, module: dict | None = None) -> ModelConfig:
     return ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.obsm["X_rna"],
@@ -68,12 +74,13 @@ def _spec(*, noise: bool = True, module: dict | None = None) -> ModelConfig:
             target_rep_quad=A.obsm["X_rna"],
         ),
         module=NeuralVelocityConfig(**(ENCODER if module is None else module)),
+        flow=FlowConfig(source_role="condition", path=AffinePathConfig(start=NoiseStartConfig())),
         training=MatchedTrainingConfig(
-            method=CFMTrainingConfig(probability_path=NOISE if noise else SOURCE),
+            method=CFMTrainingConfig(),
             # scaled costs: unscaled float32 squared distances make entropic GW underflow to a degenerate plan
             coupling=GromovWassersteinCouplingConfig(scale_cost="mean", epsilon=0.1, inner_stop_thr=1e-5),
         ),
-        inference=ODEInferenceConfig(probability_path=NOISE if noise else SOURCE, n_samples=1, n_steps=3),
+        inference=ODEInferenceConfig(n_samples=1, n_steps=3),
     )
 
 
@@ -102,7 +109,12 @@ def test_predictions_name_their_source_cells(aggregate):
     """Each prediction names the control cell it was conditioned on: its cell line's controls in obs order, tiled."""
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
-    inference = ODEInference(model.module, ODEInferenceConfig(probability_path=NOISE, n_samples=2), dims=model.dims)
+    inference = ODEInference(
+        model.module,
+        ODEInferenceConfig(n_samples=2),
+        dims=model.dims,
+        initial_distribution=model.inference_method.initial_distribution,
+    )
     pred = predict_adata(model.manager, model.dims, inference, [ctrl, pert], max_per_group=15, aggregate=aggregate)
 
     first = pred.obs if aggregate == "mean" else pred.obs[pred.obs["sample_idx"] == 0]
@@ -116,25 +128,35 @@ def test_predictions_name_their_source_cells(aggregate):
 def test_two_spaces_of_the_same_width_are_told_apart():
     ctrl, pert = _two_spaces(source_width=6)  # ATAC and RNA both 6 wide: only `source_sample_rep` tells them apart
     assert _spec().build([ctrl, pert]).dims.source_state_dim == 6
-    with pytest.raises(ValueError, match=r"own state rep.*start the path with `NoiseStartConfig`"):
-        _spec(noise=False).build([ctrl, pert])
+    with pytest.raises(ValueError, match="source_encoder"):
+        _spec().model_copy(
+            update={"flow": FlowConfig(source_role="start", path=AffinePathConfig(start=SourceStartConfig()))}
+        ).build([ctrl, pert])
 
 
 def test_inference_alone_refuses_to_start_from_another_space():
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
-    with pytest.raises(ValueError, match="own state rep"):
-        ODEInference(model.module, ODEInferenceConfig(probability_path=SOURCE), dims=model.dims)
+    with pytest.raises(ValueError, match="same state representation"):
+        ODEInference(
+            torch.nn.Linear(1, 1),
+            dims=model.dims,
+            initial_distribution=SourceStartConfig().build(),
+        )
 
 
-def test_the_source_encoder_reads_the_other_space():
-    """The sources have their own width, so the field only reads them through a source encoder.
+def test_source_encoder_reads_the_other_space():
+    """The sources have their own width, so only a source encoder can read them.
 
     Its input width always comes from the data: ``MLPEncoderConfig`` has no ``input_dim`` to get wrong.
     """
     ctrl, pert = _two_spaces()
-    with pytest.raises(ValueError, match="demands the presence of a source encoder"):
-        _spec(module={}).build([ctrl, pert])
+    model = _spec().build([ctrl, pert])
+    assert model.inference_method.requires_source
+    unread = SetEncoderConfig(output_dim=8, categorical_input_layers={"drug": LAYER, "cell_line": LAYER})
+    for module in ({}, {"condition_encoder": unread}):
+        with pytest.raises(ValueError, match="source encoder"):
+            _spec(module=module).build([ctrl, pert])
 
 
 def test_reloading_needs_target_cells(tmp_path):
@@ -199,7 +221,7 @@ def test_direct_prediction_crosses_spaces(device):
     assert np.isfinite(pred.X).all()
     assert not np.array_equal(pred.X[0], pred.X[1])
     np.testing.assert_array_equal(pred.X, model.predict(cells, conditions=table, n_samples=3, batch_size=1).X)
-    with pytest.raises(ValueError, match="input cells"):
+    with pytest.raises(ValueError, match="requires source observations"):
         model.predict()
 
 

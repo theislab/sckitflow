@@ -230,6 +230,8 @@
     core.probability_paths.AffinePath
     core.probability_paths.EncDecPathConfig
     core.probability_paths.EncDecPath
+    core.probability_paths.GaussianBridgePathConfig
+    core.probability_paths.GaussianBridgePath
     core.probability_paths.InterpolantConfig
     core.probability_paths.Interpolant
     core.probability_paths.LinearInterpolantConfig

@@ -10,6 +10,8 @@ from sckitflow.core.probability_paths import (
     ConstantNoiseConfig,
     EncDecPath,
     EncDecPathConfig,
+    GaussianBridgePath,
+    GaussianBridgePathConfig,
     LinearInterpolant,
     NoiseStart,
     NoiseStartConfig,
@@ -55,8 +57,16 @@ from sckitflow.core.probability_paths import (
             "sckitflow.path.enc_dec",
             lambda p: type(p) is EncDecPath and p.noise.sigma == 0.5,
         ),
+        (
+            GaussianBridgePathConfig(sigma=0.25),
+            "sckitflow.path.gaussian_bridge",
+            lambda p: type(p) is GaussianBridgePath
+            and p.interpolant.sigma_min == 0.01
+            and p.noise is None
+            and type(p.start) is NoiseStart,
+        ),
     ],
-    ids=["affine-default", "affine-trig-bridge", "affine-constant", "enc_dec"],
+    ids=["affine-default", "affine-trig-bridge", "affine-constant", "enc_dec", "gaussian_bridge"],
 )
 def test_builds_and_round_trips(cfg, key, check) -> None:
     assert check(cfg.build())
@@ -75,6 +85,7 @@ def test_builds_and_round_trips(cfg, key, check) -> None:
         lambda: EncDecPathConfig(start=NoiseStartConfig()),
         lambda: SourceStartConfig(sigma=-1.0),
         lambda: SourceStartConfig(sigma=0.0),
+        lambda: GaussianBridgePathConfig(sigma=0.5, sigma_min=-1.0),
     ],
 )
 def test_invalid_sigma_rejected_at_config_time(make) -> None:

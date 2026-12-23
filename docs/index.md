@@ -8,6 +8,7 @@
 
 data_format.md
 example_experiments.md
+models.md
 disk_layout.md
 notebooks/try_cfm_toy
 notebooks/try_custom_ae

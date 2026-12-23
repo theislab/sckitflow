@@ -54,6 +54,29 @@ class TrigInterpolant(Interpolant):
         return torch.sin(0.5 * PI * t)
 
 
+class _GaussianBridgeInterpolant(Interpolant):
+    def __init__(self, sigma: float, *, sigma_min: float = 0.01) -> None:
+        for name, value in (("sigma", sigma), ("sigma_min", sigma_min)):
+            if not (math.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be a finite non-negative float, found {value}.")
+        self.sigma = sigma
+        self.sigma_min = sigma_min
+
+    def compute_alpha_t(self, t: torch.Tensor) -> torch.Tensor:
+        # Squaring a small terminal scale underflows in float16, so compute in float32.
+        low = t.dtype == torch.float16
+        time = t.float() if low else t
+        scale = 1 - time + self.sigma_min * time
+        if self.sigma > 0:
+            variance = scale.square() + self.sigma**2 * time * (1 - time)
+            zero = variance == 0
+            scale = torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, variance)))
+        return scale.to(t.dtype) if low else scale
+
+    def compute_beta_t(self, t: torch.Tensor) -> torch.Tensor:
+        return t
+
+
 class PathNoise(abc.ABC):
     r"""Scale :math:`\sigma_t` of the noise :math:`\sigma_t \boldsymbol{\epsilon}` added to an affine path."""
 

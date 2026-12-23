@@ -3,11 +3,18 @@ from collections.abc import Callable
 
 import torch
 
+from sckitflow._samplers import IsotropicGaussianNoiseSamplerConfig
 from sckitflow.core._utils import broadcast_to_target_shape
-from sckitflow.core.probability_paths._interpolants import Interpolant, PathNoise, _EncDecInterpolant, _SineNoise
-from sckitflow.core.probability_paths._starts import Start
+from sckitflow.core.probability_paths._interpolants import (
+    Interpolant,
+    PathNoise,
+    _EncDecInterpolant,
+    _GaussianBridgeInterpolant,
+    _SineNoise,
+)
+from sckitflow.core.probability_paths._starts import NoiseStart, Start
 
-__all__ = ["ProbabilityPath", "AffinePath", "EncDecPath"]
+__all__ = ["ProbabilityPath", "AffinePath", "EncDecPath", "GaussianBridgePath"]
 
 
 class ProbabilityPath(abc.ABC):
@@ -118,3 +125,26 @@ class EncDecPath(AffinePath):
 
     def __init__(self, sigma: float, *, start: Start) -> None:
         super().__init__(_EncDecInterpolant(), _SineNoise(sigma), start=start)
+
+
+class GaussianBridgePath(AffinePath):
+    r"""Noisy bridge from standard normal noise to the target, with the bridge noise folded into the start.
+
+    .. math::
+
+        \alpha_t = \sqrt{(1 - t + \sigma_{\min} t)^2 + \sigma^2 t (1 - t)},
+        \qquad
+        \beta_t = t.
+
+    It always starts from :math:`\boldsymbol{x}_0 \sim \mathcal{N}(0, I)`. When :math:`\boldsymbol{x}_0` is
+    independent of the target, :math:`\boldsymbol{x}_t` has the law of the noisy Brownian bridge from Antipov et al.
+    (2026), Table 3, from one Gaussian draw instead of two, which lowers the variance of the velocity target. Noise
+    paired with the target by matched training breaks that independence: the flow keeps its endpoints but follows
+    another path. With ``sigma_min > 0`` the path ends at the smoothed target
+    :math:`\boldsymbol{x}_1 + \sigma_{\min} \boldsymbol{x}_0` with a finite slope; with ``sigma_min = 0`` and
+    positive ``sigma`` the slope diverges as :math:`t \to 1` and is set to zero at :math:`t = 1`.
+    """
+
+    def __init__(self, sigma: float, *, sigma_min: float = 0.01) -> None:
+        start = NoiseStart(IsotropicGaussianNoiseSamplerConfig().build())
+        super().__init__(_GaussianBridgeInterpolant(sigma, sigma_min=sigma_min), start=start)

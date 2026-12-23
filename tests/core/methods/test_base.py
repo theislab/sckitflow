@@ -23,7 +23,7 @@ from sckitflow.core.methods._base import (
     _placement_of,
 )
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
-from sckitflow.core.probability_paths import AffinePath, AffinePathConfig, BridgeNoiseConfig, LinearSchedule
+from sckitflow.core.probability_paths import AffinePath, AffinePathConfig, BridgeNoiseConfig, LinearInterpolant
 from sckitflow.data._dims import DataDimensions
 
 
@@ -145,7 +145,7 @@ def test_flow_method_defaults(module, dims):
 def test_flow_method_default_path_is_noiseless_linear(module, dims, generate_from_noise):
     method = AbstractFlowMethod(module, CFMTrainingConfig(generate_from_noise=generate_from_noise), dims=dims)
     path = method.probability_path
-    assert type(path.schedule) is LinearSchedule and path.noise is None
+    assert type(path.interpolant) is LinearInterpolant and path.noise is None
 
 
 def test_flow_method_custom_values(module, dims):
@@ -212,7 +212,7 @@ def test_config_rejects_raw_callable_sampler():
 def test_config_rejects_live_probability_path():
     """Live ``ProbabilityPath`` instances are rejected; only configs are accepted."""
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(probability_path=AffinePath(LinearSchedule()))
+        CFMTrainingConfig(probability_path=AffinePath(LinearInterpolant()))
 
 
 def test_config_rejects_swapped_samplers():

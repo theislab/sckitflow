@@ -8,10 +8,10 @@ from sckitflow.core.probability_paths import (
     BridgeNoiseConfig,
     EncDecPath,
     EncDecPathConfig,
-    LinearSchedule,
+    LinearInterpolant,
     PathConfig,
-    TrigSchedule,
-    TrigScheduleConfig,
+    TrigInterpolant,
+    TrigInterpolantConfig,
 )
 
 
@@ -21,12 +21,12 @@ from sckitflow.core.probability_paths import (
         (
             AffinePathConfig(),
             "sckitflow.path.affine",
-            lambda p: type(p) is AffinePath and type(p.schedule) is LinearSchedule and p.noise is None,
+            lambda p: type(p) is AffinePath and type(p.interpolant) is LinearInterpolant and p.noise is None,
         ),
         (
-            AffinePathConfig(schedule=TrigScheduleConfig(), noise=BridgeNoiseConfig(sigma=2.5)),
+            AffinePathConfig(interpolant=TrigInterpolantConfig(), noise=BridgeNoiseConfig(sigma=2.5)),
             "sckitflow.path.affine",
-            lambda p: type(p.schedule) is TrigSchedule and type(p.noise) is BridgeNoise and p.noise.sigma == 2.5,
+            lambda p: type(p.interpolant) is TrigInterpolant and type(p.noise) is BridgeNoise and p.noise.sigma == 2.5,
         ),
         (
             EncDecPathConfig(sigma=0.5),

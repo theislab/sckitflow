@@ -6,18 +6,18 @@ import torch
 from sckitflow._constants import PI
 
 __all__ = [
-    "Schedule",
-    "LinearSchedule",
-    "TrigSchedule",
+    "Interpolant",
+    "LinearInterpolant",
+    "TrigInterpolant",
     "PathNoise",
     "BridgeNoise",
 ]
 
 
-class Schedule(abc.ABC):
+class Interpolant(abc.ABC):
     r"""Interpolation coefficients :math:`\alpha_t` and :math:`\beta_t` of :math:`\alpha_t \boldsymbol{x}_0 + \beta_t \boldsymbol{x}_1`.
 
-    :class:`~sckitflow.core.probability_paths.AffinePath` differentiates them, so a schedule only defines them.
+    :class:`~sckitflow.core.probability_paths.AffinePath` differentiates them, so an interpolant only defines them.
     """
 
     @abc.abstractmethod
@@ -29,7 +29,7 @@ class Schedule(abc.ABC):
         r"""Returns the coefficient :math:`\beta_t` of the final sample."""
 
 
-class LinearSchedule(Schedule):
+class LinearInterpolant(Interpolant):
     r"""Linear interpolation :math:`\alpha_t = 1 - t`, :math:`\beta_t = t`."""
 
     def compute_alpha_t(self, t: torch.Tensor) -> torch.Tensor:
@@ -39,7 +39,7 @@ class LinearSchedule(Schedule):
         return t
 
 
-class TrigSchedule(Schedule):
+class TrigInterpolant(Interpolant):
     r"""Trigonometric interpolation :math:`\alpha_t = \cos(\tfrac{\pi}{2} t)`, :math:`\beta_t = \sin(\tfrac{\pi}{2} t)`.
 
     With independent unit-variance endpoints, :math:`\alpha_t^2 + \beta_t^2 = 1` keeps the variance constant
@@ -82,7 +82,7 @@ class BridgeNoise(PathNoise):
         return self.sigma * torch.where(zero, 0.0, torch.sqrt(torch.where(zero, 1.0, variance)))
 
 
-class _EncDecSchedule(Schedule):
+class _EncDecInterpolant(Interpolant):
     def compute_alpha_t(self, t: torch.Tensor) -> torch.Tensor:
         return torch.where(t <= 0.5, torch.cos(PI * t) ** 2, torch.zeros_like(t))
 

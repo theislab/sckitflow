@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from sckitflow.core.probability_paths import AffinePath, BridgeNoise, EncDecPath, LinearSchedule, TrigSchedule
+from sckitflow.core.probability_paths import AffinePath, BridgeNoise, EncDecPath, LinearInterpolant, TrigInterpolant
 
 _R = math.sqrt(0.5)
 T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
@@ -12,13 +12,13 @@ T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
 @pytest.mark.parametrize(
     ("fn", "expected"),
     [
-        (LinearSchedule().compute_alpha_t, [1.0, 0.75, 0.5, 0.25, 0.0]),
-        (LinearSchedule().compute_beta_t, [0.0, 0.25, 0.5, 0.75, 1.0]),
-        (TrigSchedule().compute_alpha_t, [1.0, math.cos(math.pi / 8), _R, math.sin(math.pi / 8), 0.0]),
-        (TrigSchedule().compute_beta_t, [0.0, math.sin(math.pi / 8), _R, math.cos(math.pi / 8), 1.0]),
+        (LinearInterpolant().compute_alpha_t, [1.0, 0.75, 0.5, 0.25, 0.0]),
+        (LinearInterpolant().compute_beta_t, [0.0, 0.25, 0.5, 0.75, 1.0]),
+        (TrigInterpolant().compute_alpha_t, [1.0, math.cos(math.pi / 8), _R, math.sin(math.pi / 8), 0.0]),
+        (TrigInterpolant().compute_beta_t, [0.0, math.sin(math.pi / 8), _R, math.cos(math.pi / 8), 1.0]),
         (BridgeNoise(2.0).compute_sigma_t, [0.0, math.sqrt(3) / 2, 1.0, math.sqrt(3) / 2, 0.0]),
-        (EncDecPath(2.0).schedule.compute_alpha_t, [1.0, 0.5, 0.0, 0.0, 0.0]),
-        (EncDecPath(2.0).schedule.compute_beta_t, [0.0, 0.0, 0.0, 0.5, 1.0]),
+        (EncDecPath(2.0).interpolant.compute_alpha_t, [1.0, 0.5, 0.0, 0.0, 0.0]),
+        (EncDecPath(2.0).interpolant.compute_beta_t, [0.0, 0.0, 0.0, 0.5, 1.0]),
         (EncDecPath(2.0).noise.compute_sigma_t, [0.0, 1.0, 2.0, 1.0, 0.0]),
     ],
     ids=["linear-a", "linear-b", "trig-a", "trig-b", "bridge-noise", "enc_dec-a", "enc_dec-b", "enc_dec-sigma"],
@@ -28,7 +28,7 @@ def test_coefficients(fn, expected) -> None:
 
 
 def test_trig_preserves_unit_norm() -> None:
-    s = TrigSchedule()
+    s = TrigInterpolant()
     t = torch.linspace(0, 1, 11, dtype=torch.float64)
     torch.testing.assert_close(s.compute_alpha_t(t) ** 2 + s.compute_beta_t(t) ** 2, torch.ones_like(t))
 
@@ -42,8 +42,8 @@ def test_invalid_sigma_raises(make, sigma) -> None:
 
 # t, dot alpha_t and dot beta_t.
 _DOTS = [
-    (AffinePath(LinearSchedule()), [0.2, 0.9], [-1.0, -1.0], [1.0, 1.0]),
-    (AffinePath(TrigSchedule()), [0.0, 1.0], [0.0, -math.pi / 2], [math.pi / 2, 0.0]),
+    (AffinePath(LinearInterpolant()), [0.2, 0.9], [-1.0, -1.0], [1.0, 1.0]),
+    (AffinePath(TrigInterpolant()), [0.0, 1.0], [0.0, -math.pi / 2], [math.pi / 2, 0.0]),
     (EncDecPath(1.0), [0.25, 0.75], [-math.pi, 0.0], [0.0, math.pi]),
 ]
 

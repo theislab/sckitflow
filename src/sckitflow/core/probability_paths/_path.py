@@ -4,7 +4,7 @@ from collections.abc import Callable
 import torch
 
 from sckitflow.core._utils import broadcast_to_target_shape
-from sckitflow.core.probability_paths._schedules import PathNoise, Schedule, _EncDecSchedule, _SineNoise
+from sckitflow.core.probability_paths._interpolants import Interpolant, PathNoise, _EncDecInterpolant, _SineNoise
 
 __all__ = ["ProbabilityPath", "AffinePath", "EncDecPath"]
 
@@ -31,7 +31,7 @@ class ProbabilityPath(abc.ABC):
 
 
 class AffinePath(ProbabilityPath):
-    r"""Path of a schedule, with optional noise.
+    r"""Path of an interpolant, with optional noise.
 
     .. math::
 
@@ -46,20 +46,20 @@ class AffinePath(ProbabilityPath):
     with :math:`\boldsymbol{\epsilon} \sim \mathcal{N}(0, I)`. Without ``noise`` the last terms are dropped and
     nothing is drawn. The time derivatives come from autograd.
 
-    :param schedule: The coefficients :math:`\alpha_t` and :math:`\beta_t`.
+    :param interpolant: The coefficients :math:`\alpha_t` and :math:`\beta_t`.
 
     :param noise: The scale :math:`\sigma_t`, or ``None`` for no noise.
     """
 
-    def __init__(self, schedule: Schedule, noise: PathNoise | None = None) -> None:
-        self.schedule = schedule
+    def __init__(self, interpolant: Interpolant, noise: PathNoise | None = None) -> None:
+        self.interpolant = interpolant
         self.noise = noise
 
     def sample(
         self, t: torch.Tensor, x0: torch.Tensor, x1: torch.Tensor, *, generator: torch.Generator
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        alpha, dalpha = self._value_and_dot(self.schedule.compute_alpha_t, t, x0.shape)
-        beta, dbeta = self._value_and_dot(self.schedule.compute_beta_t, t, x0.shape)
+        alpha, dalpha = self._value_and_dot(self.interpolant.compute_alpha_t, t, x0.shape)
+        beta, dbeta = self._value_and_dot(self.interpolant.compute_beta_t, t, x0.shape)
         xt, ut = alpha * x0 + beta * x1, dalpha * x0 + dbeta * x1
         if self.noise is None:
             return xt, ut
@@ -90,4 +90,4 @@ class EncDecPath(AffinePath):
     """
 
     def __init__(self, sigma: float) -> None:
-        super().__init__(_EncDecSchedule(), _SineNoise(sigma))
+        super().__init__(_EncDecInterpolant(), _SineNoise(sigma))

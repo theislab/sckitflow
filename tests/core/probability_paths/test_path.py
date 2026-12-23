@@ -5,14 +5,14 @@ from sckitflow.core.probability_paths import (
     AffinePath,
     BridgeNoise,
     EncDecPath,
-    LinearSchedule,
+    LinearInterpolant,
     PathNoise,
-    TrigSchedule,
+    TrigInterpolant,
 )
 
 ALL = [
-    AffinePath(LinearSchedule()),
-    AffinePath(TrigSchedule(), BridgeNoise(1.0)),
+    AffinePath(LinearInterpolant()),
+    AffinePath(TrigInterpolant(), BridgeNoise(1.0)),
     EncDecPath(1.0),
 ]
 _IDS = ["linear", "trig-bridge", "enc_dec"]
@@ -37,14 +37,14 @@ X1 = torch.tensor([[3.0, 1.0], [-2.0, 4.0]], dtype=torch.float64)
 def test_no_noise_draws_nothing() -> None:
     g = _gen()
     state = g.get_state()
-    xt, ut = AffinePath(LinearSchedule()).sample(T, X0, X1, generator=g)
+    xt, ut = AffinePath(LinearInterpolant()).sample(T, X0, X1, generator=g)
     torch.testing.assert_close(xt, (1 - T) * X0 + T * X1)
     torch.testing.assert_close(ut, X1 - X0)
     assert torch.equal(g.get_state(), state)
 
 
 def test_noise_is_standard_normal_from_generator() -> None:
-    xt, ut = AffinePath(LinearSchedule(), _Quadratic()).sample(T, X0, X1, generator=_gen())
+    xt, ut = AffinePath(LinearInterpolant(), _Quadratic()).sample(T, X0, X1, generator=_gen())
     eps = torch.randn(X1.shape, generator=_gen(), dtype=torch.float64)
     torch.testing.assert_close(xt, (1 - T) * X0 + T * X1 + 2 * T * (1 - T) * eps)
     torch.testing.assert_close(ut, X1 - X0 + 2 * (1 - 2 * T) * eps)

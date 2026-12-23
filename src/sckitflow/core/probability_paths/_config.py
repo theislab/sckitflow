@@ -5,43 +5,49 @@ from abc import abstractmethod
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field
 
+from sckitflow.core.probability_paths._interpolants import (
+    BridgeNoise,
+    Interpolant,
+    LinearInterpolant,
+    PathNoise,
+    TrigInterpolant,
+)
 from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, ProbabilityPath
-from sckitflow.core.probability_paths._schedules import BridgeNoise, LinearSchedule, PathNoise, Schedule, TrigSchedule
 
 __all__ = [
     "PathConfig",
     "AffinePathConfig",
     "EncDecPathConfig",
-    "ScheduleConfig",
-    "LinearScheduleConfig",
-    "TrigScheduleConfig",
+    "InterpolantConfig",
+    "LinearInterpolantConfig",
+    "TrigInterpolantConfig",
     "PathNoiseConfig",
     "BridgeNoiseConfig",
 ]
 
 
-class ScheduleConfig(ComponentConfig):
-    """Family base for interpolation schedules, registered under ``sckitflow.schedule.*``."""
+class InterpolantConfig(ComponentConfig):
+    """Family base for interpolants, registered under ``sckitflow.interpolant.*``."""
 
     @abstractmethod
-    def build(self) -> Schedule:
-        """Build the configured schedule."""
+    def build(self) -> Interpolant:
+        """Build the configured interpolant."""
 
 
-@component("sckitflow.schedule.linear")
-class LinearScheduleConfig(ScheduleConfig):
-    """Config for :class:`~sckitflow.core.probability_paths.LinearSchedule`."""
+@component("sckitflow.interpolant.linear")
+class LinearInterpolantConfig(InterpolantConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.LinearInterpolant`."""
 
-    def build(self) -> LinearSchedule:
-        return LinearSchedule()
+    def build(self) -> LinearInterpolant:
+        return LinearInterpolant()
 
 
-@component("sckitflow.schedule.trig")
-class TrigScheduleConfig(ScheduleConfig):
-    """Config for :class:`~sckitflow.core.probability_paths.TrigSchedule`."""
+@component("sckitflow.interpolant.trig")
+class TrigInterpolantConfig(InterpolantConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.TrigInterpolant`."""
 
-    def build(self) -> TrigSchedule:
-        return TrigSchedule()
+    def build(self) -> TrigInterpolant:
+        return TrigInterpolant()
 
 
 class PathNoiseConfig(ComponentConfig):
@@ -74,11 +80,11 @@ class PathConfig(ComponentConfig):
 class AffinePathConfig(PathConfig):
     """Config for :class:`~sckitflow.core.probability_paths.AffinePath`. The default interpolates linearly without noise."""
 
-    schedule: ScheduleConfig = LinearScheduleConfig()
+    interpolant: InterpolantConfig = LinearInterpolantConfig()
     noise: PathNoiseConfig | None = None
 
     def build(self) -> AffinePath:
-        return AffinePath(self.schedule.build(), None if self.noise is None else self.noise.build())
+        return AffinePath(self.interpolant.build(), None if self.noise is None else self.noise.build())
 
 
 @component("sckitflow.path.enc_dec")

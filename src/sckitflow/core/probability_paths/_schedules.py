@@ -117,5 +117,4 @@ class EncDecSchedule(Schedule):
         return torch.where(t > 0.5, torch.cos(PI * t) ** 2, torch.zeros_like(t))
 
     def compute_sigma_t(self, t: torch.Tensor) -> torch.Tensor:
-        # sin²(πt) = sin²(π(1-t)), so both anchors evaluate sin(0) exactly.
-        return self.sigma * torch.sin(PI * torch.where(t <= 0.5, t, 1 - t)) ** 2
+        return self.sigma * torch.sin(PI * t) ** 2

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Added
 
+- `GaussianBridgePathConfig(sigma=..., sigma_min=0.01)` (`sckitflow.path.gaussian_bridge`): a fixed path that always starts from standard normal noise, where it has the law of the noisy Brownian bridge with one Gaussian draw. It cannot start from a source cell. Set `sigma_min=0` for the exact target.
 - `Model.predict` generates individual draws from input cells and requested conditions, with optional velocity guidance for inverse problems. It runs on the model's device.
 - `ODEInference.predict` takes `n_samples`, `n_obs` and `velocity_transform` per call.
 - `DataManager.get_condition_tables` returns the `.uns` encoding tables the conditions read.

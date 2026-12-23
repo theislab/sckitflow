@@ -14,13 +14,14 @@ from sckitflow.core.probability_paths._interpolants import (
     PathNoise,
     TrigInterpolant,
 )
-from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, ProbabilityPath
+from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, GaussianBridgePath, ProbabilityPath
 from sckitflow.core.probability_paths._starts import NoiseStart, SourceStart, Start
 
 __all__ = [
     "PathConfig",
     "AffinePathConfig",
     "EncDecPathConfig",
+    "GaussianBridgePathConfig",
     "InterpolantConfig",
     "LinearInterpolantConfig",
     "TrigInterpolantConfig",
@@ -143,3 +144,14 @@ class EncDecPathConfig(PathConfig):
 
     def build(self) -> EncDecPath:
         return EncDecPath(self.sigma, start=self.start.build())
+
+
+@component("sckitflow.path.gaussian_bridge")
+class GaussianBridgePathConfig(PathConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.GaussianBridgePath`. It always starts from noise."""
+
+    sigma: float = Field(ge=0)
+    sigma_min: float = Field(default=0.01, ge=0)
+
+    def build(self) -> GaussianBridgePath:
+        return GaussianBridgePath(self.sigma, sigma_min=self.sigma_min)

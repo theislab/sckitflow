@@ -22,6 +22,7 @@ from sckitflow.core.probability_paths import (
     AffinePathConfig,
     BridgeNoiseConfig,
     ConstantNoiseConfig,
+    GaussianBridgePathConfig,
     NoiseStartConfig,
     SourceStartConfig,
 )
@@ -285,3 +286,23 @@ def test_source_start_must_match_the_requested_shape():
     flow = FlowConfig(source_role="start", path=AffinePathConfig(start=SourceStartConfig())).build()
     with pytest.raises(ValueError, match="Expected source of shape"):
         flow.path.start.sample(torch.zeros(2, 2), (3, 2), generator=None, device=None, dtype=torch.float32)
+
+
+def test_gaussian_bridge_flow():
+    path = GaussianBridgePathConfig(sigma=0.25)
+    with pytest.raises(ValueError, match="SourceStartConfig"):
+        FlowConfig(source_role="start", path=path)
+    cfg = unpaired("none").model_copy(update={"flow": FlowConfig(source_role="none", path=path)})
+    model = ModelConfig.from_spec(cfg.to_spec()).build(cells())
+    assert model.spec.flow.path == path
+    batch = {
+        "source_state": None,
+        "target_state": torch.ones(8, 2),
+        "target_condition_data": None,
+        "target_group_data": None,
+    }
+    loss, _ = model.training_method.compute_loss(batch, generator=torch.Generator())
+    loss.backward()
+    assert torch.isfinite(loss)
+    assert all(torch.isfinite(p.grad).all() for p in model.module.parameters())
+    assert np.isfinite(model.predict(n_samples=3).X).all()

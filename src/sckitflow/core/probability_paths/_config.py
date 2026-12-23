@@ -3,87 +3,143 @@ from __future__ import annotations
 from abc import abstractmethod
 
 from modelbinder.registry import ComponentConfig, component
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from sckitflow._samplers import NoiseSamplerConfig
-from sckitflow.core.probability_paths._base import BasePath
-from sckitflow.core.probability_paths._probability_paths import (
-    EncDecPath,
-    LinearPath,
-    TrigPath,
+from sckitflow._samplers import IsotropicGaussianNoiseSamplerConfig, NoiseSamplerConfig
+from sckitflow.core.probability_paths._interpolants import (
+    BridgeNoise,
+    ConstantNoise,
+    Interpolant,
+    LinearInterpolant,
+    PathNoise,
+    TrigInterpolant,
 )
+from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, ProbabilityPath
+from sckitflow.core.probability_paths._starts import NoiseStart, SourceStart, Start
 
 __all__ = [
     "PathConfig",
-    "LinearPathConfig",
-    "TrigPathConfig",
+    "AffinePathConfig",
     "EncDecPathConfig",
+    "InterpolantConfig",
+    "LinearInterpolantConfig",
+    "TrigInterpolantConfig",
+    "PathNoiseConfig",
+    "BridgeNoiseConfig",
+    "ConstantNoiseConfig",
+    "StartConfig",
+    "SourceStartConfig",
+    "NoiseStartConfig",
 ]
 
 
-class PathConfig(ComponentConfig):
-    r"""Family base for probability path configurations.
-
-    Holds the parameters shared by every probability path — the noise strength :math:`\sigma` and an optional
-    noise-sampler configuration. Each member builds its own path.
-
-    Concrete members are registered under ``sckitflow.probability_path.*`` keys through :func:`modelbinder.registry.component`. A
-    :class:`PathConfig` on its own is a *family base* and is rejected at construction time; instantiate a
-    concrete member instead.
-
-    :param sigma: Finite non-negative scalar noise strength of the path, scaling its standard deviation
-        :math:`\sigma_t`.
-
-    :param sampler_cfg: Noise-sampler configuration. Required when ``sigma > 0``.
-    """
-
-    sigma: float = Field(default=0.0, ge=0)
-    sampler_cfg: NoiseSamplerConfig | None = None
-
-    @model_validator(mode="after")
-    def _noise_needs_sampler(self) -> PathConfig:
-        if self.sigma > 0 and self.sampler_cfg is None:
-            raise ValueError("Positive sigma requires a sampler_cfg.")
-        return self
+class InterpolantConfig(ComponentConfig):
+    """Family base for interpolants, registered under ``sckitflow.interpolant.*``."""
 
     @abstractmethod
-    def build(self) -> BasePath:
-        r"""Builds the probability path described by this config."""
+    def build(self) -> Interpolant:
+        """Build the configured interpolant."""
 
 
-@component("sckitflow.probability_path.linear")
-class LinearPathConfig(PathConfig):
-    r"""Config for :class:`~sckitflow.core.probability_paths.LinearPath`.
+@component("sckitflow.interpolant.linear")
+class LinearInterpolantConfig(InterpolantConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.LinearInterpolant`."""
 
-    Registered under ``sckitflow.probability_path.linear``. The built path interpolates linearly between
-    :math:`\boldsymbol{x}_0` and :math:`\boldsymbol{x}_1` with a :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
-    """
-
-    def build(self) -> LinearPath:
-        return LinearPath(self.sigma, sampler_cfg=self.sampler_cfg)
+    def build(self) -> LinearInterpolant:
+        return LinearInterpolant()
 
 
-@component("sckitflow.probability_path.trig")
-class TrigPathConfig(PathConfig):
-    r"""Config for :class:`~sckitflow.core.probability_paths.TrigPath`.
+@component("sckitflow.interpolant.trig")
+class TrigInterpolantConfig(InterpolantConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.TrigInterpolant`."""
 
-    Registered under ``sckitflow.probability_path.trig``. The built path uses :math:`\cos`/:math:`\sin` interpolation with a
-    :math:`\sigma \sqrt{t (1 - t)}` noise schedule.
-    """
-
-    def build(self) -> TrigPath:
-        return TrigPath(self.sigma, sampler_cfg=self.sampler_cfg)
+    def build(self) -> TrigInterpolant:
+        return TrigInterpolant()
 
 
-@component("sckitflow.probability_path.enc_dec")
-class EncDecPathConfig(PathConfig):
-    r"""Config for :class:`~sckitflow.core.probability_paths.EncDecPath`.
+class PathNoiseConfig(ComponentConfig):
+    """Family base for the noise of an affine path, registered under ``sckitflow.path_noise.*``."""
 
-    Registered under ``sckitflow.probability_path.enc_dec``. The built path uses the piecewise :math:`\cos^2(\pi t)`
-    encoder/decoder schedule with a :math:`\sigma \sin^2(\pi t)` noise profile. ``sigma`` must be positive.
-    """
+    @abstractmethod
+    def build(self) -> PathNoise:
+        """Build the configured noise."""
+
+
+@component("sckitflow.path_noise.bridge")
+class BridgeNoiseConfig(PathNoiseConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.BridgeNoise`."""
 
     sigma: float = Field(gt=0)
 
+    def build(self) -> BridgeNoise:
+        return BridgeNoise(self.sigma)
+
+
+@component("sckitflow.path_noise.constant")
+class ConstantNoiseConfig(PathNoiseConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.ConstantNoise`."""
+
+    sigma: float = Field(gt=0)
+
+    def build(self) -> ConstantNoise:
+        return ConstantNoise(self.sigma)
+
+
+class StartConfig(ComponentConfig):
+    """Family base for where a path starts, registered under ``sckitflow.start.*``."""
+
+    @abstractmethod
+    def build(self) -> Start:
+        """Build the configured start."""
+
+
+@component("sckitflow.start.source")
+class SourceStartConfig(StartConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.SourceStart`. ``sigma=None`` starts exactly at the source cell."""
+
+    sigma: float | None = Field(default=None, gt=0)
+
+    def build(self) -> SourceStart:
+        return SourceStart(self.sigma)
+
+
+@component("sckitflow.start.noise")
+class NoiseStartConfig(StartConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.NoiseStart`."""
+
+    sampler: NoiseSamplerConfig = IsotropicGaussianNoiseSamplerConfig()
+
+    def build(self) -> NoiseStart:
+        return NoiseStart(self.sampler.build())
+
+
+class PathConfig(ComponentConfig):
+    """Family base for probability paths, registered under ``sckitflow.path.*``."""
+
+    @abstractmethod
+    def build(self) -> ProbabilityPath:
+        """Build the configured path."""
+
+
+@component("sckitflow.path.affine")
+class AffinePathConfig(PathConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.AffinePath`. The interpolant defaults to linear."""
+
+    start: StartConfig
+    interpolant: InterpolantConfig = LinearInterpolantConfig()
+    noise: PathNoiseConfig | None = None
+
+    def build(self) -> AffinePath:
+        noise = None if self.noise is None else self.noise.build()
+        return AffinePath(self.interpolant.build(), noise, start=self.start.build())
+
+
+@component("sckitflow.path.enc_dec")
+class EncDecPathConfig(PathConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.EncDecPath`."""
+
+    sigma: float = Field(gt=0)
+    start: StartConfig
+
     def build(self) -> EncDecPath:
-        return EncDecPath(self.sigma, sampler_cfg=self.sampler_cfg)
+        return EncDecPath(self.sigma, start=self.start.build())

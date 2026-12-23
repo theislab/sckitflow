@@ -12,9 +12,10 @@ from anndata.acc import A
 
 from sckitflow._predict import predict_adata, predictions_to_adata
 from sckitflow.core._types import PredictionData
-from sckitflow.core.methods import CFMTraining, ODEInference, ODEInferenceConfig
+from sckitflow.core.methods import CFMTraining, CFMTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, NeuralVelocity, NeuralVelocityConfig
 from sckitflow.core.nn.blocks._time_features import TorchCFMTimeFeaturesConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStartConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._dims import DataDimensions
 from sckitflow.data._group_encoders import OneHotEncoderConfig
@@ -96,13 +97,18 @@ def _trainer(max_steps: int = 3, **kwargs) -> pl.Trainer:
     )
 
 
-def _inference(module: torch.nn.Module, dims: DataDimensions) -> ODEInference:
-    return ODEInference(module, ODEInferenceConfig(n_steps=2), dims=dims)
+NOISE = AffinePathConfig(start=NoiseStartConfig())
+SOURCE = AffinePathConfig(start=SourceStartConfig())
+CFM = CFMTrainingConfig(probability_path=NOISE)
+
+
+def _inference(module: torch.nn.Module, dims: DataDimensions, path: AffinePathConfig = NOISE) -> ODEInference:
+    return ODEInference(module, ODEInferenceConfig(n_steps=2, probability_path=path), dims=dims)
 
 
 def _fit(module: torch.nn.Module, dims: DataDimensions, seed: int) -> dict[str, torch.Tensor]:
     plan = TrainingPlan(
-        CFMTraining(module, dims=dims),
+        CFMTraining(module, CFM, dims=dims),
         torch.optim.SGD(module.parameters(), lr=0.1),
         seed=seed,
     )
@@ -113,7 +119,7 @@ def _fit(module: torch.nn.Module, dims: DataDimensions, seed: int) -> dict[str, 
 def test_fit_logs_loss_and_updates_weights(dims):
     module = _module()
     before = copy.deepcopy(module.state_dict())
-    plan = TrainingPlan(CFMTraining(module, dims=dims), torch.optim.SGD(module.parameters(), lr=0.1))
+    plan = TrainingPlan(CFMTraining(module, CFM, dims=dims), torch.optim.SGD(module.parameters(), lr=0.1))
     trainer = _trainer(limit_val_batches=0)
     trainer.fit(plan, datamodule=_datamodule(_adata(), split_by="split"))
 
@@ -125,7 +131,7 @@ def test_fit_logs_loss_and_updates_weights(dims):
 def _validate(val_names: tuple[str, ...], dims: DataDimensions) -> dict[str, torch.Tensor]:
     module = _module()
     plan = TrainingPlan(
-        CFMTraining(module, dims=dims),
+        CFMTraining(module, CFM, dims=dims),
         torch.optim.SGD(module.parameters(), lr=0.1),
         inference_method=_inference(module, dims),
         metrics={"mse": torchmetrics.MeanSquaredError()},
@@ -150,7 +156,7 @@ def test_validation_logs_one_metric_per_val_name(dims):
 def test_validation_without_inference_logs_nothing(dims):
     module = _module()
     plan = TrainingPlan(
-        CFMTraining(module, dims=dims),
+        CFMTraining(module, CFM, dims=dims),
         torch.optim.SGD(module.parameters()),
         metrics={"mse": torchmetrics.MeanSquaredError()},
     )
@@ -162,16 +168,16 @@ def test_validation_without_inference_logs_nothing(dims):
 def test_configure_optimizers(dims):
     module = _module()
     optimizer = torch.optim.SGD(module.parameters(), lr=0.1)
-    assert TrainingPlan(CFMTraining(module, dims=dims), optimizer).configure_optimizers() is optimizer
+    assert TrainingPlan(CFMTraining(module, CFM, dims=dims), optimizer).configure_optimizers() is optimizer
 
     scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
     config = TrainingPlan(
-        CFMTraining(module, dims=dims), optimizer, lr_scheduler=scheduler, lr_scheduler_interval="epoch"
+        CFMTraining(module, CFM, dims=dims), optimizer, lr_scheduler=scheduler, lr_scheduler_interval="epoch"
     ).configure_optimizers()
     assert config == {"optimizer": optimizer, "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"}}
 
     with pytest.raises(ValueError, match="without an optimizer"):
-        TrainingPlan(CFMTraining(module, dims=dims)).configure_optimizers()
+        TrainingPlan(CFMTraining(module, CFM, dims=dims)).configure_optimizers()
 
 
 def test_same_seed_same_weights(dims):
@@ -196,7 +202,7 @@ def test_predict_adata_unconditional(batch_size, override, monkeypatch):
     """No groups or conditions: one group of every cell, generated from noise, one row per sample."""
     adata = AnnData(np.random.default_rng(0).standard_normal((20, 2)).astype(np.float32))
     dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep=A.X).build(), batch_size=8)
-    config = ODEInferenceConfig(generate_from_noise=True, n_samples=3, n_steps=2, return_trajectory=True)
+    config = ODEInferenceConfig(probability_path=NOISE, n_samples=3, n_steps=2, return_trajectory=True)
     inference = ODEInference(_module(), config, dims=dmod.data_dims)
     sizes = []
     forward = inference.module.forward
@@ -236,7 +242,7 @@ def test_predict_adata_unconditional(batch_size, override, monkeypatch):
 def test_predict_adata_standalone_edge_cases(n_samples, latent, kwargs, expected):
     adata = AnnData(np.zeros((20, 2), dtype=np.float32))
     dmod = FlowDataModule.from_adata(adata, DataManagerConfig(target_sample_rep=A.X).build(), batch_size=8)
-    config = ODEInferenceConfig(n_samples=n_samples, n_steps=2)
+    config = ODEInferenceConfig(probability_path=NOISE, n_samples=n_samples, n_steps=2)
     inference = ODEInference(_module(), config, dims=dmod.data_dims, latent=latent)
 
     def run():
@@ -308,7 +314,9 @@ def test_checkpoint_restores_datamodule(tmp_path, dims):
     dmod = _datamodule(adata, split_by="split")
     module = _module()
     trainer = _trainer(max_steps=1, limit_val_batches=0)
-    trainer.fit(TrainingPlan(CFMTraining(module, dims=dims), torch.optim.SGD(module.parameters())), datamodule=dmod)
+    trainer.fit(
+        TrainingPlan(CFMTraining(module, CFM, dims=dims), torch.optim.SGD(module.parameters())), datamodule=dmod
+    )
     path = tmp_path / "run.ckpt"
     trainer.save_checkpoint(path)
 
@@ -322,7 +330,7 @@ def test_checkpoint_restores_datamodule(tmp_path, dims):
 def _train_keys(dims: DataDimensions, seed: int = 0, **trainer_kwargs) -> list[int]:
     """The torch seed of every training micro-batch."""
     module = _module()
-    method = CFMTraining(module, dims=dims)
+    method = CFMTraining(module, CFM, dims=dims)
     keys = []
     compute_loss = method.compute_loss
 
@@ -341,7 +349,7 @@ def _train_keys(dims: DataDimensions, seed: int = 0, **trainer_kwargs) -> list[i
 @pytest.mark.parametrize("fallback", [0.0, 1.0])
 def test_fallbacks_warn_once_per_epoch(dims, fallback):
     module = _module()
-    method = CFMTraining(module, dims=dims)
+    method = CFMTraining(module, CFM, dims=dims)
     compute_loss = method.compute_loss
 
     def with_fallback(batch, *, generator):
@@ -402,13 +410,15 @@ def _noise_inference(dims: DataDimensions, n_samples: int) -> ODEInference:
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)
-    return ODEInference(module, ODEInferenceConfig(generate_from_noise=True, n_samples=n_samples, n_steps=2), dims=dims)
+    return ODEInference(module, ODEInferenceConfig(probability_path=NOISE, n_samples=n_samples, n_steps=2), dims=dims)
 
 
 def test_validation_scores_every_sample(dims):
     """Distributional metrics see the samples, not their mean, whose variance shrinks by 1 / n_samples."""
     inference = _noise_inference(dims, n_samples=16)
-    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference, metrics={"spy": _Spy()})
+    plan = TrainingPlan(
+        CFMTraining(inference.module, CFM, dims=dims), inference_method=inference, metrics={"spy": _Spy()}
+    )
     dmod = _datamodule(_adata(), split_by="split")
     dmod.setup("fit")
     batch = next(iter(dmod.val_dataloader()[0]))
@@ -422,7 +432,9 @@ def test_validation_scores_every_sample(dims):
 @pytest.mark.parametrize("n_samples", [None, 1])
 def test_predict_adata_one_sample_unchanged(paired, dims, n_samples):
     dmod, adata = paired
-    inference = ODEInference(_module(), ODEInferenceConfig(n_steps=2, n_samples=n_samples), dims=dims)
+    inference = ODEInference(
+        _module(), ODEInferenceConfig(probability_path=SOURCE, n_steps=2, n_samples=n_samples), dims=dims
+    )
     samples = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
     mean = predict_adata(dmod.dm, dmod.data_dims, inference, adata, aggregate="mean")
     assert samples.n_obs == mean.n_obs == 30
@@ -455,7 +467,7 @@ def test_predict_adata_aggregate(paired, dims):
 def test_predict_adata_batched_matches_unbatched(paired, dims, batch_size):
     """Flowing from controls with the ODE draws no noise, so splitting each group of five into batches changes nothing."""
     dmod, adata = paired
-    inference = _inference(_module(), dims)
+    inference = _inference(_module(), dims, SOURCE)
     whole = predict_adata(dmod.dm, dmod.data_dims, inference, adata)
     batched = predict_adata(dmod.dm, dmod.data_dims, inference, adata, batch_size=batch_size)
     pd.testing.assert_frame_equal(batched.obs, whole.obs)
@@ -484,7 +496,7 @@ def test_predict_adata_names_source_cells(dims, batch_size):
     module = _module()
     for p in module.parameters():
         torch.nn.init.zeros_(p)
-    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(module, dims), adata, batch_size=batch_size)
+    pred = predict_adata(dmod.dm, dmod.data_dims, _inference(module, dims, SOURCE), adata, batch_size=batch_size)
 
     np.testing.assert_allclose(pred.X, adata[pred.obs["source_obs_name"]].X, atol=1e-6)
     # each group of five tiles its cell line's two controls, in obs order
@@ -503,7 +515,7 @@ def test_validation_outputs(dims):
     dmod = _paired_validation()
     inference = _noise_inference(dims, n_samples=3)
     plan = TrainingPlan(
-        CFMTraining(inference.module, dims=dims),
+        CFMTraining(inference.module, CFM, dims=dims),
         inference_method=inference,
         metrics={"spy": _Spy()},
         val_names=dmod.val_names,
@@ -525,14 +537,14 @@ def test_validation_outputs(dims):
 
 def test_validation_skips_unused_inference(dims):
     inference = _noise_inference(dims, n_samples=1)
-    plan = TrainingPlan(CFMTraining(inference.module, dims=dims), inference_method=inference)
+    plan = TrainingPlan(CFMTraining(inference.module, CFM, dims=dims), inference_method=inference)
     assert plan.validation_step({}, 0) is None
 
 
 def test_reduced_predictions_have_no_source_index(dims):
     inference = _noise_inference(dims, n_samples=2)
     plan = TrainingPlan(
-        CFMTraining(inference.module, dims=dims),
+        CFMTraining(inference.module, CFM, dims=dims),
         inference_method=inference,
         metrics={"spy": _Spy()},
         pred_transform=lambda x: x.mean(0, keepdim=True),
@@ -552,7 +564,7 @@ def test_unconditional_group_draws_across_apis(override):
     inference = _noise_inference(dims, n_samples=5)
     kwargs = {"n_samples": override}
     plan = TrainingPlan(
-        CFMTraining(inference.module, dims=dims),
+        CFMTraining(inference.module, CFM, dims=dims),
         inference_method=inference,
         metrics={"spy": _Spy()},
         predict_kwargs=kwargs,

@@ -2,7 +2,7 @@
 
 The two structural contracts (``SupportsTraining`` / ``SupportsInference``), their config families,
 and the shared ``AbstractFlowMethod`` that stores a module, its shape spec, its probability path and
-its time / noise samplers.
+its time sampler.
 """
 
 import abc
@@ -12,17 +12,12 @@ from typing import Any, Protocol, runtime_checkable
 import torch
 from modelbinder.registry import ComponentConfig
 
-from sckitflow._samplers import (
-    IsotropicGaussianNoiseSamplerConfig,
-    NoiseSamplerConfig,
-    TimeSamplerConfig,
-    UniformTimeSamplerConfig,
-)
+from sckitflow._samplers import TimeSamplerConfig, UniformTimeSamplerConfig
 from sckitflow.core._data_utils import subscript_step_data
 from sckitflow.core._types import MatchFn, PredictionData, SamplerFn, StepData
 from sckitflow.core.coupling._coupling import degenerate_plan
-from sckitflow.core.probability_paths._base import BasePath
-from sckitflow.core.probability_paths._config import LinearPathConfig, PathConfig
+from sckitflow.core.probability_paths._config import PathConfig
+from sckitflow.core.probability_paths._path import ProbabilityPath
 from sckitflow.data._dims import DataDimensions
 
 __all__ = [
@@ -159,18 +154,12 @@ class FlowMethodConfig(ComponentConfig):
     write the spec and ``Model.from_pretrained`` rebuilds the same method from it.
     """
 
-    probability_path: PathConfig | None = None
-    """A probability-path config. ``None`` uses a noiseless ``LinearPathConfig``, which interpolates
-    linearly from the noise or the source to the target."""
+    probability_path: PathConfig
+    r"""The probability path. Its start says where :math:`\boldsymbol{x}_0` comes from: the source cell
+    (``SourceStartConfig``) or noise (``NoiseStartConfig``)."""
 
     time_sampler: TimeSamplerConfig | None = None
     """A time-sampler config. ``None`` uses ``UniformTimeSamplerConfig``."""
-
-    noise_sampler: NoiseSamplerConfig | None = None
-    """A noise-sampler config. ``None`` uses ``IsotropicGaussianNoiseSamplerConfig``."""
-
-    generate_from_noise: bool = False
-    """Interpolate from noise even when source states are present; the source is then extra conditioning."""
 
 
 class AbstractFlowMethod(AbstractMethod):
@@ -191,33 +180,23 @@ class AbstractFlowMethod(AbstractMethod):
         :param dims: The shape spec of the data the module was built for.
         """
         super().__init__(module, dims=dims)
-        self._probability_path = (config.probability_path or LinearPathConfig()).build()
+        self._probability_path = config.probability_path.build()
         self._time_sampler = (config.time_sampler or UniformTimeSamplerConfig()).build()
-        self._noise_sampler = (config.noise_sampler or IsotropicGaussianNoiseSamplerConfig()).build()
-        self._generate_from_noise = config.generate_from_noise
-        if dims.source_state_dim is not None and not self._generate_from_noise:
+        if dims.source_state_dim is not None and self._probability_path.start.from_source:
             raise ValueError(
                 f"The sources have their own state rep (`source_sample_rep`, {dims.source_state_dim} features; the "
-                f"targets' has {dims.state_dim}), so the flow cannot start from them (`generate_from_noise=False`). "
-                "Generate from noise conditioned on the encoded source instead, as GENOT does: set "
-                "`generate_from_noise=True` and give the velocity field a source encoder (`NeuralVelocityConfig.source_encoder`)."
+                f"targets' has {dims.state_dim}), so the flow cannot start from them (`SourceStartConfig`). "
+                "Generate from noise conditioned on the encoded source instead, as GENOT does: start the path with "
+                "`NoiseStartConfig` and give the velocity field a source encoder (`NeuralVelocityConfig.source_encoder`)."
             )
 
     @property
-    def probability_path(self) -> BasePath:
+    def probability_path(self) -> ProbabilityPath:
         return self._probability_path
-
-    @property
-    def noise_sampler(self) -> SamplerFn:
-        return self._noise_sampler
 
     @property
     def time_sampler(self) -> SamplerFn:
         return self._time_sampler
-
-    @property
-    def generate_from_noise(self) -> bool:
-        return self._generate_from_noise
 
 
 class BaseMatcher(abc.ABC):

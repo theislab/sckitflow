@@ -16,6 +16,7 @@ import torch
 from anndata.acc import A
 
 from sckitflow.core._types import PredictionData
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig
 from sckitflow.core.surrogate import MeanSamplesReadoutConfig, SquaredErrorPotentialConfig, SurrogatePotential
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig, TargetConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
@@ -575,7 +576,11 @@ class TestRealInference:
                 else None,
             ),
         ).build(dims)
-        inferer = ODEInference(module, ODEInferenceConfig(generate_from_noise=True, n_samples=2, n_steps=2), dims=dims)
+        inferer = ODEInference(
+            module,
+            ODEInferenceConfig(probability_path=AffinePathConfig(start=NoiseStartConfig()), n_samples=2, n_steps=2),
+            dims=dims,
+        )
         potential = mean_mse_surrogate(inferer, ystar, dmod, adata, require_target_state=False)
         cond = {CONT_COV_1: torch.zeros(3, 1, requires_grad=True)}
         out = potential(cond)

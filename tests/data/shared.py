@@ -11,17 +11,29 @@ from anndata import AnnData
 from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
 
 from sckitflow._types import TargetCovariatesEncodingId
+from sckitflow.data import DataDimensions
 from sckitflow.data._group_encoders import GroupEncoderConfig, LabelEncoderConfig, OneHotEncoderConfig
 from sckitflow.data._mixins import BatchMixin
 from sckitflow.data.containers import CategoricalData
 
 __all__ = [
+    "data_dims",
     "verify_repr_shape",
     "verify_repr",
     "verify_categorical_data",
     "verify_mixin",
     "with_split",
 ]
+
+
+def data_dims(state_dim: int = 4, **fields) -> DataDimensions:
+    reps = ("condition_reps_dims", "condition_continuous_dims", "response_reps_dims", "response_continuous_dims")
+    sizes = ("source_lin_dim", "source_quad_dim", "target_lin_dim", "target_quad_dim")
+    return DataDimensions(
+        state_dim=state_dim,
+        feature_names=pd.Index([f"f{i}" for i in range(state_dim)]),
+        **dict.fromkeys(reps + sizes) | fields,
+    )
 
 
 def with_split(

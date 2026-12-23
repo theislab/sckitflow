@@ -3,10 +3,9 @@ from typing import Any
 import numpy as np
 import torch
 
-from sckitflow.core._types import SamplerFn, StepData
+from sckitflow.core._types import StepData
 from sckitflow.core._utils import to_torch_tensor
 from sckitflow.data import mixins
-from sckitflow.data._dims import DataDimensions
 from sckitflow.data.containers import CategoricalData
 
 __all__ = [
@@ -14,8 +13,6 @@ __all__ = [
     "get_tensor_dict_from_data",
     "subscript_step_data",
     "expand_conditioning",
-    "prepare_latent_train",
-    "prepare_latent_inference",
 ]
 
 
@@ -126,76 +123,3 @@ def expand_conditioning(
     expanded_cond = {k: v.unsqueeze(0).expand(n_samples, *v.shape) for k, v in condition_dict.items()}
     expanded_source = None if source is None else source.unsqueeze(0).expand(n_samples, *source.shape)
     return expanded_cond, expanded_source
-
-
-def prepare_latent_train(
-    source: torch.Tensor | None,
-    noise_sampler: SamplerFn,
-    dims: DataDimensions,
-    *,
-    batch_size: int,
-    device: torch.device,
-    dtype: torch.dtype,
-    generate_from_noise: bool = False,
-    generator: torch.Generator,
-) -> torch.Tensor:
-    """Draws the training latent, ``(batch_size, dims.state_dim)``.
-
-    ``source`` present with ``generate_from_noise=False`` short-circuits: it *is* the latent, returned
-    unchanged. Device and dtype come from the caller (pass ``method.device`` / ``method.dtype``).
-    """
-    if source is not None and not generate_from_noise:
-        return source
-    return noise_sampler((batch_size, dims.state_dim), generator=generator, device=device, dtype=dtype)
-
-
-def prepare_latent_inference(
-    source: torch.Tensor | None,
-    condition_dict: dict[str, torch.Tensor],
-    noise_sampler: SamplerFn,
-    dims: DataDimensions,
-    *,
-    device: torch.device,
-    dtype: torch.dtype,
-    n_samples: int | None = None,
-    generate_from_noise: bool = False,
-    generator: torch.Generator,
-    n_obs: int | None = None,
-) -> torch.Tensor:
-    """Sizes and draws the inference latent.
-
-    Three axes decide the shape -- ``source`` present, ``n_obs`` present,
-    ``n_samples`` present -- plus ``generate_from_noise``, which only matters
-    when a source is present:
-
-    ========  ======  ===========  ======  =========================
-    source    n_obs   n_samples    noise   result
-    ========  ======  ===========  ======  =========================
-    yes       any     any          off     ``source`` itself
-    yes       any     yes          on      ``(n_samples, B, D)``
-    yes       any     no           on      ``(B, D)``
-    no        yes     yes          any     ``(n_samples, B, D)``
-    no        yes     no           any     ``(B, D)``
-    no        no      yes          any     ``(n_samples, D)``
-    no        no      no           any     ``(1, D)``
-    ========  ======  ===========  ======  =========================
-
-    ``B`` is ``source``'s rows when present, else ``n_obs``. Conditioning without a source needs ``n_obs``.
-    ``D`` is ``dims.state_dim``. Device and dtype come from the caller; the batch is never asked for them.
-    """
-    # Short-circuit: paired and not generating -- the source is the latent.
-    if source is not None and not generate_from_noise:
-        return source
-
-    batch_size = source.shape[0] if source is not None else n_obs
-    if batch_size is None and len(condition_dict) > 0:
-        raise ValueError("Cannot size the latent: conditional generation without a source needs n_obs.")
-
-    # Standalone samples: no batch axis, draw `n_samples` (or one).
-    if batch_size is None:
-        n = 1 if n_samples is None else n_samples
-        return noise_sampler((n, dims.state_dim), generator=generator, device=device, dtype=dtype)
-
-    # Batch present: one draw per observation, or `n_samples` per observation.
-    shape = (batch_size, dims.state_dim) if n_samples is None else (n_samples, batch_size, dims.state_dim)
-    return noise_sampler(shape, generator=generator, device=device, dtype=dtype)

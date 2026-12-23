@@ -13,6 +13,7 @@ from sckitflow import Model, ModelConfig
 from sckitflow.core.methods.inference._ode import ODEInferenceConfig
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
 from sckitflow.core.nn.fields._velocity import NeuralVelocityConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig
 from sckitflow.data import GroupConditionConfig
 from sckitflow.data._datamodule import FlowDataModule
 from sckitflow.data._group_encoders import OneHotEncoderConfig
@@ -36,8 +37,8 @@ SCHEMA = DataManagerConfig(
 SPEC = ModelConfig(
     data=SCHEMA,
     module=NeuralVelocityConfig(),
-    training=CFMTrainingConfig(),
-    inference=ODEInferenceConfig(n_steps=5),
+    training=CFMTrainingConfig(probability_path=AffinePathConfig(start=NoiseStartConfig())),
+    inference=ODEInferenceConfig(probability_path=AffinePathConfig(start=NoiseStartConfig()), n_steps=5),
 )
 
 

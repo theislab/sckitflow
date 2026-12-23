@@ -5,12 +5,11 @@ from typing import Any
 
 import torch
 from modelbinder.registry import component
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt
 
 from sckitflow.core._data_utils import (
     expand_conditioning,
     get_tensor_dict_from_data,
-    prepare_latent_inference,
 )
 from sckitflow.core._types import PredictionData, StepData, VfFn
 from sckitflow.core.methods._base import AbstractFlowMethod, FlowMethodConfig, InferenceMethodConfig
@@ -91,18 +90,21 @@ class ODEInference(AbstractFlowMethod):
         if n_samples is not None and n_samples < 1:
             raise ValueError("n_samples must be positive.")
         if self.latent is None:
-            latent = prepare_latent_inference(
-                source_state,
-                condition_dict,
-                self.noise_sampler,
-                self.dims,
-                device=self.device,
-                dtype=self.dtype,
-                n_samples=self.config.n_samples if n_samples is None else n_samples,
-                generate_from_noise=self.generate_from_noise,
-                generator=generator,
-                n_obs=n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs"),
-            )
+            start = self.probability_path.initial_distribution
+            draws = self.config.n_samples if n_samples is None else n_samples
+            if source_state is not None:
+                rows = source_state.shape[0]
+            else:
+                rows = n_obs if n_obs is not None or not condition_dict else step_data.get("n_obs")
+            if rows is None and condition_dict:
+                raise ValueError("Cannot size the latent: conditional generation without a source needs n_obs.")
+            if source_state is not None and start.deterministic:
+                shape = tuple(source_state.shape)  # the source is the latent
+            elif rows is None:
+                shape = (1 if draws is None else draws, self.dims.state_dim)
+            else:
+                shape = (rows, self.dims.state_dim) if draws is None else (draws, rows, self.dims.state_dim)
+            latent = start.sample(source_state, shape, generator=generator, device=self.device, dtype=self.dtype)
         else:
             # The only tensor the method does not draw itself; placed on the
             # module's device and dtype, matching what the sampler above produces.
@@ -158,14 +160,8 @@ class ODEInferenceConfig(FlowMethodConfig, InferenceMethodConfig):
     n_steps: int = Field(default=100, ge=2)
     """Points on the solver's time grid, both ends included."""
     n_samples: PositiveInt | None = None
-    """Samples per batch element. Required when ``generate_from_noise`` is ``True``. With several, the prediction's
+    """Samples per batch element. A start that is the source cell itself has one. With several, the prediction's
     ``X`` is their mean (a conditional mean, not a sample); every sample stays in ``obsm["raw_samples"]``."""
-
-    @model_validator(mode="after")
-    def _noise_needs_samples(self) -> ODEInferenceConfig:
-        if self.generate_from_noise and self.n_samples is None:
-            raise ValueError("generating from noise needs `n_samples`.")
-        return self
 
     def build(self, module: torch.nn.Module, *, dims: DataDimensions) -> ODEInference:
         return ODEInference(module, self, dims=dims)

@@ -37,11 +37,13 @@ training:
     reg: 0.5
   method:
     type: sckitflow.training_method.cfm
-    probability_path:               # CellFlow's default: no noise
-      type: sckitflow.probability_path.linear
-      sigma: 0.0
+    probability_path: &path         # CellFlow's default: from the control cell, no noise
+      type: sckitflow.path.affine
+      start: {type: sckitflow.start.source}
+      interpolant: {type: sckitflow.interpolant.linear}
 
 inference:
   type: sckitflow.inference_method.ode
+  probability_path: *path
   n_steps: 50
   solver_kwargs: {method: euler}

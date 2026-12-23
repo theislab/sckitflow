@@ -26,7 +26,7 @@ def _pair_leaf(
 
     With neither, the $N$ conditions are the batch, the layout prediction reads for generation from noise.
     Otherwise the ``P`` pairs are the Cartesian product of the source and target rows, laid out as
-    $(P, N, \dots)$. ``ODEInference`` reads that layout only with a source and ``generate_from_noise=False``,
+    $(P, N, \dots)$. ``ODEInference`` reads that layout only with a source start (``SourceStartConfig()``),
     where ``P`` acts as its sample axis.
 
     Target fields prediction does not read (states, couplings, responses) are dropped, since the

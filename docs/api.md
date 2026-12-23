@@ -223,13 +223,29 @@
     :toctree: generated
 
     core.probability_paths.PathConfig
-    core.probability_paths.LinearPathConfig
-    core.probability_paths.TrigPathConfig
+    core.probability_paths.ProbabilityPath
+    core.probability_paths.AffinePathConfig
+    core.probability_paths.AffinePath
     core.probability_paths.EncDecPathConfig
-    core.probability_paths.BasePath
-    core.probability_paths.LinearPath
-    core.probability_paths.TrigPath
     core.probability_paths.EncDecPath
+    core.probability_paths.InterpolantConfig
+    core.probability_paths.Interpolant
+    core.probability_paths.LinearInterpolantConfig
+    core.probability_paths.LinearInterpolant
+    core.probability_paths.TrigInterpolantConfig
+    core.probability_paths.TrigInterpolant
+    core.probability_paths.PathNoiseConfig
+    core.probability_paths.PathNoise
+    core.probability_paths.BridgeNoiseConfig
+    core.probability_paths.BridgeNoise
+    core.probability_paths.ConstantNoiseConfig
+    core.probability_paths.ConstantNoise
+    core.probability_paths.StartConfig
+    core.probability_paths.Start
+    core.probability_paths.SourceStartConfig
+    core.probability_paths.SourceStart
+    core.probability_paths.NoiseStartConfig
+    core.probability_paths.NoiseStart
 ```
 
 ## `sckitflow.core.solvers`

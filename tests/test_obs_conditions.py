@@ -11,6 +11,7 @@ from sckitflow.core.coupling import ExactCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, Matcher, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
 from sckitflow.core.nn.blocks import SetEncoderConfig
+from sckitflow.core.probability_paths import AffinePathConfig, SourceStartConfig
 from sckitflow.data import (
     DataManagerConfig,
     FlowDataModule,
@@ -24,6 +25,9 @@ from sckitflow.training import TrainingPlan
 
 VOLTAGE = A.obsm["voltage"]
 PANEL = OneHotEncoderConfig(categories=("v0", "v1"))
+
+
+SOURCE = AffinePathConfig(start=SourceStartConfig())
 
 
 def _panels() -> tuple[ad.AnnData, ad.AnnData]:
@@ -74,8 +78,10 @@ def _spec() -> ModelConfig:
                 continuous_input_layers={"voltage": encoder, "panel": encoder},
             )
         ),
-        training=MatchedTrainingConfig(method=CFMTrainingConfig(), coupling=ExactCouplingConfig()),
-        inference=ODEInferenceConfig(n_samples=1, n_steps=3),
+        training=MatchedTrainingConfig(
+            method=CFMTrainingConfig(probability_path=SOURCE), coupling=ExactCouplingConfig()
+        ),
+        inference=ODEInferenceConfig(probability_path=SOURCE, n_samples=1, n_steps=3),
     )
 
 

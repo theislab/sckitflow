@@ -21,7 +21,7 @@ from sckitflow._samplers import (
 from sckitflow.core._data_utils import subscript_step_data
 from sckitflow.core._types import MatchFn, PredictionData, SamplerFn, StepData
 from sckitflow.core.coupling._coupling import degenerate_plan
-from sckitflow.core.probability_paths._config import PathConfig
+from sckitflow.core.probability_paths._config import AffinePathConfig, PathConfig
 from sckitflow.core.probability_paths._path import ProbabilityPath
 from sckitflow.data._dims import DataDimensions
 
@@ -159,7 +159,7 @@ class FlowMethodConfig(ComponentConfig):
     write the spec and ``Model.from_pretrained`` rebuilds the same method from it.
     """
 
-    probability_path: PathConfig = PathConfig()
+    probability_path: PathConfig = AffinePathConfig()
     """The probability path. The default interpolates linearly, without noise, from the noise or the source to
     the target."""
 

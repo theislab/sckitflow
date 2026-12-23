@@ -11,7 +11,7 @@ from sckitflow._samplers import (
 )
 from sckitflow.core._data_utils import prepare_latent_train
 from sckitflow.core.methods.training._cfm import CFMTraining, CFMTrainingConfig
-from sckitflow.core.probability_paths import LinearScheduleConfig, PathConfig, ProbabilityPath
+from sckitflow.core.probability_paths import AffinePathConfig, BridgeNoiseConfig, PathConfig, ProbabilityPath
 from sckitflow.data._dims import DataDimensions
 
 MODULE = "sckitflow.core.methods.training._cfm"
@@ -49,7 +49,7 @@ def dummy_probability_path() -> MagicMock:
 def _to_path_config(mock: MagicMock) -> PathConfig:
     """Wrap a live path mock in a config whose ``build()`` returns it."""
 
-    class _MockPathConfig(PathConfig):
+    class _MockPathConfig(AffinePathConfig):
         def build(self):
             return mock
 
@@ -115,7 +115,7 @@ def make_cfm(dummy_module, dims):
     def _make(module=None, probability_path=None, time_sampler=None, noise_sampler=None, **overrides):
         # Path: live mock or config or missing -> config
         if probability_path is None:
-            probability_path = PathConfig(schedule=LinearScheduleConfig(sigma=1.0))
+            probability_path = AffinePathConfig(noise=BridgeNoiseConfig(sigma=1.0))
         elif not isinstance(probability_path, PathConfig):
             probability_path = _to_path_config(probability_path)
 
@@ -316,7 +316,7 @@ def test_compute_loss_depends_only_on_generator(step_data, dims, generate_from_n
     cfm = CFMTraining(
         LinearModule(),
         CFMTrainingConfig(
-            probability_path=PathConfig(schedule=LinearScheduleConfig(sigma=0.1)),
+            probability_path=AffinePathConfig(noise=BridgeNoiseConfig(sigma=0.1)),
             generate_from_noise=generate_from_noise,
         ),
         dims=dims,

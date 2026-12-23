@@ -38,7 +38,8 @@ training:
   method:
     type: sckitflow.training_method.cfm
     probability_path:               # CellFlow's default: no noise
-      schedule: {type: sckitflow.schedule.linear, sigma: 0.0}
+      type: sckitflow.path.affine
+      schedule: {type: sckitflow.schedule.linear}
 
 inference:
   type: sckitflow.inference_method.ode

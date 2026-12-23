@@ -224,14 +224,20 @@
 
     core.probability_paths.PathConfig
     core.probability_paths.ProbabilityPath
+    core.probability_paths.AffinePathConfig
+    core.probability_paths.AffinePath
+    core.probability_paths.EncDecPathConfig
+    core.probability_paths.EncDecPath
     core.probability_paths.ScheduleConfig
-    core.probability_paths.LinearScheduleConfig
-    core.probability_paths.TrigScheduleConfig
-    core.probability_paths.EncDecScheduleConfig
     core.probability_paths.Schedule
+    core.probability_paths.LinearScheduleConfig
     core.probability_paths.LinearSchedule
+    core.probability_paths.TrigScheduleConfig
     core.probability_paths.TrigSchedule
-    core.probability_paths.EncDecSchedule
+    core.probability_paths.PathNoiseConfig
+    core.probability_paths.PathNoise
+    core.probability_paths.BridgeNoiseConfig
+    core.probability_paths.BridgeNoise
 ```
 
 ## `sckitflow.core.solvers`

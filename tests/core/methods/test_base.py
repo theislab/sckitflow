@@ -23,7 +23,7 @@ from sckitflow.core.methods._base import (
     _placement_of,
 )
 from sckitflow.core.methods.training._cfm import CFMTrainingConfig
-from sckitflow.core.probability_paths import LinearSchedule, LinearScheduleConfig, PathConfig, ProbabilityPath
+from sckitflow.core.probability_paths import AffinePath, AffinePathConfig, BridgeNoiseConfig, LinearSchedule
 from sckitflow.data._dims import DataDimensions
 
 
@@ -144,13 +144,13 @@ def test_flow_method_defaults(module, dims):
 @pytest.mark.parametrize("generate_from_noise", [False, True])
 def test_flow_method_default_path_is_noiseless_linear(module, dims, generate_from_noise):
     method = AbstractFlowMethod(module, CFMTrainingConfig(generate_from_noise=generate_from_noise), dims=dims)
-    schedule = method.probability_path.schedule
-    assert type(schedule) is LinearSchedule and schedule.sigma == 0.0
+    path = method.probability_path
+    assert type(path.schedule) is LinearSchedule and path.noise is None
 
 
 def test_flow_method_custom_values(module, dims):
     """Non-default configs are built; the method stores their live objects."""
-    path_cfg = PathConfig(schedule=LinearScheduleConfig(sigma=0.5))
+    path_cfg = AffinePathConfig(noise=BridgeNoiseConfig(sigma=0.5))
     config = CFMTrainingConfig(
         probability_path=path_cfg,
         time_sampler=UniformTimeSamplerConfig(),
@@ -158,7 +158,7 @@ def test_flow_method_custom_values(module, dims):
         generate_from_noise=True,
     )
     method = AbstractFlowMethod(module, config, dims=dims)
-    assert method.probability_path.schedule.sigma == 0.5
+    assert method.probability_path.noise.sigma == 0.5
     assert method.generate_from_noise is True
 
 
@@ -212,7 +212,7 @@ def test_config_rejects_raw_callable_sampler():
 def test_config_rejects_live_probability_path():
     """Live ``ProbabilityPath`` instances are rejected; only configs are accepted."""
     with pytest.raises(pydantic.ValidationError):
-        CFMTrainingConfig(probability_path=ProbabilityPath(LinearSchedule(0.5)))
+        CFMTrainingConfig(probability_path=AffinePath(LinearSchedule()))
 
 
 def test_config_rejects_swapped_samplers():

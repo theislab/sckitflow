@@ -25,7 +25,7 @@ class CFMTraining(AbstractFlowMethod):
 
         method = CFMTraining(
             module,
-            CFMTrainingConfig(probability_path=PathConfig(...)),
+            CFMTrainingConfig(probability_path=AffinePathConfig(...)),
             dims=dm.get_data_dimensionalities(adata),
         )
     """

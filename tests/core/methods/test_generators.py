@@ -5,7 +5,7 @@ import torch
 
 from sckitflow._random import generators
 from sckitflow.core.methods.training._cfm import CFMTraining, CFMTrainingConfig
-from sckitflow.core.probability_paths import LinearScheduleConfig, PathConfig
+from sckitflow.core.probability_paths import AffinePathConfig, BridgeNoiseConfig
 from sckitflow.data._dims import DataDimensions
 
 
@@ -52,7 +52,7 @@ def _loss(method: CFMTraining, seed: int) -> torch.Tensor:
 def test_loss_depends_only_on_the_passed_generator(dims):
     method = CFMTraining(
         _Field(),
-        CFMTrainingConfig(probability_path=PathConfig(schedule=LinearScheduleConfig(sigma=0.1))),
+        CFMTrainingConfig(probability_path=AffinePathConfig(noise=BridgeNoiseConfig(sigma=0.1))),
         dims=dims,
     )
     first = _loss(method, seed=0)

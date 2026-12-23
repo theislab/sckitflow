@@ -69,14 +69,11 @@ def test_cellflow_yaml_trains_saves_and_predicts(tmp_path, adata: AnnData):
     for k, v in model.module.state_dict().items():
         assert loaded.module.state_dict()[k].equal(v)
 
-    pred = predict_adata(
-        loaded.manager,
-        loaded.dims,
-        loaded.inference_method,
-        adata[~adata.obs["is_control"]].copy(),
-        source={},
-        max_per_group=8,
-    )
+    # Removing the controls must never silently switch a transport model to noise.
+    with pytest.raises(ValueError, match="requires source observations"):
+        predict_adata(loaded.manager, loaded.dims, loaded.inference_method, adata, source={}, max_per_group=8)
+
+    pred = predict_adata(loaded.manager, loaded.dims, loaded.inference_method, adata, max_per_group=8)
     assert isinstance(pred, AnnData)
     assert pred.n_obs > 0
     assert torch.isfinite(torch.as_tensor(np.asarray(pred.X))).all()

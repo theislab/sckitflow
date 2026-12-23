@@ -1,364 +1,120 @@
-from unittest.mock import MagicMock, patch
-
-import pandas as pd
 import pytest
 import torch
+from tests.data.shared import data_dims
 
-from sckitflow._samplers import (
-    IsotropicGaussianNoiseSamplerConfig,
-    SamplerConfig,
-    UniformTimeSamplerConfig,
+from sckitflow.core.methods import CFMTraining, CFMTrainingConfig
+from sckitflow.core.probability_paths import (
+    AffinePathConfig,
+    BridgeNoiseConfig,
+    LinearInterpolantConfig,
+    NoiseStartConfig,
+    SourceStartConfig,
+    TrigInterpolantConfig,
 )
-from sckitflow.core._data_utils import prepare_latent_train
-from sckitflow.core.methods.training._cfm import CFMTraining, CFMTrainingConfig
-from sckitflow.core.probability_paths import AffinePathConfig, BridgeNoiseConfig, PathConfig, ProbabilityPath
-from sckitflow.data._dims import DataDimensions
-
-MODULE = "sckitflow.core.methods.training._cfm"
 
 
-class DummyModule(torch.nn.Module):
-    """Velocity field stand-in that records its last call and returns zeros."""
-
+class Field(torch.nn.Module):
     def __init__(self):
         super().__init__()
-        self.linear = torch.nn.Linear(4, 4)
-        self.last_call = None
+        self.linear = torch.nn.Linear(1, 1)  # gives the method a device and dtype
+        self.call = None
 
     def forward(self, t, x, condition_dict=None, source=None):
-        self.last_call = {"t": t, "x": x, "condition_dict": condition_dict, "source": source}
+        self.call = t, x, condition_dict, source
         return torch.zeros_like(x)
 
 
-class LinearModule(torch.nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.linear = torch.nn.Linear(4, 4)
-
-    def forward(self, t, x, condition_dict=None, source=None):
-        return self.linear(x)
+def config(start="source", **path):
+    start = SourceStartConfig() if start == "source" else NoiseStartConfig()
+    return CFMTrainingConfig(probability_path=AffinePathConfig(start=start, **path))
 
 
-def dummy_probability_path() -> MagicMock:
-    """A live ``ProbabilityPath``-shaped mock drawing zeros for xt and ones for ut."""
-    path = MagicMock(spec=ProbabilityPath)
-    path.sample.side_effect = lambda t, x0, x1, *, generator: (torch.zeros_like(x0), torch.ones_like(x0))
-    return path
-
-
-def _to_path_config(mock: MagicMock) -> PathConfig:
-    """Wrap a live path mock in a config whose ``build()`` returns it."""
-
-    class _MockPathConfig(AffinePathConfig):
-        def build(self):
-            return mock
-
-    return _MockPathConfig()
-
-
-def _to_sampler_config(fn, *, concrete_cls):
-    """Wrap a raw sampler callable in a config whose ``build()`` returns it.
-
-    Like ``_to_path_config``, subclass the concrete sampler config so the
-    ``SamplerConfig`` family validator accepts it.
-    """
-
-    class _CallableSamplerConfig(concrete_cls):
-        def build(self):
-            return fn
-
-    return _CallableSamplerConfig()
-
-
-def dummy_time_sampler(shape, *, generator, device=None, dtype=None):
-    return torch.full(shape, 0.5, device=device, dtype=dtype)
-
-
-def dummy_noise_sampler(shape, *, generator, device=None, dtype=None):
-    return torch.rand(shape, generator=generator, device=device, dtype=dtype)
+def cfm(start="source", **path):
+    return CFMTraining(Field(), config(start, **path), dims=data_dims())
 
 
 def gen(seed=0):
     return torch.Generator().manual_seed(seed)
 
 
-@pytest.fixture
-def dims() -> DataDimensions:
-    return DataDimensions(
-        state_dim=4,
-        feature_names=pd.Index([f"f{i}" for i in range(4)]),
-        condition_reps_dims={"c1": 3, "g1": 2},
-        condition_continuous_dims=None,
-        response_reps_dims=None,
-        response_continuous_dims=None,
-        source_lin_dim=None,
-        source_quad_dim=None,
-        target_lin_dim=None,
-        target_quad_dim=None,
-    )
-
-
-@pytest.fixture
-def dummy_module():
-    return DummyModule()
-
-
-@pytest.fixture
-def make_cfm(dummy_module, dims):
-    """Build a ``CFMTraining`` whose path and samplers are always configs.
-
-    Accepts live path mocks or raw sampler callables from the tests and wraps
-    them into configs, so the config stays config-only at every construction
-    site.
-    """
-
-    def _make(module=None, probability_path=None, time_sampler=None, noise_sampler=None, **overrides):
-        # Path: live mock or config or missing -> config
-        if probability_path is None:
-            probability_path = AffinePathConfig(noise=BridgeNoiseConfig(sigma=1.0))
-        elif not isinstance(probability_path, PathConfig):
-            probability_path = _to_path_config(probability_path)
-
-        # Time sampler: raw callable or config or default
-        if time_sampler is None:
-            time_sampler = UniformTimeSamplerConfig()
-        elif not isinstance(time_sampler, SamplerConfig):
-            time_sampler = _to_sampler_config(time_sampler, concrete_cls=UniformTimeSamplerConfig)
-
-        # Noise sampler: same, but optional
-        if noise_sampler is not None and not isinstance(noise_sampler, SamplerConfig):
-            noise_sampler = _to_sampler_config(noise_sampler, concrete_cls=IsotropicGaussianNoiseSamplerConfig)
-
-        kwargs = {
-            "probability_path": probability_path,
-            "time_sampler": time_sampler,
-        }
-        if noise_sampler is not None:
-            kwargs["noise_sampler"] = noise_sampler
-        kwargs.update(overrides)
-        return CFMTraining(
-            dummy_module if module is None else module,
-            CFMTrainingConfig(**kwargs),
-            dims=dims,
-        )
-
-    return _make
-
-
-@pytest.fixture
-def step_data():
+def batch(source=True, dtype=torch.float32):
     g = gen(1)
+    x0, x1 = torch.randn(2, 2, 4, generator=g, dtype=dtype)
     return {
-        "source_state": torch.randn(2, 4, generator=g),
-        "target_state": torch.randn(2, 4, generator=g),
-        "target_condition_data": {"c1": torch.randn(2, 3, generator=g)},
-        "target_group_data": {"g1": torch.randn(2, 2, generator=g)},
+        "source_state": x0 if source else None,
+        "target_state": x1,
+        "target_condition_data": {"c": torch.randn(2, 3, generator=g, dtype=dtype)},
+        "target_group_data": {"g": torch.randn(1, 2, generator=g, dtype=dtype)},
     }
 
 
-def test_default_config(dims):
-    cfm = CFMTraining(DummyModule(), dims=dims)
-    assert cfm.generate_from_noise is False
-    assert cfm.probability_path is not None
-    assert cfm.dims is dims
+def test_construction():
+    method = cfm()
+    built = method.config.build(method.module, dims=method.dims)
+    assert isinstance(built, CFMTraining) and built.module is method.module
+    method.module.double()
+    assert method.dtype is torch.float64
 
 
-def test_build_from_config(dummy_module, dims):
-    cfm = CFMTrainingConfig().build(dummy_module, dims=dims)
-    assert isinstance(cfm, CFMTraining)
-    assert cfm.module is dummy_module
-    assert cfm.dims is dims
+@pytest.mark.parametrize(
+    ("start", "source", "dtype"),
+    [
+        ("source", True, torch.float32),
+        ("source", True, torch.float64),
+        ("noise", False, torch.float32),
+        ("noise", True, torch.float32),
+    ],
+    ids=["source", "source-float64", "noise", "noise-with-source"],
+)
+def test_loss_regresses_the_linear_velocity(start, source, dtype):
+    method = cfm(start)
+    step = batch(source=source, dtype=dtype)
+    loss, logs = method.compute_loss(step, generator=gen())
 
-
-def test_placement_tracks_the_module(dims):
-    module = DummyModule()
-    cfm = CFMTraining(module, dims=dims)
-    assert cfm.dtype is torch.float32
-    module.double()
-    assert cfm.dtype is torch.float64
-
-
-def test_compute_loss_returns_scalar_and_metrics(make_cfm, step_data):
-    loss, meta = make_cfm().compute_loss(step_data, generator=gen())
-    assert loss.ndim == 0
-    assert not meta["loss"].requires_grad and meta["loss"].item() == pytest.approx(
-        loss.item()
-    )  # a tensor: no sync per step
-
-
-def test_compute_loss_calls_module_with_t_xt_cond_source(make_cfm, step_data, dummy_module):
-    make_cfm().compute_loss(step_data, generator=gen())
-    call = dummy_module.last_call
-    assert call["t"].shape == (2,)
-    assert call["x"].shape == (2, 4)
-    assert set(call["condition_dict"]) == {"c1", "g1"}
-    assert call["source"] is step_data["source_state"]
-
-
-def test_compute_loss_handles_none_source(make_cfm, dummy_module):
-    step_data = {
-        "source_state": None,
-        "target_state": torch.randn(2, 4, generator=gen()),
-        "target_condition_data": {"c1": torch.randn(2, 3, generator=gen())},
-        "target_group_data": {},
-    }
-    cfm = make_cfm(generate_from_noise=True)
-    loss, _ = cfm.compute_loss(step_data, generator=gen())
-    assert torch.isfinite(loss)
-    assert dummy_module.last_call["source"] is None
-
-
-def test_compute_loss_merges_condition_and_group_data(make_cfm, step_data, dummy_module):
-    make_cfm().compute_loss(step_data, generator=gen())
-    cond = dummy_module.last_call["condition_dict"]
-    torch.testing.assert_close(cond["c1"], step_data["target_condition_data"]["c1"])
-    torch.testing.assert_close(cond["g1"], step_data["target_group_data"]["g1"])
-
-
-def test_probability_path_receives_latent_target_and_generator(make_cfm, step_data):
-    path = dummy_probability_path()
+    # Replay the draws: initial noise (if any), then times.
     g = gen()
-    make_cfm(probability_path=path).compute_loss(step_data, generator=g)
-
-    assert [a.shape for a in path.sample.call_args.args] == [(2,), (2, 4), (2, 4)]
-    assert path.sample.call_args.kwargs["generator"] is g
-
-
-def test_loss_matches_mse_between_predicted_and_target_velocity(step_data, dims):
-    class OnesModule(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.linear = torch.nn.Linear(4, 4)
-
-        def forward(self, t, x, condition_dict=None, source=None):
-            return torch.ones_like(x)
-
-    path = dummy_probability_path()
-    path.sample.side_effect = lambda t, x0, x1, *, generator: (torch.zeros_like(x0), 2 * torch.ones_like(x0))
-    cfm = CFMTraining(
-        OnesModule(),
-        CFMTrainingConfig(
-            probability_path=_to_path_config(path),
-            time_sampler=UniformTimeSamplerConfig(),
-        ),
-        dims=dims,
-    )
-    loss, _ = cfm.compute_loss(step_data, generator=gen())
-    assert loss.item() == pytest.approx(1.0)
+    x0 = step["source_state"] if start == "source" else torch.randn(2, 4, generator=g)
+    t = torch.rand(2, generator=g, dtype=x0.dtype)[:, None]
+    x1 = step["target_state"]
+    seen_t, seen_x, conditions, seen_source = method.module.call
+    torch.testing.assert_close(seen_t[:, None], t)
+    torch.testing.assert_close(seen_x, (1 - t) * x0 + t * x1)
+    torch.testing.assert_close(loss, ((x1 - x0) ** 2).mean())
+    assert loss.dtype == dtype and not logs["loss"].requires_grad and logs["loss"] == loss
+    expected = {**step["target_condition_data"], **step["target_group_data"]}
+    assert conditions.keys() == expected.keys() and all(conditions[k] is v for k, v in expected.items())
+    assert seen_source is step["source_state"]
 
 
-def test_default_path_from_noise_targets_x1_minus_noise(step_data, dims):
-    """With no path, generating from noise interpolates linearly from the noise sampler's draw to the target."""
-    noise = torch.arange(8, dtype=torch.float32).reshape(2, 4)
-    target = step_data["target_state"]
-    expected_ut = target - noise
-
-    class RecordingModule(DummyModule):
-        def forward(self, t, x, condition_dict=None, source=None):
-            super().forward(t, x, condition_dict, source)
-            return expected_ut
-
-    calls = []
-
-    def fixed_noise(shape, *, generator, device=None, dtype=None):
-        calls.append(shape)
-        return noise.to(device=device, dtype=dtype)
-
-    module = RecordingModule()
-    cfm = CFMTraining(
-        module,
-        CFMTrainingConfig(
-            generate_from_noise=True,
-            time_sampler=_to_sampler_config(dummy_time_sampler, concrete_cls=UniformTimeSamplerConfig),
-            noise_sampler=_to_sampler_config(fixed_noise, concrete_cls=IsotropicGaussianNoiseSamplerConfig),
-        ),
-        dims=dims,
-    )
-    loss, _ = cfm.compute_loss(step_data, generator=gen())
-
-    assert calls == [(2, 4)]
-    torch.testing.assert_close(module.last_call["x"], 0.5 * noise + 0.5 * target)
-    assert loss.item() == pytest.approx(0.0)  # ut == x1 - latent
-
-
-def test_prepare_latent_train_called_with_dims_placement_and_flags(make_cfm, step_data, dims, dummy_module):
-    cfm = make_cfm(generate_from_noise=True)
-    g = gen()
-    with patch(f"{MODULE}.prepare_latent_train") as mock_prep:
-        mock_prep.return_value = torch.zeros(2, dims.state_dim)
-        cfm.compute_loss(step_data, generator=g)
-
-    args, kwargs = mock_prep.call_args
-    # Positional: source, noise_sampler, dims; the batch size is the target's.
-    assert args[0] is step_data["source_state"]
-    assert args[1] is cfm.noise_sampler
-    assert args[2] is dims
-    assert kwargs["batch_size"] == step_data["target_state"].shape[0]
-    # Keyword: placement, flags, generator.
-    first_param = next(dummy_module.parameters())
-    assert kwargs["device"] == first_param.device
-    assert kwargs["dtype"] == first_param.dtype
-    assert kwargs["generate_from_noise"] is True
-    assert kwargs["generator"] is g
-
-
-def test_loss_dtype_follows_batch(make_cfm, step_data):
-    step_data = {
-        k: {kk: vv.double() for kk, vv in v.items()} if isinstance(v, dict) else v.double()
-        for k, v in step_data.items()
-    }
-    loss, _ = make_cfm().compute_loss(step_data, generator=gen())
-    assert loss.dtype == torch.float64
-
-
-@pytest.mark.parametrize("generate_from_noise", [False, True])
-def test_compute_loss_depends_only_on_generator(step_data, dims, generate_from_noise):
-    cfm = CFMTraining(
-        LinearModule(),
-        CFMTrainingConfig(
-            probability_path=AffinePathConfig(noise=BridgeNoiseConfig(sigma=0.1)),
-            generate_from_noise=generate_from_noise,
-        ),
-        dims=dims,
-    )
+@pytest.mark.parametrize("start", ["source", "noise"])
+def test_loss_depends_only_on_generator(start):
+    method = cfm(start, noise=BridgeNoiseConfig(sigma=0.1))
 
     def loss(seed, global_seed):
         torch.manual_seed(global_seed)
-        return cfm.compute_loss(step_data, generator=gen(seed))[0]
+        return method.compute_loss(batch(), generator=gen(seed))[0]
 
     torch.testing.assert_close(loss(0, 1), loss(0, 2))
     assert not torch.allclose(loss(0, 1), loss(1, 1))
 
 
-def test_train_latent_uses_dims_state_dim():
-    """A wrong-width source must not change the generated latent's width -- `dims.state_dim` is the width.
+def test_noise_start_ignores_a_source_of_another_width():
+    method = cfm("noise")
+    step = {**batch(), "source_state": torch.randn(2, 999)}
+    method.compute_loss(step, generator=gen())
+    g = gen()
+    x0 = torch.randn(2, 4, generator=g)
+    t = torch.rand(2, generator=g)[:, None]
+    torch.testing.assert_close(method.module.call[1], (1 - t) * x0 + t * step["target_state"])
 
-    Uses a wide `dims` and a deliberately wrong-width source, and asserts the
-    latent comes out at `dims.state_dim` in the generating branch. If the
-    refactor is ever reverted to reading width from a batch tensor, this fails on
-    shape.
-    """
-    wide = DataDimensions(
-        state_dim=11,
-        feature_names=pd.Index([f"f{i}" for i in range(11)]),
-        condition_reps_dims=None,
-        condition_continuous_dims=None,
-        response_reps_dims=None,
-        response_continuous_dims=None,
-        source_lin_dim=None,
-        source_quad_dim=None,
-        target_lin_dim=None,
-        target_quad_dim=None,
-    )
-    source = torch.randn(3, 999)  # wrong on purpose
-    latent = prepare_latent_train(
-        source,
-        IsotropicGaussianNoiseSamplerConfig().build(),
-        wide,
-        batch_size=3,
-        device=torch.device("cpu"),
-        dtype=torch.float32,
-        generate_from_noise=True,
-        generator=gen(),
-    )
-    assert latent.shape == (3, wide.state_dim)
+
+@pytest.mark.parametrize("interpolant_cls", [LinearInterpolantConfig, TrigInterpolantConfig])
+def test_bridge_gradients_stay_finite(interpolant_cls):
+    method = cfm(interpolant=interpolant_cls(), noise=BridgeNoiseConfig(sigma=0.5))
+    x = torch.zeros(8192, 4, requires_grad=True)
+    step = {"source_state": x, "target_state": x, "target_condition_data": None, "target_group_data": None}
+    loss, _ = method.compute_loss(step, generator=gen(42))
+    t = method.module.call[0]
+    torch.testing.assert_close(t, torch.rand(t.shape, generator=gen(42)), atol=0, rtol=0)
+    loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(x.grad).all()

@@ -11,7 +11,11 @@ from sckitflow.core.probability_paths import (
     EncDecPath,
     EncDecPathConfig,
     LinearInterpolant,
+    NoiseStart,
+    NoiseStartConfig,
     PathConfig,
+    SourceStart,
+    SourceStartConfig,
     TrigInterpolant,
     TrigInterpolantConfig,
 )
@@ -21,22 +25,33 @@ from sckitflow.core.probability_paths import (
     ("cfg", "key", "check"),
     [
         (
-            AffinePathConfig(),
+            AffinePathConfig(start=NoiseStartConfig()),
             "sckitflow.path.affine",
-            lambda p: type(p) is AffinePath and type(p.interpolant) is LinearInterpolant and p.noise is None,
+            lambda p: type(p) is AffinePath
+            and type(p.interpolant) is LinearInterpolant
+            and p.noise is None
+            and type(p.start) is NoiseStart,
         ),
         (
-            AffinePathConfig(interpolant=TrigInterpolantConfig(), noise=BridgeNoiseConfig(sigma=2.5)),
+            AffinePathConfig(
+                start=SourceStartConfig(sigma=0.5),
+                interpolant=TrigInterpolantConfig(),
+                noise=BridgeNoiseConfig(sigma=2.5),
+            ),
             "sckitflow.path.affine",
-            lambda p: type(p.interpolant) is TrigInterpolant and type(p.noise) is BridgeNoise and p.noise.sigma == 2.5,
+            lambda p: type(p.interpolant) is TrigInterpolant
+            and type(p.noise) is BridgeNoise
+            and p.noise.sigma == 2.5
+            and type(p.start) is SourceStart
+            and p.start.sigma == 0.5,
         ),
         (
-            AffinePathConfig(noise=ConstantNoiseConfig(sigma=0.1)),
+            AffinePathConfig(start=SourceStartConfig(), noise=ConstantNoiseConfig(sigma=0.1)),
             "sckitflow.path.affine",
             lambda p: type(p.noise) is ConstantNoise and p.noise.sigma == 0.1,
         ),
         (
-            EncDecPathConfig(sigma=0.5),
+            EncDecPathConfig(sigma=0.5, start=SourceStartConfig()),
             "sckitflow.path.enc_dec",
             lambda p: type(p) is EncDecPath and p.noise.sigma == 0.5,
         ),
@@ -57,9 +72,16 @@ def test_builds_and_round_trips(cfg, key, check) -> None:
         lambda: BridgeNoiseConfig(sigma=float("inf")),
         lambda: ConstantNoiseConfig(sigma=0.0),
         lambda: EncDecPathConfig(sigma=float("nan")),
-        lambda: EncDecPathConfig(),
+        lambda: EncDecPathConfig(start=NoiseStartConfig()),
+        lambda: SourceStartConfig(sigma=-1.0),
+        lambda: SourceStartConfig(sigma=0.0),
     ],
 )
 def test_invalid_sigma_rejected_at_config_time(make) -> None:
     with pytest.raises(pydantic.ValidationError, match="sigma"):
         make()
+
+
+def test_path_needs_a_start() -> None:
+    with pytest.raises(pydantic.ValidationError, match="start"):
+        AffinePathConfig()

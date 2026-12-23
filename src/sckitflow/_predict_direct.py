@@ -35,7 +35,11 @@ def _has_source_encoder(model: Model) -> bool:
 def _starts_from_cells(model: Model) -> bool:
     """Whether the flow integrates from its input cells rather than from noise, as it trained."""
     method = model.inference_method
-    return isinstance(method, ODEInference) and not method.generate_from_noise and model.spec.data.source is not None
+    return (
+        isinstance(method, ODEInference)
+        and method.probability_path.start.from_source
+        and model.spec.data.source is not None
+    )
 
 
 def _conditions(model: Model, conditions: Mapping[str, Any] | pd.DataFrame | None) -> pd.DataFrame:

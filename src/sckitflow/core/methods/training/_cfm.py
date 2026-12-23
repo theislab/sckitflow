@@ -7,7 +7,6 @@ from modelbinder.registry import component
 
 from sckitflow.core._data_utils import (
     get_tensor_dict_from_data,
-    prepare_latent_train,
 )
 from sckitflow.core._types import StepData
 from sckitflow.core.methods._base import AbstractFlowMethod, FlowMethodConfig, TrainingMethodConfig
@@ -57,19 +56,10 @@ class CFMTraining(AbstractFlowMethod):
             **get_tensor_dict_from_data(step_data["target_group_data"]),
         }
 
-        # Row count comes from `source` when present, else from `cond`. Device and
-        # dtype come from the module, which is what will consume the tensor. The
-        # target is not read for placement: its shape is the same B either way, and
-        # the width belongs to `dims`.
-        latent = prepare_latent_train(
-            source,
-            self.noise_sampler,
-            self.dims,
-            batch_size=target.shape[0],
-            device=self.device,
-            dtype=self.dtype,
-            generate_from_noise=self.generate_from_noise,
-            generator=generator,
+        # Device and dtype come from the module, which is what will consume the tensor.
+        shape = (target.shape[0], self.dims.state_dim)
+        latent = self.probability_path.start.sample(
+            source, shape, generator=generator, device=self.device, dtype=self.dtype
         )
         batch_size = latent.shape[0]
 

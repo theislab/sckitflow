@@ -86,7 +86,9 @@ class BridgeNoise(PathNoise):
 class ConstantNoise(PathNoise):
     r"""Noise :math:`\sigma_t = \sigma` at every time, so it also blurs both endpoints.
 
-    Its slope is zero, so the velocity has no noise term.
+    Its slope is zero, so the velocity has no noise term. Prediction starts from the start plus :math:`\sigma
+    \boldsymbol{\epsilon}`, the path at :math:`t = 0`, and ends at the target blurred by :math:`\sigma` (Tong et al.
+    2023, Prop. 3.3).
     """
 
     def __init__(self, sigma: float) -> None:

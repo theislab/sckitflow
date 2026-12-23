@@ -5,6 +5,7 @@ from abc import abstractmethod
 from modelbinder.registry import ComponentConfig, component
 from pydantic import Field
 
+from sckitflow._samplers import IsotropicGaussianNoiseSamplerConfig, NoiseSamplerConfig
 from sckitflow.core.probability_paths._interpolants import (
     BridgeNoise,
     ConstantNoise,
@@ -14,6 +15,7 @@ from sckitflow.core.probability_paths._interpolants import (
     TrigInterpolant,
 )
 from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, ProbabilityPath
+from sckitflow.core.probability_paths._starts import NoiseStart, SourceStart, Start
 
 __all__ = [
     "PathConfig",
@@ -25,6 +27,9 @@ __all__ = [
     "PathNoiseConfig",
     "BridgeNoiseConfig",
     "ConstantNoiseConfig",
+    "StartConfig",
+    "SourceStartConfig",
+    "NoiseStartConfig",
 ]
 
 
@@ -80,6 +85,34 @@ class ConstantNoiseConfig(PathNoiseConfig):
         return ConstantNoise(self.sigma)
 
 
+class StartConfig(ComponentConfig):
+    """Family base for where a path starts, registered under ``sckitflow.start.*``."""
+
+    @abstractmethod
+    def build(self) -> Start:
+        """Build the configured start."""
+
+
+@component("sckitflow.start.source")
+class SourceStartConfig(StartConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.SourceStart`. ``sigma=None`` starts exactly at the source cell."""
+
+    sigma: float | None = Field(default=None, gt=0)
+
+    def build(self) -> SourceStart:
+        return SourceStart(self.sigma)
+
+
+@component("sckitflow.start.noise")
+class NoiseStartConfig(StartConfig):
+    """Config for :class:`~sckitflow.core.probability_paths.NoiseStart`."""
+
+    sampler: NoiseSamplerConfig = IsotropicGaussianNoiseSamplerConfig()
+
+    def build(self) -> NoiseStart:
+        return NoiseStart(self.sampler.build())
+
+
 class PathConfig(ComponentConfig):
     """Family base for probability paths, registered under ``sckitflow.path.*``."""
 
@@ -90,13 +123,15 @@ class PathConfig(ComponentConfig):
 
 @component("sckitflow.path.affine")
 class AffinePathConfig(PathConfig):
-    """Config for :class:`~sckitflow.core.probability_paths.AffinePath`. The default interpolates linearly without noise."""
+    """Config for :class:`~sckitflow.core.probability_paths.AffinePath`. The interpolant defaults to linear."""
 
+    start: StartConfig
     interpolant: InterpolantConfig = LinearInterpolantConfig()
     noise: PathNoiseConfig | None = None
 
     def build(self) -> AffinePath:
-        return AffinePath(self.interpolant.build(), None if self.noise is None else self.noise.build())
+        noise = None if self.noise is None else self.noise.build()
+        return AffinePath(self.interpolant.build(), noise, start=self.start.build())
 
 
 @component("sckitflow.path.enc_dec")
@@ -104,6 +139,7 @@ class EncDecPathConfig(PathConfig):
     """Config for :class:`~sckitflow.core.probability_paths.EncDecPath`."""
 
     sigma: float = Field(gt=0)
+    start: StartConfig
 
     def build(self) -> EncDecPath:
-        return EncDecPath(self.sigma)
+        return EncDecPath(self.sigma, start=self.start.build())

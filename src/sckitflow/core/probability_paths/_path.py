@@ -5,12 +5,26 @@ import torch
 
 from sckitflow.core._utils import broadcast_to_target_shape
 from sckitflow.core.probability_paths._interpolants import Interpolant, PathNoise, _EncDecInterpolant, _SineNoise
+from sckitflow.core.probability_paths._starts import Start
 
 __all__ = ["ProbabilityPath", "AffinePath", "EncDecPath"]
 
 
 class ProbabilityPath(abc.ABC):
-    r"""Conditional probability path :math:`p_t(\boldsymbol{x}_t | \boldsymbol{x}_0, \boldsymbol{x}_1)`."""
+    r"""Conditional probability path :math:`p_t(\boldsymbol{x}_t | \boldsymbol{x}_0, \boldsymbol{x}_1)`.
+
+    :param start: Where :math:`\boldsymbol{x}_0` comes from: the source cell
+        (:class:`~sckitflow.core.probability_paths.SourceStart`) or noise
+        (:class:`~sckitflow.core.probability_paths.NoiseStart`). Training and prediction draw it the same way.
+    """
+
+    def __init__(self, *, start: Start) -> None:
+        self.start = start
+
+    @property
+    def initial_distribution(self) -> Start:
+        r"""Distribution of :math:`\boldsymbol{x}_t` at :math:`t = 0`, where prediction starts."""
+        return self.start
 
     @abc.abstractmethod
     def sample(
@@ -53,9 +67,12 @@ class AffinePath(ProbabilityPath):
     :param interpolant: The coefficients :math:`\alpha_t` and :math:`\beta_t`.
 
     :param noise: The scale :math:`\sigma_t`, or ``None`` for no noise.
+
+    :param start: Where :math:`\boldsymbol{x}_0` comes from.
     """
 
-    def __init__(self, interpolant: Interpolant, noise: PathNoise | None = None) -> None:
+    def __init__(self, interpolant: Interpolant, noise: PathNoise | None = None, *, start: Start) -> None:
+        super().__init__(start=start)
         self.interpolant = interpolant
         self.noise = noise
 
@@ -70,6 +87,12 @@ class AffinePath(ProbabilityPath):
         eps = torch.randn(x1.shape, generator=generator, device=x1.device, dtype=x1.dtype)
         sigma, dsigma = self._value_and_dot(self.noise.compute_sigma_t, t, x0.shape)
         return xt + sigma * eps, ut + dsigma * eps
+
+    @property
+    def initial_distribution(self) -> Start:
+        r"""Distribution of :math:`\boldsymbol{x}_t` at :math:`t = 0`: the start, plus :math:`\sigma_0 \boldsymbol{\epsilon}` if :math:`\sigma_0 > 0`."""
+        sigma = 0.0 if self.noise is None else float(self.noise.compute_sigma_t(torch.zeros((), dtype=torch.float64)))
+        return self.start if sigma == 0 else self.start.with_noise(sigma)
 
     @staticmethod
     def _value_and_dot(
@@ -93,5 +116,5 @@ class EncDecPath(AffinePath):
     At :math:`t = \tfrac{1}{2}` only the noise is left, so ``sigma`` must be positive.
     """
 
-    def __init__(self, sigma: float) -> None:
-        super().__init__(_EncDecInterpolant(), _SineNoise(sigma))
+    def __init__(self, sigma: float, *, start: Start) -> None:
+        super().__init__(_EncDecInterpolant(), _SineNoise(sigma), start=start)

@@ -240,6 +240,12 @@
     core.probability_paths.BridgeNoise
     core.probability_paths.ConstantNoiseConfig
     core.probability_paths.ConstantNoise
+    core.probability_paths.StartConfig
+    core.probability_paths.Start
+    core.probability_paths.SourceStartConfig
+    core.probability_paths.SourceStart
+    core.probability_paths.NoiseStartConfig
+    core.probability_paths.NoiseStart
 ```
 
 ## `sckitflow.core.solvers`

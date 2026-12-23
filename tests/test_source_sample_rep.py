@@ -15,6 +15,7 @@ from sckitflow._predict import predict_adata
 from sckitflow.core.coupling import GromovWassersteinCouplingConfig
 from sckitflow.core.methods import CFMTrainingConfig, MatchedTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStartConfig
 from sckitflow.data import DataManagerConfig, FlowDataModule, GroupConditionConfig
 from sckitflow.data._group_encoders import LabelEncoderConfig
 from sckitflow.dataset.sim import get_dummy_adata
@@ -45,7 +46,11 @@ def _two_spaces(source_width: int = 4):
     return ctrl, pert
 
 
-def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> ModelConfig:
+NOISE = AffinePathConfig(start=NoiseStartConfig())
+SOURCE = AffinePathConfig(start=SourceStartConfig())
+
+
+def _spec(*, noise: bool = True, module: dict | None = None) -> ModelConfig:
     return ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.obsm["X_rna"],
@@ -64,11 +69,11 @@ def _spec(*, generate_from_noise: bool = True, module: dict | None = None) -> Mo
         ),
         module=NeuralVelocityConfig(**(ENCODER if module is None else module)),
         training=MatchedTrainingConfig(
-            method=CFMTrainingConfig(generate_from_noise=generate_from_noise),
+            method=CFMTrainingConfig(probability_path=NOISE if noise else SOURCE),
             # scaled costs: unscaled float32 squared distances make entropic GW underflow to a degenerate plan
             coupling=GromovWassersteinCouplingConfig(scale_cost="mean", epsilon=0.1, inner_stop_thr=1e-5),
         ),
-        inference=ODEInferenceConfig(generate_from_noise=generate_from_noise, n_samples=1, n_steps=3),
+        inference=ODEInferenceConfig(probability_path=NOISE if noise else SOURCE, n_samples=1, n_steps=3),
     )
 
 
@@ -97,7 +102,7 @@ def test_predictions_name_their_source_cells(aggregate):
     """Each prediction names the control cell it was conditioned on: its cell line's controls in obs order, tiled."""
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
-    inference = ODEInference(model.module, ODEInferenceConfig(generate_from_noise=True, n_samples=2), dims=model.dims)
+    inference = ODEInference(model.module, ODEInferenceConfig(probability_path=NOISE, n_samples=2), dims=model.dims)
     pred = predict_adata(model.manager, model.dims, inference, [ctrl, pert], max_per_group=15, aggregate=aggregate)
 
     first = pred.obs if aggregate == "mean" else pred.obs[pred.obs["sample_idx"] == 0]
@@ -111,15 +116,15 @@ def test_predictions_name_their_source_cells(aggregate):
 def test_two_spaces_of_the_same_width_are_told_apart():
     ctrl, pert = _two_spaces(source_width=6)  # ATAC and RNA both 6 wide: only `source_sample_rep` tells them apart
     assert _spec().build([ctrl, pert]).dims.source_state_dim == 6
-    with pytest.raises(ValueError, match=r"own state rep.*set `generate_from_noise=True`"):
-        _spec(generate_from_noise=False).build([ctrl, pert])
+    with pytest.raises(ValueError, match=r"own state rep.*start the path with `NoiseStartConfig`"):
+        _spec(noise=False).build([ctrl, pert])
 
 
 def test_inference_alone_refuses_to_start_from_another_space():
     ctrl, pert = _two_spaces()
     model = _spec().build([ctrl, pert])
     with pytest.raises(ValueError, match="own state rep"):
-        ODEInference(model.module, ODEInferenceConfig(generate_from_noise=False), dims=model.dims)
+        ODEInference(model.module, ODEInferenceConfig(probability_path=SOURCE), dims=model.dims)
 
 
 def test_the_source_encoder_reads_the_other_space():

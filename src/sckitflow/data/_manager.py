@@ -615,7 +615,7 @@ class DataManagerConfig(ComponentConfig):
     source_sample_rep: RepField | None = None
     """The sources' own state rep (a reference, as ``target_sample_rep``), e.g. ATAC controls
     flowing into RNA targets. The files holding sources need only it, the files holding targets only
-    ``target_sample_rep``; any width. A flow cannot start from it, so it needs ``generate_from_noise=True`` and a
+    ``target_sample_rep``; any width. A flow cannot start from it, so it needs a noise start and a
     source encoder (as GENOT). ``None``: the sources' state is ``target_sample_rep`` too."""
 
     source: str | dict[str, SourceValue] | None = None

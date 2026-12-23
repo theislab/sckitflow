@@ -5,8 +5,11 @@ from sckitflow.core.probability_paths._config import (
     EncDecPathConfig,
     InterpolantConfig,
     LinearInterpolantConfig,
+    NoiseStartConfig,
     PathConfig,
     PathNoiseConfig,
+    SourceStartConfig,
+    StartConfig,
     TrigInterpolantConfig,
 )
 from sckitflow.core.probability_paths._interpolants import (
@@ -18,6 +21,7 @@ from sckitflow.core.probability_paths._interpolants import (
     TrigInterpolant,
 )
 from sckitflow.core.probability_paths._path import AffinePath, EncDecPath, ProbabilityPath
+from sckitflow.core.probability_paths._starts import NoiseStart, SourceStart, Start
 
 __all__ = [
     "ProbabilityPath",
@@ -38,4 +42,10 @@ __all__ = [
     "BridgeNoiseConfig",
     "ConstantNoise",
     "ConstantNoiseConfig",
+    "Start",
+    "StartConfig",
+    "SourceStart",
+    "SourceStartConfig",
+    "NoiseStart",
+    "NoiseStartConfig",
 ]

@@ -9,9 +9,11 @@ from sckitflow.core.probability_paths import (
     ConstantNoise,
     EncDecPath,
     LinearInterpolant,
+    SourceStart,
     TrigInterpolant,
 )
 
+START = SourceStart()
 _R = math.sqrt(0.5)
 T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
 
@@ -25,9 +27,9 @@ T = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)
         (TrigInterpolant().compute_beta_t, [0.0, math.sin(math.pi / 8), _R, math.cos(math.pi / 8), 1.0]),
         (BridgeNoise(2.0).compute_sigma_t, [0.0, math.sqrt(3) / 2, 1.0, math.sqrt(3) / 2, 0.0]),
         (ConstantNoise(2.0).compute_sigma_t, [2.0] * 5),
-        (EncDecPath(2.0).interpolant.compute_alpha_t, [1.0, 0.5, 0.0, 0.0, 0.0]),
-        (EncDecPath(2.0).interpolant.compute_beta_t, [0.0, 0.0, 0.0, 0.5, 1.0]),
-        (EncDecPath(2.0).noise.compute_sigma_t, [0.0, 1.0, 2.0, 1.0, 0.0]),
+        (EncDecPath(2.0, start=START).interpolant.compute_alpha_t, [1.0, 0.5, 0.0, 0.0, 0.0]),
+        (EncDecPath(2.0, start=START).interpolant.compute_beta_t, [0.0, 0.0, 0.0, 0.5, 1.0]),
+        (EncDecPath(2.0, start=START).noise.compute_sigma_t, [0.0, 1.0, 2.0, 1.0, 0.0]),
     ],
     ids=[
         "linear-a",
@@ -51,7 +53,9 @@ def test_trig_preserves_unit_norm() -> None:
     torch.testing.assert_close(s.compute_alpha_t(t) ** 2 + s.compute_beta_t(t) ** 2, torch.ones_like(t))
 
 
-@pytest.mark.parametrize("make", [BridgeNoise, ConstantNoise, EncDecPath])
+@pytest.mark.parametrize(
+    "make", [BridgeNoise, ConstantNoise, lambda s: EncDecPath(s, start=START)], ids=["bridge", "constant", "enc_dec"]
+)
 @pytest.mark.parametrize("sigma", [0.0, -1.0, math.inf, math.nan])
 def test_invalid_sigma_raises(make, sigma) -> None:
     with pytest.raises(ValueError, match="sigma must be a finite positive"):
@@ -60,9 +64,9 @@ def test_invalid_sigma_raises(make, sigma) -> None:
 
 # t, dot alpha_t and dot beta_t.
 _DOTS = [
-    (AffinePath(LinearInterpolant()), [0.2, 0.9], [-1.0, -1.0], [1.0, 1.0]),
-    (AffinePath(TrigInterpolant()), [0.0, 1.0], [0.0, -math.pi / 2], [math.pi / 2, 0.0]),
-    (EncDecPath(1.0), [0.25, 0.75], [-math.pi, 0.0], [0.0, math.pi]),
+    (AffinePath(LinearInterpolant(), start=START), [0.2, 0.9], [-1.0, -1.0], [1.0, 1.0]),
+    (AffinePath(TrigInterpolant(), start=START), [0.0, 1.0], [0.0, -math.pi / 2], [math.pi / 2, 0.0]),
+    (EncDecPath(1.0, start=START), [0.25, 0.75], [-math.pi, 0.0], [0.0, math.pi]),
 ]
 
 

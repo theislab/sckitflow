@@ -13,6 +13,7 @@ from sckitflow import ModelConfig
 from sckitflow.core._types import PredictionData
 from sckitflow.core.methods import CFMTrainingConfig, ODEInference, ODEInferenceConfig
 from sckitflow.core.nn import MLPConfig, MLPEncoderConfig, NeuralVelocityConfig, SetEncoderConfig
+from sckitflow.core.probability_paths import AffinePathConfig, NoiseStartConfig, SourceStartConfig
 from sckitflow.data import DataManagerConfig, GroupConditionConfig, TargetConditionConfig
 
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))]
@@ -31,6 +32,7 @@ def _model(*, noise=True, conditional=False, source=False):
     encoder = SetEncoderConfig(
         output_dim=4, categorical_input_layers={"drug": layer}, continuous_input_layers={"dose": layer}
     )
+    path = AffinePathConfig(start=SourceStartConfig() if source and not noise else NoiseStartConfig())
     spec = ModelConfig(
         data=DataManagerConfig(
             target_sample_rep=A.X,
@@ -39,9 +41,9 @@ def _model(*, noise=True, conditional=False, source=False):
             conditions=conditions if conditional else {},
         ),
         module=NeuralVelocityConfig(condition_encoder=encoder if conditional else None),
-        training=CFMTrainingConfig(generate_from_noise=noise),
+        training=CFMTrainingConfig(probability_path=path),
         inference=ODEInferenceConfig(
-            n_steps=2, n_samples=2 if noise else None, generate_from_noise=noise, return_trajectory=True
+            probability_path=path, n_steps=2, n_samples=2 if noise else None, return_trajectory=True
         ),
     )
     model = spec.build(data)

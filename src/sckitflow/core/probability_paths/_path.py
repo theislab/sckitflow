@@ -33,6 +33,10 @@ class ProbabilityPath(abc.ABC):
 class AffinePath(ProbabilityPath):
     r"""Path of an interpolant, with optional noise.
 
+    Affine means that at each time :math:`\boldsymbol{x}_t` is a linear combination of :math:`\boldsymbol{x}_0`,
+    :math:`\boldsymbol{x}_1` and :math:`\boldsymbol{\epsilon}` with scalar coefficients. The coefficients can be any
+    functions of :math:`t`; a path where the data enter nonlinearly is not affine.
+
     .. math::
 
         \boldsymbol{x}_t = \alpha_t \, \boldsymbol{x}_0
